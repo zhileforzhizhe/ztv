@@ -4,14 +4,15 @@ import android.app.Application
 import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.zysher.ztv.data.Banner
 import com.zysher.ztv.data.Episode
 import com.zysher.ztv.data.NavItem
-import com.zysher.ztv.data.Notice
 import com.zysher.ztv.data.PlaySource
 import com.zysher.ztv.data.Repository
 import com.zysher.ztv.data.Section
 import com.zysher.ztv.data.VideoItem
+import com.zysher.ztv.ui.theme.ColorStyle
+import com.zysher.ztv.ui.theme.ThemePrefs
+import com.zysher.ztv.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -43,15 +44,52 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _session = MutableStateFlow<Session?>(null)
     val session: StateFlow<Session?> = _session.asStateFlow()
 
+    // ---------- 主题 (FlClash 同款外观设置) ----------
+
+    private val _themePrefs = MutableStateFlow(loadThemePrefs())
+    val themePrefs: StateFlow<ThemePrefs> = _themePrefs.asStateFlow()
+
+    private fun loadThemePrefs(): ThemePrefs {
+        val p = prefs
+        return ThemePrefs(
+            mode = ThemeMode.entries.getOrNull(p.getInt("theme_mode", 0)) ?: ThemeMode.SYSTEM,
+            pureBlack = p.getBoolean("pure_black", false),
+            primaryColor = when (p.contains("primary_color_set")) {
+                true -> if (p.getBoolean("primary_color_is_null", false)) null
+                else p.getLong("primary_color", ThemePrefs.DEFAULT_PRIMARY_COLOR)
+                false -> ThemePrefs.DEFAULT_PRIMARY_COLOR
+            },
+            colorStyle = ColorStyle.entries.getOrNull(p.getInt("color_style", 0)) ?: ColorStyle.VIVID,
+            fontScale = p.getFloat("font_scale", 1.0f),
+        )
+    }
+
+    private fun saveThemePrefs(t: ThemePrefs) {
+        prefs.edit()
+            .putInt("theme_mode", t.mode.ordinal)
+            .putBoolean("pure_black", t.pureBlack)
+            .putBoolean("primary_color_set", true)
+            .putBoolean("primary_color_is_null", t.primaryColor == null)
+            .apply {
+                t.primaryColor?.let { putLong("primary_color", it) }
+            }
+            .putInt("color_style", t.colorStyle.ordinal)
+            .putFloat("font_scale", t.fontScale)
+            .apply()
+    }
+
+    fun updateTheme(transform: (ThemePrefs) -> ThemePrefs) {
+        _themePrefs.update(transform)
+        saveThemePrefs(_themePrefs.value)
+    }
+
     // ---------- 首页 ----------
 
     data class HomeUi(
         val loading: Boolean = true,
         val refreshing: Boolean = false,
         val error: String? = null,
-        val banners: List<Banner> = emptyList(),
         val sections: List<Section> = emptyList(),
-        val notice: Notice? = null,
     )
 
     private val _home = MutableStateFlow(HomeUi())
@@ -62,12 +100,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         else _home.update { it.copy(loading = it.sections.isEmpty()) }
         viewModelScope.launch {
             try {
-                val data = Repository.indexRecommend()
-                val notice = _home.value.notice ?: Repository.notice()
+                val sections = Repository.indexRecommend()
                 _home.update {
                     it.copy(
                         loading = false, refreshing = false, error = null,
-                        banners = data.banners, sections = data.sections, notice = notice,
+                        sections = sections,
                     )
                 }
             } catch (e: Exception) {
@@ -313,6 +350,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val ni = s.index + delta
         if (ni !in s.episodes.indices) return
         _session.update { it?.copy(index = ni, state = PlayState.Resolving) }
+        resolveCurrent()
+    }
+
+    /** 播放器内跳选集 */
+    fun playEpisodeAt(epIndex: Int) {
+        val s = _session.value ?: return
+        if (epIndex !in s.episodes.indices || epIndex == s.index) return
+        _session.update { it?.copy(index = epIndex, state = PlayState.Resolving) }
         resolveCurrent()
     }
 
