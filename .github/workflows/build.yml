@@ -27,6 +27,11 @@ jobs:
       - name: Build debug APK
         run: ./gradlew assembleDebug --stacktrace --no-daemon
 
+      - name: Dump resolved dependency versions
+        run: |
+          ./gradlew :app:dependencies --configuration debugRuntimeClasspath --no-daemon -q 2>/dev/null | \
+            grep -E "androidx.compose.ui:ui|androidx.compose.foundation:foundation|androidx.compose.material3:material3|haze|kotlin-stdlib|kotlinx-coroutines" | sort -u || true
+
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
