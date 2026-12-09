@@ -1,0 +1,118 @@
+package com.zysher.ztv.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.zysher.ztv.AppViewModel
+import com.zysher.ztv.data.NavItem
+import com.zysher.ztv.data.VideoItem
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun CategoryScreen(vm: AppViewModel, onOpenDetail: (VideoItem) -> Unit) {
+    val ui by vm.category.collectAsStateWithLifecycle()
+    val nav = ui.nav.firstOrNull { it.typeId == ui.selectedType }
+
+    Column(Modifier.fillMaxSize()) {
+        TopAppBar(title = { Text("分类") })
+
+        // 分类切换
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 12.dp),
+            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+        ) {
+            items(ui.nav.size) { i ->
+                val n = ui.nav[i]
+                FilterChip(
+                    selected = n.typeId == ui.selectedType,
+                    onClick = { vm.selectType(n.typeId) },
+                    label = { Text(n.typeName) },
+                )
+            }
+        }
+
+        // 筛选维度
+        nav?.let { n ->
+            FilterRow("类型", n.classes, ui.fClass) { vm.setClass(it) }
+            FilterRow("地区", n.areas, ui.fArea) { vm.setArea(it) }
+            FilterRow("年份", n.years.sortedDescending(), ui.fYear) { vm.setYear(it) }
+            if (n.langs.isNotEmpty()) {
+                FilterRow("语言", n.langs, ui.fLang) { vm.setLang(it) }
+            }
+        }
+
+        Box(Modifier.fillMaxSize()) {
+            when {
+                ui.loading && ui.items.isEmpty() -> LoadingBox()
+                ui.error != null && ui.items.isEmpty() -> ErrorBox(ui.error ?: "") { vm.loadCategory(reset = true) }
+                ui.items.isEmpty() && !ui.loading -> EmptyBox("暂无内容")
+                else -> VideoGrid(ui.items, onLoadMore = { vm.loadCategory(reset = false) }, onClick = onOpenDetail)
+            }
+            if (ui.loading && ui.items.isNotEmpty()) {
+                CircularProgressIndicator(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(16.dp),
+                )
+            }
+        }
+    }
+}
+
+/** 单行筛选: "全部" + 候选值; 传 null = 全部 */
+@Composable
+private fun FilterRow(
+    label: String,
+    values: List<String>,
+    selected: String?,
+    onSelect: (String?) -> Unit,
+) {
+    if (values.isEmpty()) return
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 16.dp),
+        )
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 8.dp),
+            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp),
+        ) {
+            item {
+                FilterChip(
+                    selected = selected == null,
+                    onClick = { onSelect(null) },
+                    label = { Text("全部") },
+                )
+            }
+            items(values.size) { i ->
+                val v = values[i]
+                FilterChip(
+                    selected = selected == v,
+                    onClick = { onSelect(v) },
+                    label = { Text(v) },
+                )
+            }
+        }
+    }
+}
