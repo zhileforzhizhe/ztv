@@ -94,11 +94,11 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
     val player = remember {
-        ExoPlayer.Builder(context).build().apply {
-            // 官方控制器 ±10s 按钮的步长 (PlayerView 内部调 player.seekBack/Forward)
-            setSeekBackIncrementMs(10_000)
-            setSeekForwardIncrementMs(10_000)
-        }
+        ExoPlayer.Builder(context)
+            // 官方控制器 ±10s 按钮的步长 (media3 1.4.1: setter 在 Builder 上)
+            .setSeekBackIncrementMs(10_000)
+            .setSeekForwardIncrementMs(10_000)
+            .build()
     }
 
     DisposableEffect(Unit) {
