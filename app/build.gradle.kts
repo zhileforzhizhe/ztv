@@ -60,6 +60,9 @@ dependencies {
     // 图片加载
     implementation("io.coil-kt:coil-compose:2.7.0")
 
+    // 液态玻璃 / 高斯模糊 (FlClash LiquidGlass 同类效果)
+    implementation("dev.chrisbanes.haze:haze:1.2.2")
+
     // JSON: org.json (Android 内置, 零依赖)
     // 加解密: javax.crypto / java.security (内置, 零依赖)
 }
