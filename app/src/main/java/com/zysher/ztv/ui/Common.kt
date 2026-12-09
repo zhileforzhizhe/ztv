@@ -1,5 +1,10 @@
 package com.zysher.ztv.ui
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -12,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -32,12 +38,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.graphics.Color
 import coil.compose.AsyncImage
 import com.zysher.ztv.data.VideoItem
 
@@ -118,7 +127,8 @@ fun VideoGrid(
         columns = GridCells.Fixed(3),
         state = state,
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+        // 底部留出悬浮玻璃导航栏空间, 内容从玻璃下透出
+        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 104.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -175,5 +185,96 @@ fun ErrorBox(msg: String, modifier: Modifier = Modifier, onRetry: () -> Unit) {
 fun EmptyBox(msg: String, modifier: Modifier = Modifier) {
     Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Text(msg, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+// ---- 加载骨架 (shimmer) ----
+
+/** 闪烁占位块 */
+@Composable
+fun ShimmerBox(modifier: Modifier = Modifier, shape: Shape = RoundedCornerShape(12.dp)) {
+    val transition = rememberInfiniteTransition(label = "shimmer")
+    val x by transition.animateFloat(
+        initialValue = -1.5f,
+        targetValue = 2.5f,
+        animationSpec = infiniteRepeatable(tween(1300, easing = LinearEasing)),
+        label = "shimmerX",
+    )
+    val c1 = MaterialTheme.colorScheme.surfaceVariant
+    val c2 = MaterialTheme.colorScheme.surfaceContainerHighest
+    Box(
+        modifier
+            .clip(shape)
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(c1, c2, c1),
+                    start = Offset(x * 400f, 0f),
+                    end = Offset((x + 1f) * 400f, 260f),
+                ),
+            ),
+    )
+}
+
+@Composable
+private fun ShimmerPosterCard(modifier: Modifier = Modifier) {
+    Column(modifier = modifier) {
+        ShimmerBox(
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(0.7f),
+        )
+        Spacer(Modifier.height(6.dp))
+        ShimmerBox(
+            Modifier
+                .width(72.dp)
+                .height(12.dp),
+            RoundedCornerShape(4.dp),
+        )
+    }
+}
+
+/** 首页加载骨架: 标题条 + 一行海报 */
+@Composable
+fun ShimmerSection() {
+    Column {
+        ShimmerBox(
+            Modifier
+                .padding(horizontal = 16.dp, vertical = 10.dp)
+                .size(width = 120.dp, height = 18.dp),
+        )
+        Row(
+            Modifier.padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            repeat(3) {
+                ShimmerPosterCard(Modifier.width(106.dp))
+            }
+        }
+    }
+}
+
+/** 网格页加载骨架: 3x3 海报 */
+@Composable
+fun ShimmerGrid() {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        repeat(3) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                repeat(3) {
+                    ShimmerPosterCard(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                    )
+                }
+            }
+        }
     }
 }
