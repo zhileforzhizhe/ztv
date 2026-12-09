@@ -397,7 +397,7 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
             )
 
             // 控制层
-            AnimatedVisibility(
+            androidx.compose.animation.AnimatedVisibility(
                 visible = controlsVisible || !isPlaying,
                 enter = fadeIn(tween(200)),
                 exit = fadeOut(tween(250)),
