@@ -117,7 +117,7 @@ fun seedScheme(seedArgb: Long, dark: Boolean, pureBlack: Boolean, style: ColorSt
             outlineVariant = Color(0xFFC4C6CF),
         )
     } else {
-        val (bg, surf, sc, scl, sch, sct, sv, osv) = if (pureBlack) listOf(
+        val dark = if (pureBlack) listOf(
             Color(0xFF000000), Color(0xFF000000), Color(0xFF0A0A0A), Color(0xFF060606),
             Color(0xFF111111), Color(0xFF161616), Color(0xFF1C1C1E), Color(0xFFC5C6C9),
         ) else listOf(
@@ -134,16 +134,16 @@ fun seedScheme(seedArgb: Long, dark: Boolean, pureBlack: Boolean, style: ColorSt
             secondaryContainer = hsvColor(h, (s * 0.3f).coerceIn(0f, 1f), 0.26f),
             onSecondaryContainer = hsvColor(h, (s * 0.35f).coerceIn(0f, 1f), 0.86f),
             tertiary = hsvColor((h + 40f) % 360f, (s * 0.45f).coerceIn(0f, 1f), 0.74f),
-            background = bg,
+            background = dark[0],
             onBackground = Color(0xFFE2E2E6),
-            surface = surf,
+            surface = dark[1],
             onSurface = Color(0xFFE2E2E6),
-            surfaceVariant = sv,
-            onSurfaceVariant = osv,
-            surfaceContainer = sc,
-            surfaceContainerLow = scl,
-            surfaceContainerHigh = sch,
-            surfaceContainerHighest = sct,
+            surfaceVariant = dark[6],
+            onSurfaceVariant = dark[7],
+            surfaceContainer = dark[2],
+            surfaceContainerLow = dark[3],
+            surfaceContainerHigh = dark[4],
+            surfaceContainerHighest = dark[5],
             outline = Color(0xFF8E9099),
             outlineVariant = Color(0xFF44474E),
         )
