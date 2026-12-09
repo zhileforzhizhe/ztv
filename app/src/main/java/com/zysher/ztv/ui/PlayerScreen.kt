@@ -74,8 +74,8 @@ fun PlayerScreen(vm: AppViewModel, onClose: () -> Unit) {
                     if (!ua.isNullOrBlank()) setUserAgent(ua)
                 }
             val mediaSourceFactory = DefaultMediaSourceFactory(dsFactory)
-            player.setMediaSourceFactory(mediaSourceFactory)
-            player.setMediaItem(MediaItem.fromUri(st.url))
+            val mediaSource = mediaSourceFactory.createMediaSource(MediaItem.fromUri(st.url))
+            player.setMediaSource(mediaSource, true)
             player.prepare()
             player.playWhenReady = true
         }
