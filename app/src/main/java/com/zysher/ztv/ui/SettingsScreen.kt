@@ -34,7 +34,7 @@ fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
     val search by vm.search.collectAsStateWithLifecycle()
 
     fun versionName(): String = runCatching {
-        context.packageManager.getPackageInfo(context.packageName, 0).versionName
+        context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "?"
     }.getOrDefault("?")
 
     Column(
