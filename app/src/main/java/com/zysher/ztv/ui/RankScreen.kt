@@ -43,7 +43,7 @@ fun RankScreen(vm: AppViewModel, onOpenDetail: (VideoItem) -> Unit) {
         }
         Box(Modifier.fillMaxSize()) {
             when {
-                ui.loading && ui.items.isEmpty() -> LoadingBox()
+                ui.loading && ui.items.isEmpty() -> ShimmerGrid()
                 ui.error != null && ui.items.isEmpty() -> ErrorBox(ui.error ?: "") { vm.loadRank(reset = true) }
                 ui.items.isEmpty() && !ui.loading -> EmptyBox("暂无榜单内容")
                 else -> VideoGrid(ui.items, onLoadMore = { vm.loadRank(reset = false) }, onClick = onOpenDetail)
