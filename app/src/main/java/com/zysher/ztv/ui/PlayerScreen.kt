@@ -93,7 +93,13 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
     val s = session ?: initial ?: return
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
-    val player = remember { ExoPlayer.Builder(context).build() }
+    val player = remember {
+        ExoPlayer.Builder(context).build().apply {
+            // 官方控制器 ±10s 按钮的步长 (PlayerView 内部调 player.seekBack/Forward)
+            setSeekBackIncrementMs(10_000)
+            setSeekForwardIncrementMs(10_000)
+        }
+    }
 
     DisposableEffect(Unit) {
         view.keepScreenOn = true
@@ -238,8 +244,6 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                                 )
                                 useController = true
                                 setShutterBackgroundColor(android.graphics.Color.BLACK)
-                                setSeekBackIncrementMs(10_000)
-                                setSeekForwardIncrementMs(10_000)
                                 controllerAutoShow = true
                                 this.player = player
                                 setFullscreenButtonClickListener {
