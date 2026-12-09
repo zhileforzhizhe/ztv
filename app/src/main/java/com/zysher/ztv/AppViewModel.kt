@@ -312,7 +312,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val s = _session.value ?: return
         val ni = s.index + delta
         if (ni !in s.episodes.indices) return
-        _session.update { it.copy(index = ni, state = PlayState.Resolving) }
+        _session.update { it?.copy(index = ni, state = PlayState.Resolving) }
         resolveCurrent()
     }
 
@@ -322,7 +322,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun retryResolve() {
         if (_session.value?.state is PlayState.Failed) {
-            _session.update { it.copy(state = PlayState.Resolving) }
+            _session.update { it?.copy(state = PlayState.Resolving) }
             resolveCurrent()
         }
     }
