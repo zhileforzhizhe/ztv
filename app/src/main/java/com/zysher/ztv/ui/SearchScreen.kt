@@ -100,7 +100,7 @@ fun SearchScreen(vm: AppViewModel, onOpenDetail: (VideoItem) -> Unit) {
 
         Box(Modifier.fillMaxSize()) {
             when {
-                ui.loading && ui.items.isEmpty() -> LoadingBox()
+                ui.loading && ui.items.isEmpty() -> ShimmerGrid()
                 ui.error != null && ui.items.isEmpty() -> ErrorBox(ui.error ?: "") { vm.search(query) }
                 ui.items.isEmpty() && ui.submitted != null && !ui.loading -> EmptyBox("没有找到「${ui.submitted}」相关内容")
                 ui.items.isEmpty() -> EmptyBox("输入关键词开始搜索")
