@@ -59,6 +59,7 @@ import kotlinx.coroutines.CancellationException
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CrashReporter.install(this)
         enableEdgeToEdge()
         setContent {
             AppRoot()
