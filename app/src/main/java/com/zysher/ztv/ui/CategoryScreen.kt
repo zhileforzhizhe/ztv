@@ -60,7 +60,7 @@ fun CategoryScreen(vm: AppViewModel, onOpenDetail: (VideoItem) -> Unit) {
 
         Box(Modifier.fillMaxSize()) {
             when {
-                ui.loading && ui.items.isEmpty() -> LoadingBox()
+                ui.loading && ui.items.isEmpty() -> ShimmerGrid()
                 ui.error != null && ui.items.isEmpty() -> ErrorBox(ui.error ?: "") { vm.loadCategory(reset = true) }
                 ui.items.isEmpty() && !ui.loading -> EmptyBox("暂无内容")
                 else -> VideoGrid(ui.items, onLoadMore = { vm.loadCategory(reset = false) }, onClick = onOpenDetail)
