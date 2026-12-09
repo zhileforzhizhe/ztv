@@ -108,9 +108,10 @@ fun AppearanceScreen(vm: AppViewModel, onBack: () -> Unit) {
 
         // ---- 主题色 ----
         SettingCard(title = "主题色") {
+            val pc = prefs.primaryColor
             Text(
-                if (prefs.primaryColor == null) "跟随系统（Material You 动态取色）"
-                else "色板 · %06X".format(prefs.primaryColor and 0xFFFFFF),
+                if (pc == null) "跟随系统（Material You 动态取色）"
+                else "色板 · %06X".format(pc and 0xFFFFFF),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
@@ -306,7 +307,7 @@ private fun ColorSwatches(selected: Long?, onSelect: (Long?) -> Unit) {
 @Composable
 private fun Swatch(
     color: Color,
-    label: String,
+    label: String = "",
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
