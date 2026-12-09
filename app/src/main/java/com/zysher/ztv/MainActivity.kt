@@ -51,9 +51,6 @@ import com.zysher.ztv.ui.RankScreen
 import com.zysher.ztv.ui.SearchScreen
 import com.zysher.ztv.ui.SettingsScreen
 import com.zysher.ztv.ui.theme.ZtvTheme
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.hazeEffect
-import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.CancellationException
 
 class MainActivity : ComponentActivity() {
@@ -71,6 +68,11 @@ class MainActivity : ComponentActivity() {
 fun AppRoot() {
     val vm: AppViewModel = viewModel()
     val theme by vm.themePrefs.collectAsStateWithLifecycle()
+    // 首帧渲染完成 → 诊断标记 (区分组合阶段卡死与渲染后卡死)
+    LaunchedEffect(Unit) {
+        androidx.compose.runtime.withFrameNanos { }
+        CrashReporter.markUiReady()
+    }
     ZtvTheme(theme) {
         ZtvApp(vm)
     }
@@ -100,9 +102,6 @@ fun ZtvApp(vm: AppViewModel) {
     // 保留退出动画期间的最后一个会话, 避免收尾动画黑屏
     var lastSession by remember { mutableStateOf<AppViewModel.Session?>(null) }
     LaunchedEffect(session) { if (session != null) lastSession = session }
-
-    // 液态玻璃状态
-    val hazeState = remember { HazeState() }
 
     val tabs = listOf(
         Tab("首页") { Icon(Icons.Filled.Home, contentDescription = null) },
@@ -153,12 +152,8 @@ fun ZtvApp(vm: AppViewModel) {
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
     ) {
-        // ---- 主内容 (玻璃模糊源, 全屏延伸到底栏之下) ----
-        Box(
-            Modifier
-                .fillMaxSize()
-                .hazeSource(hazeState),
-        ) {
+        // ---- 主内容 ----
+        Box(Modifier.fillMaxSize()) {
             AnimatedContent(
                 targetState = tab,
                 transitionSpec = {
@@ -181,7 +176,8 @@ fun ZtvApp(vm: AppViewModel) {
             }
         }
 
-        // ---- 液态玻璃底部导航 (悬浮在内容之上, 模糊透出) ----
+        // ---- 底部导航 (半透明悬浮, 内容从下方透出; 不用 RenderEffect 真模糊,
+        //      规避部分 ROM/GPU 原生渲染崩溃) ----
         AnimatedVisibility(
             visible = !overlaysOpen,
             modifier = Modifier.align(Alignment.BottomCenter),
@@ -189,9 +185,8 @@ fun ZtvApp(vm: AppViewModel) {
             exit = slideOutVertically(tween(220)) { it } + fadeOut(tween(220)),
         ) {
             NavigationBar(
-                containerColor = Color.Transparent,
+                containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
                 tonalElevation = 0.dp,
-                modifier = Modifier.hazeEffect(hazeState),
             ) {
                 tabs.forEachIndexed { i, t ->
                     NavigationBarItem(
