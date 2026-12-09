@@ -63,7 +63,13 @@ fun HomeScreen(vm: AppViewModel, onOpenDetail: (VideoItem) -> Unit, onOpenSettin
             modifier = Modifier.fillMaxSize(),
         ) {
             when {
-                home.loading -> LoadingBox()
+                home.loading -> {
+                    Column(Modifier.fillMaxSize()) {
+                        ShimmerSection()
+                        Spacer(Modifier.height(18.dp))
+                        ShimmerSection()
+                    }
+                }
                 home.error != null && home.sections.isEmpty() ->
                     ErrorBox(home.error ?: "") { vm.refreshHome() }
                 else -> LazyColumn(Modifier.fillMaxSize()) {
@@ -75,7 +81,8 @@ fun HomeScreen(vm: AppViewModel, onOpenDetail: (VideoItem) -> Unit, onOpenSettin
                             SectionRow(s.name, s.vlist, onOpenDetail)
                         }
                     }
-                    item { Spacer(Modifier.height(20.dp)) }
+                    // 底部留出悬浮玻璃导航栏空间
+                    item { Spacer(Modifier.height(104.dp)) }
                 }
             }
         }
