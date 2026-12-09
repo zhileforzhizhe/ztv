@@ -335,6 +335,39 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _detail.update { it.copy(selectedSource = i) }
     }
 
+    /** 直接播放: 加载详情后自动播第一个源第一集 (点开视频即播) */
+    fun playDirect(id: Long) {
+        viewModelScope.launch {
+            if (_detail.value.vodId == id && _detail.value.detail != null) {
+                startSessionFromDetail(0, 0)
+                return@launch
+            }
+            _detail.value = DetailUi(vodId = id, loading = true)
+            try {
+                val d = Repository.videoDetail(id)
+                _detail.update { it.copy(loading = false, detail = d, selectedSource = 0) }
+                startSessionFromDetail(0, 0)
+            } catch (e: Exception) {
+                _detail.update { it.copy(loading = false, error = e.message ?: "加载失败") }
+            }
+        }
+    }
+
+    private fun startSessionFromDetail(sourceIndex: Int, epIndex: Int) {
+        val d = _detail.value.detail ?: return
+        val src = d.sources.getOrNull(sourceIndex) ?: return
+        if (epIndex !in src.episodes.indices) return
+        _session.value = Session(d.name, src, sourceIndex, src.episodes, epIndex, PlayState.Resolving)
+        resolveCurrent()
+    }
+
+    /** 播放器内切换线路 (保持第 0 集) */
+    fun switchSource(i: Int) {
+        val cur = _session.value ?: return
+        if (i == cur.sourceIndex) return
+        startSessionFromDetail(i, 0)
+    }
+
     // ---------- 播放 ----------
 
     fun playEpisode(sourceIndex: Int, epIndex: Int) {
