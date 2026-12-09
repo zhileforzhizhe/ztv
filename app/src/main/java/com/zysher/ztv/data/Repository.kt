@@ -32,27 +32,14 @@ object Repository {
         return (0 until arr.length()).map { parseNavItem(arr.getJSONObject(it)) }
     }
 
-    suspend fun notice(): Notice? = runCatching {
-        parseNotice(check(call("top_notice")).optJSONObject("data") ?: return@runCatching null)
-    }.getOrNull()
-
     // ---- 首页 ----
 
-    data class HomeData(val banners: List<Banner>, val sections: List<Section>)
-
-    suspend fun indexRecommend(): HomeData {
+    suspend fun indexRecommend(): List<Section> {
         val resp = check(call("index_recommend"))
-        val d = resp.optJSONObject("data") ?: return HomeData(emptyList(), emptyList())
-        val banners = d.optJSONArray("banners")?.let { a ->
-            (0 until a.length()).mapNotNull { i ->
-                a.getJSONObject(i).takeIf { it.optString("content").startsWith("http") }
-                    ?.let { parseBanner(it) }
-            }
-        } ?: emptyList()
-        val sections = d.optJSONArray("videos")?.let { a ->
+        val d = resp.optJSONObject("data") ?: return emptyList()
+        return d.optJSONArray("videos")?.let { a ->
             (0 until a.length()).map { parseSection(a.getJSONObject(it)) }.filter { it.vlist.isNotEmpty() }
         } ?: emptyList()
-        return HomeData(banners, sections)
     }
 
     // ---- 分类 ----
