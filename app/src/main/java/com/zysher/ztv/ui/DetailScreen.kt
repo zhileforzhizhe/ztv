@@ -1,5 +1,6 @@
 package com.zysher.ztv.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -50,7 +51,11 @@ import com.zysher.ztv.data.VodDetail
 fun DetailScreen(vm: AppViewModel, onBack: () -> Unit) {
     val ui by vm.detail.collectAsStateWithLifecycle()
 
-    Column(Modifier.fillMaxSize()) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+    ) {
         TopAppBar(
             title = {
                 Text(
