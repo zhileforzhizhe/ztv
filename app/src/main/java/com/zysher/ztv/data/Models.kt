@@ -31,14 +31,6 @@ data class Section(
     val vlist: List<VideoItem>,
 )
 
-/** 首页横幅 */
-data class Banner(
-    val id: Long,
-    val name: String,
-    val image: String,
-    val link: String = "",
-)
-
 /** 榜单 */
 data class RankItem(val id: Int, val name: String)
 
@@ -74,14 +66,6 @@ data class VodDetail(
     val blurb: String,
     val content: String,
     val sources: List<PlaySource>,
-)
-
-/** 公告 */
-data class Notice(
-    val title: String,
-    val intro: String,
-    val content: String,
-    val time: String,
 )
 
 // ---------- 解析 ----------
@@ -120,13 +104,6 @@ fun parseSection(o: JSONObject): Section = Section(
     } ?: emptyList(),
 )
 
-fun parseBanner(o: JSONObject): Banner = Banner(
-    id = o.optLong("id"),
-    name = o.os("name"),
-    image = o.os("content"),
-    link = o.os("req_content"),
-)
-
 fun parseList(o: JSONObject, mapper: (JSONObject) -> VideoItem): Page<VideoItem> {
     val arr: JSONArray = o.optJSONArray("data") ?: JSONArray()
     val items = (0 until arr.length()).map { mapper(arr.getJSONObject(it)) }
@@ -134,13 +111,6 @@ fun parseList(o: JSONObject, mapper: (JSONObject) -> VideoItem): Page<VideoItem>
 }
 
 fun parseRankItem(o: JSONObject): RankItem = RankItem(o.optInt("id"), o.os("name"))
-
-fun parseNotice(o: JSONObject): Notice = Notice(
-    title = o.os("title"),
-    intro = o.os("intro"),
-    content = o.os("content"),
-    time = o.os("create_time"),
-)
 
 fun parseHeaderMap(raw: String): Map<String, String> {
     val m = LinkedHashMap<String, String>()
