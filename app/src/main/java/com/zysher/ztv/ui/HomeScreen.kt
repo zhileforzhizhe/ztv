@@ -1,24 +1,21 @@
 package com.zysher.ztv.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults.pinnedScrollBehavior
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.zysher.ztv.AppViewModel
@@ -29,34 +26,17 @@ import com.zysher.ztv.data.VideoItem
 @Composable
 fun HomeScreen(vm: AppViewModel, onOpenDetail: (VideoItem) -> Unit, onOpenSettings: () -> Unit) {
     val home by vm.home.collectAsStateWithLifecycle()
-    val scrollBehavior = pinnedScrollBehavior()
 
     Column(
         Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .nestedScroll(scrollBehavior.nestedScrollConnection),
+            .background(MaterialTheme.colorScheme.background),
     ) {
-        TopAppBar(
-            title = {
-                Text(
-                    "ZTV",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            },
-            actions = {
-                androidx.compose.material3.TextButton(onClick = onOpenSettings) {
-                    Text(
-                        "设置",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
-            },
-            scrollBehavior = scrollBehavior,
-        )
+        FlTitleBar("ZTV") {
+            IconButton(onClick = onOpenSettings) {
+                Icon(Icons.Filled.Settings, contentDescription = "设置")
+            }
+        }
         PullToRefreshBox(
             isRefreshing = home.refreshing,
             onRefresh = { vm.refreshHome(pull = true) },
@@ -81,8 +61,8 @@ fun HomeScreen(vm: AppViewModel, onOpenDetail: (VideoItem) -> Unit, onOpenSettin
                             SectionRow(s.name, s.vlist, onOpenDetail)
                         }
                     }
-                    // 底部留出悬浮玻璃导航栏空间
-                    item { Spacer(Modifier.height(104.dp)) }
+                    // 底部留出浮动 Dock 空间 (62 + 21 + 余量)
+                    item { Spacer(Modifier.height(128.dp)) }
                 }
             }
         }
