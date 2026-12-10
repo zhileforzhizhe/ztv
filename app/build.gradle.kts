@@ -1,81 +1,83 @@
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
+    id("org.jetbrains.kotlin.plugin.serialization")
 }
 
 android {
     namespace = "com.zysher.ztv"
-    // miuix 0.9.5-rc05 AAR 以 android-37.2 编译, 需 minor API level (KSU 同款 DSL)
+
     compileSdk {
-        version =
-            release(37) {
-                minorApiLevel = 2
-            }
+        version = release(37) {
+            minorApiLevel = 1
+        }
     }
 
     defaultConfig {
         applicationId = "com.zysher.ztv"
         minSdk = 26
-        targetSdk = 37
-        versionCode = 7
-        versionName = "2.0.0"
+        // prelook 同款：29 起手势小白条真正沉浸（无强制不透明 scrim）
+        targetSdk = 29
+        versionCode = 8
+        versionName = "3.0.0"
+        ndk {
+            // 只打 arm64（运行设备为 arm64 手机）
+            abiFilters += "arm64-v8a"
+        }
+    }
+
+    buildFeatures {
+        buildConfig = true
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = true
-            isShrinkResources = true
-            proguardFiles(
-                getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro"
-            )
+            isMinifyEnabled = false
         }
     }
+
+    lint {
+        // 自用 APK 不上架：跳过发布前致命 lint（targetSdk=29 的 ExpiringTargetSdkVersion 等）
+        checkReleaseBuilds = false
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_21
         targetCompatibility = JavaVersion.VERSION_21
     }
-    buildFeatures {
-        compose = true
-    }
-}
-
-kotlin {
-    compilerOptions {
-        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
-    }
 }
 
 dependencies {
-    // Compose (KSU Manager 同款 BOM)
-    implementation(platform("androidx.compose:compose-bom:2026.12.00"))
+    // Miuix 五件套（KernelSU manager 同款：ui/图标/导航/偏好设置/液态玻璃）
+    implementation("top.yukonga.miuix.kmp:miuix-ui-android:0.9.4")
+    implementation("top.yukonga.miuix.kmp:miuix-icons-android:0.9.4")
+    implementation("top.yukonga.miuix.kmp:miuix-preference-android:0.9.4")
+    implementation("top.yukonga.miuix.kmp:miuix-nav-android:0.9.4")
+    implementation("top.yukonga.miuix.kmp:miuix-blur-android:0.9.4")
+    // KernelSU 同款：动态取色种子 + 预测返回
+    implementation("com.materialkolor:material-kolor:5.0.1")
+    implementation("androidx.navigationevent:navigationevent-compose:1.1.2")
+    implementation("org.lsposed.hiddenapibypass:hiddenapibypass:6.1")
+    // Compose（BOM 统一版本）
+    implementation(platform("androidx.compose:compose-bom:2026.11.01"))
     implementation("androidx.compose.ui:ui")
-    implementation("androidx.compose.ui:ui-tooling-preview")
-    implementation("androidx.compose.material3:material3")
-    // material3 1.13 起不再传递 icons (BOM 2026.12.00 提供 1.7.3), 需显式声明
+    implementation("androidx.compose.foundation:foundation")
+    implementation("androidx.compose.animation:animation")
     implementation("androidx.compose.material:material-icons-core")
-    debugImplementation("androidx.compose.ui:ui-tooling")
-
-    implementation("androidx.core:core-ktx:1.13.1")
+    implementation("androidx.compose.material:material-icons-extended")
+    implementation("androidx.compose.material3:material3")
+    // Android 基础
     implementation("androidx.activity:activity-compose:1.13.0")
-    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.11.1")
+    implementation("androidx.core:core-ktx:1.19.1")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.1")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
-
-    // Miuix — KSU Manager 同款 HyperOS 风格组件库 (top.yukonga.miuix.kmp)
-    implementation("top.yukonga.miuix.kmp:miuix-ui-android:0.9.5-rc05")
-    implementation("top.yukonga.miuix.kmp:miuix-icons-symbol-android:0.9.5-rc05")
-    implementation("top.yukonga.miuix.kmp:miuix-preference-android:0.9.5-rc05")
-    implementation("top.yukonga.miuix.kmp:miuix-glass-android:0.9.5-rc05")
-
-    // 播放器
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.11.1")
+    // 协程 + 序列化（miuix-nav Route @Serializable）
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.11.0")
+    // 播放器（Media3 ExoPlayer + HLS）
     implementation("androidx.media3:media3-exoplayer:1.4.1")
     implementation("androidx.media3:media3-exoplayer-hls:1.4.1")
     implementation("androidx.media3:media3-ui:1.4.1")
-
     // 图片加载
     implementation("io.coil-kt:coil-compose:2.7.0")
-
-    // JSON: org.json (Android 内置, 零依赖)
-    // 加解密: javax.crypto / java.security (内置, 零依赖)
 }

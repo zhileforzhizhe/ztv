@@ -46,6 +46,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -109,6 +110,7 @@ fun VideoGrid(
     items: List<VideoItem>,
     modifier: Modifier = Modifier,
     onLoadMore: (() -> Unit)? = null,
+    bottomPadding: Dp = 104.dp,
     onClick: (VideoItem) -> Unit,
 ) {
     val state: LazyGridState = rememberLazyGridState()
@@ -128,8 +130,8 @@ fun VideoGrid(
         columns = GridCells.Fixed(3),
         state = state,
         modifier = modifier.fillMaxSize(),
-        // 底部留出悬浮玻璃导航栏空间, 内容从玻璃下透出
-        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 104.dp),
+        // 底部留出底栏空间, 内容从玻璃下透出
+        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 10.dp, bottom = bottomPadding),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {

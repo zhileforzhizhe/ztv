@@ -1,251 +1,232 @@
 package com.zysher.ztv
 
+import android.app.Activity
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.List
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Density
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.zysher.ztv.data.VideoItem
-import com.zysher.ztv.ui.AppearanceScreen
-import com.zysher.ztv.ui.CategoryScreen
-import com.zysher.ztv.ui.HomeScreen
+import com.materialkolor.PaletteStyle
+import com.materialkolor.dynamiccolor.ColorSpec
+import com.zysher.ztv.ui.ColorPaletteScreen
 import com.zysher.ztv.ui.PlayerScreen
-import com.zysher.ztv.ui.RankScreen
-import com.zysher.ztv.ui.SearchScreen
-import com.zysher.ztv.ui.SettingsScreen
-import com.zysher.ztv.ui.theme.ZtvTheme
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
-import top.yukonga.miuix.kmp.glass.GlassNavigationBar
-import top.yukonga.miuix.kmp.glass.GlassNavigationItem
-import top.yukonga.miuix.kmp.theme.MiuixTheme
+import com.zysher.ztv.ui.navigation.LocalNavigator
+import com.zysher.ztv.ui.navigation.Route
+import com.zysher.ztv.ui.navigation.rememberNavigator
+import com.zysher.ztv.ui.theme.AppSettings
+import com.zysher.ztv.ui.theme.ColorMode
+import com.zysher.ztv.ui.theme.KernelSUTheme
+import com.zysher.ztv.ui.theme.LocalColorMode
+import com.zysher.ztv.ui.theme.LocalEnableBlur
+import com.zysher.ztv.ui.theme.LocalEnableFloatingBottomBar
+import com.zysher.ztv.ui.theme.LocalEnableFloatingBottomBarBlur
+import com.zysher.ztv.ui.theme.LocalEnableNavigationBadge
+import com.zysher.ztv.ui.util.setEnableOnBackInvokedCallback
+import top.yukonga.miuix.kmp.nav.core.NavDisplay
+import top.yukonga.miuix.kmp.nav.core.NavDisplayEffects
+import top.yukonga.miuix.kmp.nav.core.rememberNavSystemCornerRadius
+import top.yukonga.miuix.kmp.nav.transition.NavSwipeDirection
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         CrashReporter.install(this)
         enableEdgeToEdge()
+        // 小白条沉浸：关掉系统强制对比 scrim（API 29+ 默认开）
+        if (Build.VERSION.SDK_INT >= 29) {
+            window.isNavigationBarContrastEnforced = false
+            window.isStatusBarContrastEnforced = false
+        }
+        // UI 偏好同步加载（SharedPreferences，冷启动同步读快照：首帧主题即正确）
+        ZtvPrefs.init(this)
+        ZtvPrefs.loadAll()
+        val snapshot = ZtvPrefs.snapshot()
+
+        // 首帧 Compose 渲染前把窗口背景刷成与主题同基调，消除冷启动灰黑闪变
+        val cm = ColorMode.fromValue(snapshot.themeMode)
+        val sysDark = (resources.configuration.uiMode and
+            android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+        if (cm.isDark || (cm.isSystem && sysDark)) {
+            window.setBackgroundDrawable(
+                android.graphics.drawable.ColorDrawable(0xFF18181C.toInt()),
+            )
+        }
         setContent {
-            AppRoot()
+            App(snapshot)
         }
     }
 }
 
+/**
+ * 应用根（prelook App / KernelSU MainActivity.setContent 同款结构）：
+ * 收集全部 KSU 同款设置 → CompositionLocalProvider → KernelSUTheme →
+ * NavDisplay（miuix-nav 预测返回导航）。
+ */
 @Composable
-fun AppRoot() {
+private fun App(snapshot: ZtvPrefs.Snapshot) {
+    val context = LocalContext.current
     val vm: AppViewModel = viewModel()
-    val theme by vm.themePrefs.collectAsStateWithLifecycle()
-    // 首帧渲染完成 → 诊断标记 (区分组合阶段卡死与渲染后卡死)
+
+    // 首帧渲染完成 → 诊断标记（区分组合阶段卡死与渲染后卡死）
     LaunchedEffect(Unit) {
         androidx.compose.runtime.withFrameNanos { }
         CrashReporter.markUiReady()
     }
-    ZtvTheme(theme) {
-        ZtvApp(vm)
+
+    // ── KernelSU 同款设置状态（初值=冷启动快照，后续由 Flow 持续回填） ──
+    var colorModeInt by remember { mutableIntStateOf(snapshot.themeMode) }
+    var keyColor by remember { mutableIntStateOf(snapshot.themeKeyColor) }
+    var colorStyle by remember { mutableStateOf(snapshot.themePaletteStyle) }
+    var colorSpecName by remember { mutableStateOf(snapshot.themeColorSpec) }
+    var enableBlur by remember { mutableStateOf(snapshot.enableBlur) }
+    var enableFloatingBottomBar by remember { mutableStateOf(snapshot.enableFloatingBottomBar) }
+    var enableFloatingBottomBarBlur by remember { mutableStateOf(snapshot.enableFloatingBottomBarBlur) }
+    var enableNavigationBadge by remember { mutableStateOf(snapshot.enableNavigationBadge) }
+    var enablePredictiveBack by remember { mutableStateOf(snapshot.enablePredictiveBack) }
+    var enableSwipeDismiss by remember { mutableStateOf(snapshot.enableSwipeDismiss) }
+    var pagerInterceptionMode by remember { mutableIntStateOf(snapshot.pagerInterceptionMode) }
+    var pageScale by remember { mutableFloatStateOf(snapshot.pageScale) }
+    var selectedMainPage by remember { mutableIntStateOf(snapshot.selectedMainPage) }
+    LaunchedEffect(Unit) { ZtvPrefs.themeModeFlow.collect { colorModeInt = it } }
+    LaunchedEffect(Unit) { ZtvPrefs.themeKeyColorFlow.collect { keyColor = it } }
+    LaunchedEffect(Unit) { ZtvPrefs.themePaletteStyleFlow.collect { colorStyle = it } }
+    LaunchedEffect(Unit) { ZtvPrefs.themeColorSpecFlow.collect { colorSpecName = it } }
+    LaunchedEffect(Unit) { ZtvPrefs.enableBlurFlow.collect { enableBlur = it } }
+    LaunchedEffect(Unit) { ZtvPrefs.enableFloatingBottomBarFlow.collect { enableFloatingBottomBar = it } }
+    LaunchedEffect(Unit) { ZtvPrefs.enableFloatingBottomBarBlurFlow.collect { enableFloatingBottomBarBlur = it } }
+    LaunchedEffect(Unit) { ZtvPrefs.enableNavigationBadgeFlow.collect { enableNavigationBadge = it } }
+    LaunchedEffect(Unit) { ZtvPrefs.enablePredictiveBackFlow.collect { enablePredictiveBack = it } }
+    LaunchedEffect(Unit) { ZtvPrefs.enableSwipeDismissFlow.collect { enableSwipeDismiss = it } }
+    LaunchedEffect(Unit) { ZtvPrefs.pagerInterceptionModeFlow.collect { pagerInterceptionMode = it } }
+    LaunchedEffect(Unit) { ZtvPrefs.pageScaleFlow.collect { pageScale = it } }
+    LaunchedEffect(Unit) { ZtvPrefs.selectedMainPageFlow.collect { selectedMainPage = it } }
+
+    // 启动即应用预测返回偏好
+    LaunchedEffect(enablePredictiveBack) {
+        setEnableOnBackInvokedCallback(context.applicationInfo, enablePredictiveBack)
+    }
+
+    val appSettings = remember(colorModeInt, keyColor, colorStyle, colorSpecName) {
+        AppSettings(
+            colorMode = ColorMode.fromValue(colorModeInt),
+            keyColor = keyColor,
+            paletteStyle = runCatching { PaletteStyle.valueOf(colorStyle) }
+                .getOrDefault(PaletteStyle.TonalSpot),
+            colorSpec = runCatching { ColorSpec.SpecVersion.valueOf(colorSpecName) }
+                .getOrDefault(ColorSpec.SpecVersion.SPEC_2021),
+        )
+    }
+    val darkMode = appSettings.colorMode.isDark ||
+            (appSettings.colorMode.isSystem && isSystemInDarkTheme())
+
+    // KernelSU 同款：界面缩放覆盖全局 Density
+    val systemDensity = LocalDensity.current
+    val density = remember(systemDensity, pageScale) {
+        Density(systemDensity.density * pageScale, systemDensity.fontScale)
+    }
+
+    val navigator = rememberNavigator(Route.Main)
+
+    CompositionLocalProvider(
+        LocalDensity provides density,
+        LocalColorMode provides appSettings.colorMode.value,
+        LocalEnableBlur provides enableBlur,
+        LocalEnableFloatingBottomBar provides enableFloatingBottomBar,
+        LocalEnableFloatingBottomBarBlur provides enableFloatingBottomBarBlur,
+        LocalEnableNavigationBadge provides enableNavigationBadge,
+        LocalNavigator provides navigator,
+    ) {
+        KernelSUTheme(appSettings = appSettings) {
+            // 深浅色切换时同步系统栏图标颜色
+            LaunchedEffect(darkMode) {
+                val window = (context as? Activity)?.window ?: return@LaunchedEffect
+                WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = !darkMode
+                    isAppearanceLightNavigationBars = !darkMode
+                }
+            }
+
+            Box(Modifier.fillMaxSize()) {
+                val swipeDismiss = if (enableSwipeDismiss) {
+                    if (androidx.compose.ui.platform.LocalLayoutDirection.current ==
+                        androidx.compose.ui.unit.LayoutDirection.Rtl
+                    ) {
+                        NavSwipeDirection.RightToLeft
+                    } else {
+                        NavSwipeDirection.LeftToRight
+                    }
+                } else {
+                    NavSwipeDirection.None
+                }
+                // 根 miuix Scaffold 常驻整个 NavDisplay，
+                // 其默认 popupHost（MiuixPopupHost）是所有子页弹窗的渲染宿主
+                top.yukonga.miuix.kmp.basic.Scaffold {
+                    NavDisplay(
+                        backStack = navigator.backStack,
+                        effects = NavDisplayEffects(cornerClipRadius = rememberNavSystemCornerRadius()),
+                        onBack = { navigator.pop() },
+                    ) {
+                        entry<Route.Main>(swipeDismiss = swipeDismiss) {
+                            MainScreen(
+                                vm = vm,
+                                onOpenVideo = { v ->
+                                    vm.playDirect(v.id)
+                                    navigator.push(Route.Player(v.id))
+                                },
+                                initialPage = selectedMainPage,
+                                pagerInterceptionMode = pagerInterceptionMode,
+                                onPageChanged = { page -> ZtvPrefs.setSelectedMainPage(page) },
+                            )
+                        }
+                        entry<Route.ColorPalette>(swipeDismiss = swipeDismiss) {
+                            ColorPaletteScreen(
+                                onBack = { navigator.pop() },
+                            )
+                        }
+                        entry<Route.Player>(swipeDismiss = swipeDismiss) { key ->
+                            PlayerRoute(vm, key.vodId, onClose = { navigator.pop() })
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
-/** 底栏目的地 (KSU BottomBarDestination 同款结构) */
-private data class Destination(val label: String, val icon: ImageVector)
-
-private val destinations = listOf(
-    Destination("首页", Icons.Filled.Home),
-    Destination("分类", Icons.Filled.List),
-    Destination("搜索", Icons.Filled.Search),
-    Destination("榜单", Icons.Filled.Star),
-    Destination("设置", Icons.Filled.Settings),
-)
-
+/** 播放器路由适配：session 为空（进程重建）时按 vodId 重新拉起 */
 @Composable
-fun ZtvApp(vm: AppViewModel) {
+private fun PlayerRoute(vm: AppViewModel, vodId: Long, onClose: () -> Unit) {
     val session by vm.session.collectAsStateWithLifecycle()
-    val density = LocalDensity.current
-
-    // ---- 主页 Pager: 横滑切页 (KSU MainPager 同款交互), 5 页常驻组合 = keep-alive ----
-    var tab by rememberSaveable { mutableStateOf(0) }
-    val pagerState = rememberPagerState(initialPage = tab) { destinations.size }
-    val scope = rememberCoroutineScope()
-    LaunchedEffect(pagerState.currentPage, pagerState.targetPage) {
-        if (!pagerState.isScrollInProgress && pagerState.currentPage != tab) {
-            tab = pagerState.currentPage
-        }
+    LaunchedEffect(vodId) {
+        if (vm.session.value == null) vm.playDirect(vodId)
     }
-
-    // ---- 外观覆盖层: 手动 Animatable 位移 (不用 AnimatedVisibility — 预测性返回全程确定性, 无闪帧) ----
-    var showAppearance by remember { mutableStateOf(false) } // 逻辑开关
-    var appearanceOn by remember { mutableStateOf(false) } // 已开(含手势期)
-    var appearanceShown by remember { mutableStateOf(false) } // 组合中
-    val appearanceX = remember { Animatable(0f) }
-    var appearanceSpring by remember { mutableStateOf(0) }
-
-    // ---- 播放器覆盖层 ----
-    var playerOn by remember { mutableStateOf(false) }
-    var playerShown by remember { mutableStateOf(false) }
-    val playerX = remember { Animatable(0f) }
-    var playerSpring by remember { mutableStateOf(0) }
-    var lastSession by remember { mutableStateOf<AppViewModel.Session?>(null) }
-
-    BoxWithConstraints(
-        Modifier
-            .fillMaxSize()
-            .background(MiuixTheme.colorScheme.background),
-    ) {
-        val wPx = with(density) { maxWidth.toPx() }
-
-        // ---- 外观开合: 打开右滑入; 关闭永远从当前位置续接滑出 (手势提交时无跳变) ----
-        LaunchedEffect(showAppearance) {
-            if (showAppearance) {
-                if (!appearanceOn) {
-                    appearanceOn = true
-                    appearanceShown = true
-                    appearanceX.snapTo(wPx)
-                    appearanceX.animateTo(0f, tween(300, easing = FastOutSlowInEasing))
-                }
-            } else if (appearanceOn) {
-                appearanceOn = false
-                appearanceX.animateTo(wPx, tween(220, easing = FastOutSlowInEasing))
-                appearanceShown = false
-            }
-        }
-
-        // ---- 播放器开合 (换集不重播动画) ----
-        LaunchedEffect(session) {
-            if (session != null) {
-                lastSession = session
-                if (!playerOn) {
-                    playerOn = true
-                    playerShown = true
-                    playerX.snapTo(wPx)
-                    playerX.animateTo(0f, tween(300, easing = FastOutSlowInEasing))
-                }
-            } else if (playerOn) {
-                playerOn = false
-                playerX.animateTo(wPx, tween(220, easing = FastOutSlowInEasing))
-                playerShown = false
-            }
-        }
-
-        // 点开视频 → 直接播放 (线路/集数在播放器内切换)
-        val openVod: (VideoItem) -> Unit = { v -> vm.playDirect(v.id) }
-
-        // ---- 预测性返回 (外观): 手势进度实时驱动, 提交续接滑出, 取消弹回 ----
-        PredictiveBackHandler(enabled = appearanceOn) { flow ->
-            try {
-                flow.collect { p -> appearanceX.snapTo(p.progress * wPx) }
-                showAppearance = false
-            } catch (e: CancellationException) {
-                appearanceSpring++
-            }
-        }
-        LaunchedEffect(appearanceSpring) {
-            if (appearanceSpring > 0 && appearanceOn) {
-                appearanceX.animateTo(
-                    0f,
-                    spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 700f),
-                )
-            }
-        }
-
-        // ---- 预测性返回 (播放器) ----
-        PredictiveBackHandler(enabled = playerOn) { flow ->
-            try {
-                flow.collect { p -> playerX.snapTo(p.progress * wPx) }
-                vm.closeSession()
-            } catch (e: CancellationException) {
-                playerSpring++
-            }
-        }
-        LaunchedEffect(playerSpring) {
-            if (playerSpring > 0 && playerOn) {
-                playerX.animateTo(
-                    0f,
-                    spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 700f),
-                )
-            }
-        }
-
-        // ---- 页面: HorizontalPager, 5 页常驻 (beyondViewportPageCount=4), 滚动位置保留 ----
-        HorizontalPager(
-            state = pagerState,
-            modifier = Modifier.fillMaxSize(),
-            beyondViewportPageCount = destinations.size - 1,
-        ) { page ->
-            when (page) {
-                0 -> HomeScreen(vm, openVod)
-                1 -> CategoryScreen(vm, openVod)
-                2 -> SearchScreen(vm, openVod)
-                3 -> RankScreen(vm, openVod)
-                else -> SettingsScreen(
-                    vm,
-                    onOpenAppearance = { showAppearance = true },
-                )
-            }
-        }
-
-        // ---- 底部玻璃导航栏 (KSU GlassNavigationBar; backdrop=null 避开 RenderEffect 崩溃路径,
-        //      自带显示/隐藏缩放动画) ----
-        GlassNavigationBar(
-            items = destinations.map { GlassNavigationItem(icon = it.icon, label = it.label) },
-            selectedIndex = pagerState.currentPage,
-            onSelect = { scope.launch { pagerState.animateScrollToPage(it) } },
-            backdrop = null,
-            visible = !appearanceOn && !playerOn,
-            modifier = Modifier.align(Alignment.BottomCenter),
-        )
-
-        // ---- 外观覆盖层 ----
-        if (appearanceShown) {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .graphicsLayer { translationX = appearanceX.value },
-            ) {
-                AppearanceScreen(vm, onBack = { showAppearance = false })
-            }
-        }
-
-        // ---- 播放器覆盖层 ----
-        if (playerShown) {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .graphicsLayer { translationX = playerX.value },
-            ) {
-                PlayerScreen(vm, lastSession, onClose = { vm.closeSession() })
-            }
+    if (session != null) {
+        PlayerScreen(vm, session, onClose)
+    } else {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator()
         }
     }
 }

@@ -10,9 +10,6 @@ import com.zysher.ztv.data.PlaySource
 import com.zysher.ztv.data.Repository
 import com.zysher.ztv.data.Section
 import com.zysher.ztv.data.VideoItem
-import com.zysher.ztv.ui.theme.ColorStyle
-import com.zysher.ztv.ui.theme.ThemePrefs
-import com.zysher.ztv.ui.theme.ThemeMode
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -44,54 +41,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _session = MutableStateFlow<Session?>(null)
     val session: StateFlow<Session?> = _session.asStateFlow()
-
-    // ---------- 主题 (FlClash 同款外观设置) ----------
-
-    private val _themePrefs = MutableStateFlow(loadThemePrefs())
-    val themePrefs: StateFlow<ThemePrefs> = _themePrefs.asStateFlow()
-
-    private fun loadThemePrefs(): ThemePrefs {
-        val p = prefs
-        // 未在「外观」里主动改过主题 → 默认浅色 (FlClash 白色调); 改过则尊重用户选择
-        val touched = p.getBoolean("theme_touched", false)
-        return ThemePrefs(
-            mode = if (touched) {
-                ThemeMode.entries.getOrNull(p.getInt("theme_mode", 0)) ?: ThemeMode.SYSTEM
-            } else {
-                ThemeMode.LIGHT
-            },
-            pureBlack = p.getBoolean("pure_black", false),
-            primaryColor = when (p.contains("primary_color_set")) {
-                true -> if (p.getBoolean("primary_color_is_null", false)) null
-                else p.getLong("primary_color", ThemePrefs.DEFAULT_PRIMARY_COLOR)
-                false -> ThemePrefs.DEFAULT_PRIMARY_COLOR
-            },
-            colorStyle = ColorStyle.entries.getOrNull(p.getInt("color_style", 0)) ?: ColorStyle.VIVID,
-            fontScale = p.getFloat("font_scale", 1.0f),
-            floatingDock = p.getBoolean("floating_dock", true),
-        )
-    }
-
-    private fun saveThemePrefs(t: ThemePrefs) {
-        prefs.edit()
-            .putBoolean("theme_touched", true)
-            .putInt("theme_mode", t.mode.ordinal)
-            .putBoolean("pure_black", t.pureBlack)
-            .putBoolean("primary_color_set", true)
-            .putBoolean("primary_color_is_null", t.primaryColor == null)
-            .apply {
-                t.primaryColor?.let { putLong("primary_color", it) }
-            }
-            .putInt("color_style", t.colorStyle.ordinal)
-            .putFloat("font_scale", t.fontScale)
-            .putBoolean("floating_dock", t.floatingDock)
-            .apply()
-    }
-
-    fun updateTheme(transform: (ThemePrefs) -> ThemePrefs) {
-        _themePrefs.update(transform)
-        saveThemePrefs(_themePrefs.value)
-    }
 
     // ---------- 首页 ----------
 

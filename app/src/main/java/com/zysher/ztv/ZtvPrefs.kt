@@ -1,0 +1,179 @@
+package com.zysher.ztv
+
+import android.content.Context
+import android.content.SharedPreferences
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+
+/**
+ * UI 偏好存储（prelook api.prefs 的 SharedPreferences+Flow 等价物）。
+ * KernelSU SettingsUiState 同款字段集。
+ * init() 在 MainActivity.onCreate 同步调用，loadAll() 后各 Flow 即为持久值。
+ */
+object ZtvPrefs {
+
+    private lateinit var sp: SharedPreferences
+
+    fun init(context: Context) {
+        sp = context.getSharedPreferences("ztv_ui", Context.MODE_PRIVATE)
+    }
+
+    private fun SharedPreferences.getInt(key: String, default: Int) =
+        if (contains(key)) all[key] as? Int ?: default else default
+
+    private class IntPref(private val key: String, private val default: Int) {
+        val flow = MutableStateFlow(default)
+        fun load() {
+            flow.value = sp.getInt(key, default)
+        }
+
+        fun set(v: Int) {
+            flow.value = v
+            sp.edit().putInt(key, v).apply()
+        }
+    }
+
+    private class BoolPref(private val key: String, private val default: Boolean) {
+        val flow = MutableStateFlow(default)
+        fun load() {
+            flow.value = sp.getBoolean(key, default)
+        }
+
+        fun set(v: Boolean) {
+            flow.value = v
+            sp.edit().putBoolean(key, v).apply()
+        }
+    }
+
+    private class FloatPref(private val key: String, private val default: Float) {
+        val flow = MutableStateFlow(default)
+        fun load() {
+            flow.value = sp.getFloat(key, default)
+        }
+
+        fun set(v: Float) {
+            flow.value = v
+            sp.edit().putFloat(key, v).apply()
+        }
+    }
+
+    private class StringPref(private val key: String, private val default: String) {
+        val flow = MutableStateFlow(default)
+        fun load() {
+            flow.value = sp.getString(key, default) ?: default
+        }
+
+        fun set(v: String) {
+            flow.value = v
+            sp.edit().putString(key, v).apply()
+        }
+    }
+
+    // ---- 主题（KernelSU ColorMode 0-6 / keyColor / paletteStyle / colorSpec）----
+    private val themeMode = IntPref("themeMode", 0)
+    private val themeKeyColor = IntPref("themeKeyColor", 0)
+    private val themePaletteStyle = StringPref("themePaletteStyle", "TonalSpot")
+    private val themeColorSpec = StringPref("themeColorSpec", "SPEC_2025")
+
+    // ---- 效果开关 ----
+    private val enableBlur = BoolPref("enableBlur", true)
+    private val enableFloatingBottomBar = BoolPref("enableFloatingBottomBar", true)
+    private val enableFloatingBottomBarBlur = BoolPref("enableFloatingBottomBarBlur", true)
+    private val enableNavigationBadge = BoolPref("enableNavigationBadge", true)
+    private val enablePredictiveBack = BoolPref("enablePredictiveBack", true)
+    private val enableSwipeDismiss = BoolPref("enableSwipeDismiss", true)
+    private val pagerInterceptionMode = IntPref("pagerInterceptionMode", 1)
+    private val pageScale = FloatPref("pageScale", 1.0f)
+    private val selectedMainPage = IntPref("selectedMainPage", 0)
+
+    // ---- Flow 暴露（ColorPaletteScreen / MainActivity collect）----
+    val themeModeFlow: StateFlow<Int> get() = themeMode.flow
+    val themeKeyColorFlow: StateFlow<Int> get() = themeKeyColor.flow
+    val themePaletteStyleFlow: StateFlow<String> get() = themePaletteStyle.flow
+    val themeColorSpecFlow: StateFlow<String> get() = themeColorSpec.flow
+    val enableBlurFlow: StateFlow<Boolean> get() = enableBlur.flow
+    val enableFloatingBottomBarFlow: StateFlow<Boolean> get() = enableFloatingBottomBar.flow
+    val enableFloatingBottomBarBlurFlow: StateFlow<Boolean> get() = enableFloatingBottomBarBlur.flow
+    val enableNavigationBadgeFlow: StateFlow<Boolean> get() = enableNavigationBadge.flow
+    val enablePredictiveBackFlow: StateFlow<Boolean> get() = enablePredictiveBack.flow
+    val enableSwipeDismissFlow: StateFlow<Boolean> get() = enableSwipeDismiss.flow
+    val pagerInterceptionModeFlow: StateFlow<Int> get() = pagerInterceptionMode.flow
+    val pageScaleFlow: StateFlow<Float> get() = pageScale.flow
+    val selectedMainPageFlow: StateFlow<Int> get() = selectedMainPage.flow
+
+    // ---- 快照（冷启动同步读，首帧主题正确）----
+    data class Snapshot(
+        val themeMode: Int,
+        val themeKeyColor: Int,
+        val themePaletteStyle: String,
+        val themeColorSpec: String,
+        val enableBlur: Boolean,
+        val enableFloatingBottomBar: Boolean,
+        val enableFloatingBottomBarBlur: Boolean,
+        val enableNavigationBadge: Boolean,
+        val enablePredictiveBack: Boolean,
+        val enableSwipeDismiss: Boolean,
+        val pagerInterceptionMode: Int,
+        val pageScale: Float,
+        val selectedMainPage: Int,
+    )
+
+    fun loadAll() {
+        themeMode.load()
+        themeKeyColor.load()
+        themePaletteStyle.load()
+        themeColorSpec.load()
+        enableBlur.load()
+        enableFloatingBottomBar.load()
+        enableFloatingBottomBarBlur.load()
+        enableNavigationBadge.load()
+        enablePredictiveBack.load()
+        enableSwipeDismiss.load()
+        pagerInterceptionMode.load()
+        pageScale.load()
+        selectedMainPage.load()
+    }
+
+    fun snapshot(): Snapshot = Snapshot(
+        themeMode = themeMode.flow.value,
+        themeKeyColor = themeKeyColor.flow.value,
+        themePaletteStyle = themePaletteStyle.flow.value,
+        themeColorSpec = themeColorSpec.flow.value,
+        enableBlur = enableBlur.flow.value,
+        enableFloatingBottomBar = enableFloatingBottomBar.flow.value,
+        enableFloatingBottomBarBlur = enableFloatingBottomBarBlur.flow.value,
+        enableNavigationBadge = enableNavigationBadge.flow.value,
+        enablePredictiveBack = enablePredictiveBack.flow.value,
+        enableSwipeDismiss = enableSwipeDismiss.flow.value,
+        pagerInterceptionMode = pagerInterceptionMode.flow.value,
+        pageScale = pageScale.flow.value,
+        selectedMainPage = selectedMainPage.flow.value,
+    )
+
+    // ---- 写方法（ColorPaletteScreen scope.launch 内调用）----
+    fun setThemeMode(v: Int) = themeMode.set(v)
+    fun setThemeKeyColor(v: Int) = themeKeyColor.set(v)
+    fun setThemePaletteStyle(v: String) = themePaletteStyle.set(v)
+    fun setThemeColorSpec(v: String) = themeColorSpec.set(v)
+    fun setEnableBlur(v: Boolean) = enableBlur.set(v)
+    fun setEnableFloatingBottomBar(v: Boolean) = enableFloatingBottomBar.set(v)
+    fun setEnableFloatingBottomBarBlur(v: Boolean) = enableFloatingBottomBarBlur.set(v)
+    fun setEnablePredictiveBack(v: Boolean) = enablePredictiveBack.set(v)
+    fun setEnableSwipeDismiss(v: Boolean) = enableSwipeDismiss.set(v)
+    fun setPagerInterceptionMode(v: Int) = pagerInterceptionMode.set(v)
+    fun setPageScale(v: Float) = pageScale.set(v)
+    fun setSelectedMainPage(v: Int) = selectedMainPage.set(v)
+
+    // ---- 搜索历史（v1 沿用，SharedPreferences "ztv"）----
+    private fun historySp(context: Context) =
+        context.getSharedPreferences("ztv", Context.MODE_PRIVATE)
+
+    fun loadHistory(context: Context): List<String> {
+        val raw = historySp(context).getString("search_history", "") ?: ""
+        return raw.split('\n').filter { it.isNotBlank() }
+    }
+
+    fun saveHistory(context: Context, history: List<String>) {
+        historySp(context).edit().putString("search_history", history.joinToString("\n")).apply()
+    }
+}

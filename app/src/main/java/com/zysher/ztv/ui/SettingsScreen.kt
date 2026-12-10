@@ -8,68 +8,88 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.zysher.ztv.AppViewModel
-import com.zysher.ztv.ui.theme.ThemeMode
+import com.zysher.ztv.ZtvPrefs
+import com.zysher.ztv.ui.navigation.LocalNavigator
+import com.zysher.ztv.ui.navigation.Route
+import com.zysher.ztv.ui.theme.ColorMode
+import com.zysher.ztv.ui.theme.LocalEnableBlur
+import com.zysher.ztv.ui.util.BlurredBar
+import com.zysher.ztv.ui.util.rememberBlurBackdrop
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
-import top.yukonga.miuix.kmp.glass.GlassTopAppBar
+import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.preference.ArrowPreference
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.utils.overScrollVertical
+import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 
 /**
- * 设置 — KSU SettingPagerMiuix 结构复刻:
- * Scaffold + GlassTopAppBar + LazyColumn + Card 分组 + Preference 组件
+ * 设置页（prelook SettingsScreen / KernelSU SettingPagerMiuix 1:1 结构）：
+ * BlurredBar 顶栏 + LazyColumn(scrollEndHaptic/overScrollVertical/nestedScroll) + Card 分组。
  */
 @Composable
-fun SettingsScreen(vm: AppViewModel, onOpenAppearance: () -> Unit) {
+fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
     val context = LocalContext.current
-    val search by vm.search.collectAsStateWithLifecycle()
-    val theme by vm.themePrefs.collectAsStateWithLifecycle()
+    val navigator = LocalNavigator.current
+    val search by vm.search.collectAsState()
+    val themeMode by ZtvPrefs.themeModeFlow.collectAsState()
     val scrollBehavior = MiuixScrollBehavior()
+    val enableBlur = LocalEnableBlur.current
+    val backdrop = rememberBlurBackdrop(enableBlur)
+    val barColor = if (backdrop != null) Color.Transparent else MiuixTheme.colorScheme.surface
 
     fun versionName(): String = runCatching {
         context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "?"
     }.getOrDefault("?")
 
+    val mode = ColorMode.fromValue(themeMode)
+    val themeSummary = when {
+        mode.isSystem -> "跟随系统"
+        mode.isDark -> "深色"
+        mode.isMonet -> "动态取色"
+        else -> "浅色"
+    }
+
     Scaffold(
         topBar = {
-            GlassTopAppBar(
-                title = "设置",
-                backdrop = null,
-                scrollBehavior = scrollBehavior,
-            )
+            BlurredBar(backdrop) {
+                TopAppBar(
+                    color = barColor,
+                    title = "设置",
+                    scrollBehavior = scrollBehavior,
+                )
+            }
         },
         popupHost = { },
     ) { innerPadding ->
         LazyColumn(
             Modifier
                 .fillMaxWidth()
-                .nestedScroll(scrollBehavior.nestedScrollConnection),
+                .scrollEndHaptic()
+                .overScrollVertical()
+                .nestedScroll(scrollBehavior.nestedScrollConnection)
+                .padding(horizontal = 12.dp),
             contentPadding = innerPadding,
         ) {
             item {
+                Spacer(Modifier.height(12.dp))
+
                 // ---- 界面 ----
-                Card(
-                    modifier = Modifier
-                        .padding(top = 12.dp)
-                        .fillMaxWidth(),
-                ) {
+                Card(modifier = Modifier.fillMaxWidth()) {
                     ArrowPreference(
-                        title = "外观与主题",
-                        summary = (
-                            when (theme.mode) {
-                                ThemeMode.SYSTEM -> "跟随系统"
-                                ThemeMode.LIGHT -> "浅色"
-                                ThemeMode.DARK -> "深色"
-                            }
-                            ) + if (theme.pureBlack) " · 纯黑" else "",
-                        onClick = onOpenAppearance,
+                        title = "主题设置",
+                        summary = themeSummary,
+                        onClick = { navigator.push(Route.ColorPalette) },
                     )
                 }
 
@@ -113,7 +133,7 @@ fun SettingsScreen(vm: AppViewModel, onOpenAppearance: () -> Unit) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 32.dp, vertical = 20.dp),
                 )
-                Spacer(Modifier.height(96.dp))
+                Spacer(Modifier.height(24.dp + bottomInnerPadding))
             }
         }
     }

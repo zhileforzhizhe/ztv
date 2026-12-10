@@ -3,20 +3,20 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
-    <!-- miuix-blur AAR minSdk 33 > 项目 26; KSU 同款 override.
-         安全性: blur 仅在 backdrop!=null 且 API>=33 时被调用, 本应用 backdrop 全 null, 永不执行 -->
+    <!-- miuix-blur AAR minSdk 33 > 项目 26（prelook 同款 override）。
+         安全性：blur 仅在 backdrop!=null 且 API>=33 时被调用。 -->
     <uses-sdk tools:overrideLibrary="top.yukonga.miuix.kmp.blur" />
 
     <application
         android:label="@string/app_name"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
-        android:usesCleartextTraffic="true"
         android:allowBackup="true"
         android:supportsRtl="true"
         android:enableOnBackInvokedCallback="true"
-        android:theme="@style/Theme.ZTV">
+        android:theme="@style/AppTheme">
 
         <activity
             android:name=".MainActivity"
@@ -29,5 +29,4 @@
             </intent-filter>
         </activity>
     </application>
-
 </manifest>

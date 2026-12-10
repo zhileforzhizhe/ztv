@@ -30,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -38,23 +39,35 @@ import com.zysher.ztv.AppViewModel
 import com.zysher.ztv.data.VideoItem
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
-import top.yukonga.miuix.kmp.glass.GlassTopAppBar
+import com.zysher.ztv.ui.theme.LocalEnableBlur
+import com.zysher.ztv.ui.util.BlurredBar
+import com.zysher.ztv.ui.util.rememberBlurBackdrop
+import top.yukonga.miuix.kmp.basic.TopAppBar
 
 /** 搜索页 — KSU 结构: Scaffold + GlassTopAppBar + 搜索框 + 网格 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SearchScreen(vm: AppViewModel, onOpenDetail: (VideoItem) -> Unit) {
+fun SearchScreen(
+    vm: AppViewModel,
+    onOpenDetail: (VideoItem) -> Unit,
+    bottomInnerPadding: Dp = 0.dp,
+) {
     val ui by vm.search.collectAsStateWithLifecycle()
     var query by remember { mutableStateOf(ui.submitted ?: "") }
     val scrollBehavior = MiuixScrollBehavior()
+    val enableBlur = LocalEnableBlur.current
+    val backdrop = rememberBlurBackdrop(enableBlur)
 
     Scaffold(
         topBar = {
-            GlassTopAppBar(
-                title = "搜索",
-                backdrop = null,
-                scrollBehavior = scrollBehavior,
-            )
+            BlurredBar(backdrop) {
+                TopAppBar(
+                    color = if (backdrop != null) androidx.compose.ui.graphics.Color.Transparent
+                    else top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.surface,
+                    title = "搜索",
+                    scrollBehavior = scrollBehavior,
+                )
+            }
         },
         popupHost = { },
     ) { innerPadding ->
@@ -122,7 +135,7 @@ fun SearchScreen(vm: AppViewModel, onOpenDetail: (VideoItem) -> Unit) {
                     ui.error != null && ui.items.isEmpty() -> ErrorBox(ui.error ?: "") { vm.search(query) }
                     ui.items.isEmpty() && ui.submitted != null && !ui.loading -> EmptyBox("没有找到「${ui.submitted}」相关内容")
                     ui.items.isEmpty() -> EmptyBox("输入关键词开始搜索")
-                    else -> VideoGrid(ui.items, onLoadMore = { vm.loadSearch(reset = false) }, onClick = onOpenDetail)
+                    else -> VideoGrid(ui.items, onLoadMore = { vm.loadSearch(reset = false) }, bottomPadding = 24.dp + bottomInnerPadding, onClick = onOpenDetail)
                 }
                 if (ui.loading && ui.items.isNotEmpty()) {
                     CircularProgressIndicator(

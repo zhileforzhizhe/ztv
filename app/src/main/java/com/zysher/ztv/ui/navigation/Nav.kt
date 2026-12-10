@@ -1,0 +1,62 @@
+package com.zysher.ztv.ui.navigation
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
+import kotlinx.serialization.Serializable
+import top.yukonga.miuix.kmp.nav.core.NavBackStack
+import top.yukonga.miuix.kmp.nav.core.NavKey
+import top.yukonga.miuix.kmp.nav.core.rememberNavBackStack
+
+/**
+ * KernelSU Routes.kt + Navigator.kt 同款：类型安全导航键。
+ * 每个目的地是一个 NavKey，@Serializable 使返回栈可持久化。
+ */
+@Serializable
+sealed interface Route : NavKey {
+    @Serializable
+    data object Main : Route
+
+    /** 设置 → 主题设置（KernelSU ColorPaletteScreen 同款） */
+    @Serializable
+    data object ColorPalette : Route
+
+    /** 播放器（点开视频进入，vodId 由首页/分类/搜索/榜单传入） */
+    @Serializable
+    data class Player(val vodId: Long) : Route
+}
+
+/**
+ * KernelSU Navigator 同款：持有 miuix-nav 返回栈的简单导航器。
+ * 支持 push / pop / current / backStackSize。
+ */
+class Navigator(
+    val backStack: NavBackStack,
+) {
+    /**
+     * 幂等入栈：重复 push 同一个键会被运行时拒绝（contentKey 重复），跳过已存在的键。
+     */
+    fun push(key: NavKey) {
+        if (key !in backStack) {
+            backStack.add(key)
+        }
+    }
+
+    fun pop(): Boolean {
+        if (backStack.size <= 1) return false
+        backStack.removeAt(backStack.size - 1)
+        return true
+    }
+
+    fun current(): NavKey? = backStack.lastOrNull()
+
+    fun backStackSize(): Int = backStack.size
+}
+
+val LocalNavigator = staticCompositionLocalOf<Navigator> { error("LocalNavigator not provided") }
+
+@Composable
+fun rememberNavigator(initial: Route): Navigator {
+    val backStack = rememberNavBackStack<Route>(initial)
+    return remember { Navigator(backStack) }
+}

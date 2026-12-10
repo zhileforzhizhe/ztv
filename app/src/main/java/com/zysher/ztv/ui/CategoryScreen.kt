@@ -18,6 +18,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.zysher.ztv.AppViewModel
@@ -25,23 +26,35 @@ import com.zysher.ztv.data.NavItem
 import com.zysher.ztv.data.VideoItem
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
-import top.yukonga.miuix.kmp.glass.GlassTopAppBar
+import com.zysher.ztv.ui.theme.LocalEnableBlur
+import com.zysher.ztv.ui.util.BlurredBar
+import com.zysher.ztv.ui.util.rememberBlurBackdrop
+import top.yukonga.miuix.kmp.basic.TopAppBar
 
 /** 分类页 — KSU 结构: Scaffold + GlassTopAppBar + 筛选 + 网格 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun CategoryScreen(vm: AppViewModel, onOpenDetail: (VideoItem) -> Unit) {
+fun CategoryScreen(
+    vm: AppViewModel,
+    onOpenDetail: (VideoItem) -> Unit,
+    bottomInnerPadding: Dp = 0.dp,
+) {
     val ui by vm.category.collectAsStateWithLifecycle()
     val nav = ui.nav.firstOrNull { it.typeId == ui.selectedType }
     val scrollBehavior = MiuixScrollBehavior()
+    val enableBlur = LocalEnableBlur.current
+    val backdrop = rememberBlurBackdrop(enableBlur)
 
     Scaffold(
         topBar = {
-            GlassTopAppBar(
-                title = "分类",
-                backdrop = null,
-                scrollBehavior = scrollBehavior,
-            )
+            BlurredBar(backdrop) {
+                TopAppBar(
+                    color = if (backdrop != null) androidx.compose.ui.graphics.Color.Transparent
+                    else top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.surface,
+                    title = "分类",
+                    scrollBehavior = scrollBehavior,
+                )
+            }
         },
         popupHost = { },
     ) { innerPadding ->
@@ -81,7 +94,7 @@ fun CategoryScreen(vm: AppViewModel, onOpenDetail: (VideoItem) -> Unit) {
                     ui.loading && ui.items.isEmpty() -> ShimmerGrid()
                     ui.error != null && ui.items.isEmpty() -> ErrorBox(ui.error ?: "") { vm.loadCategory(reset = true) }
                     ui.items.isEmpty() && !ui.loading -> EmptyBox("暂无内容")
-                    else -> VideoGrid(ui.items, onLoadMore = { vm.loadCategory(reset = false) }, onClick = onOpenDetail)
+                    else -> VideoGrid(ui.items, onLoadMore = { vm.loadCategory(reset = false) }, bottomPadding = 24.dp + bottomInnerPadding, onClick = onOpenDetail)
                 }
                 if (ui.loading && ui.items.isNotEmpty()) {
                     CircularProgressIndicator(

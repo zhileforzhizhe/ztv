@@ -10,28 +10,41 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.zysher.ztv.AppViewModel
 import com.zysher.ztv.data.VideoItem
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
-import top.yukonga.miuix.kmp.glass.GlassTopAppBar
+import com.zysher.ztv.ui.theme.LocalEnableBlur
+import com.zysher.ztv.ui.util.BlurredBar
+import com.zysher.ztv.ui.util.rememberBlurBackdrop
+import top.yukonga.miuix.kmp.basic.TopAppBar
 
 /** 首页 — KSU HomePagerMiuix 结构: Scaffold + GlassTopAppBar + LazyColumn */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HomeScreen(vm: AppViewModel, onOpenDetail: (VideoItem) -> Unit) {
+fun HomeScreen(
+    vm: AppViewModel,
+    onOpenDetail: (VideoItem) -> Unit,
+    bottomInnerPadding: Dp = 0.dp,
+) {
     val home by vm.home.collectAsStateWithLifecycle()
     val scrollBehavior = MiuixScrollBehavior()
+    val enableBlur = LocalEnableBlur.current
+    val backdrop = rememberBlurBackdrop(enableBlur)
 
     Scaffold(
         topBar = {
-            GlassTopAppBar(
-                title = "ZTV",
-                backdrop = null,
-                scrollBehavior = scrollBehavior,
-            )
+            BlurredBar(backdrop) {
+                TopAppBar(
+                    color = if (backdrop != null) androidx.compose.ui.graphics.Color.Transparent
+                    else top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.surface,
+                    title = "ZTV",
+                    scrollBehavior = scrollBehavior,
+                )
+            }
         },
         popupHost = { },
     ) { innerPadding ->
@@ -64,8 +77,8 @@ fun HomeScreen(vm: AppViewModel, onOpenDetail: (VideoItem) -> Unit) {
                             SectionRow(s.name, s.vlist, onOpenDetail)
                         }
                     }
-                    // 底部留出玻璃导航栏空间
-                    item { Spacer(Modifier.height(128.dp)) }
+                    // 底部留出底栏空间, 内容从玻璃下透出
+                    item { Spacer(Modifier.height(24.dp + bottomInnerPadding)) }
                 }
             }
         }

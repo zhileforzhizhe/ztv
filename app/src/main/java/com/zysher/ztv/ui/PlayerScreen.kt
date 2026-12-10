@@ -90,6 +90,12 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import com.zysher.ztv.AppViewModel
 import com.zysher.ztv.data.Episode
+import com.zysher.ztv.ui.player.DOUBLE_TAP_BACKWARD_MS
+import com.zysher.ztv.ui.player.DOUBLE_TAP_FORWARD_MS
+import com.zysher.ztv.ui.player.DoubleTapZone
+import com.zysher.ztv.ui.player.clampSeekMs
+import com.zysher.ztv.ui.player.doubleTapTargetMs
+import com.zysher.ztv.ui.player.doubleTapZone
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlin.math.abs
@@ -140,6 +146,7 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
     var scrubPos by remember { mutableStateOf(0L) }
     var scrubForward by remember { mutableStateOf(true) }
     var seekFeedback by remember { mutableStateOf(0) } // -1 快退 / 1 快进
+    var seekFeedbackSec by remember { mutableStateOf(10) } // 双击偏移秒数
     var vvKind by remember { mutableStateOf(0) } // 0 无 / 1 亮度 / 2 音量
     var vvValue by remember { mutableStateOf(0.5f) }
     var showSpeedSheet by remember { mutableStateOf(false) }
@@ -356,13 +363,24 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                                 detectTapGestures(
                                     onTap = { controlsVisible = !controlsVisible },
                                     onDoubleTap = { off ->
-                                        val back = off.x < size.width / 2f
+                                        // bilibili 双击分区（bilibili-pure-apk, MIT）:
+                                        // 左 30% 快退 10s / 右 30% 快进 15s / 中央 播放暂停
                                         val d = player.duration
-                                        val target =
-                                            (player.currentPosition + if (back) -10_000L else 10_000L)
-                                                .coerceAtLeast(0L)
-                                        player.seekTo(if (d > 0) target.coerceAtMost(d) else target)
-                                        seekFeedback = if (back) -1 else 1
+                                        when (doubleTapZone(off.x, size.width)) {
+                                            DoubleTapZone.BACKWARD -> {
+                                                player.seekTo(doubleTapTargetMs(player.currentPosition, DoubleTapZone.BACKWARD, d))
+                                                seekFeedbackSec = (DOUBLE_TAP_BACKWARD_MS / 1000).toInt()
+                                                seekFeedback = -1
+                                            }
+                                            DoubleTapZone.FORWARD -> {
+                                                player.seekTo(doubleTapTargetMs(player.currentPosition, DoubleTapZone.FORWARD, d))
+                                                seekFeedbackSec = (DOUBLE_TAP_FORWARD_MS / 1000).toInt()
+                                                seekFeedback = 1
+                                            }
+                                            DoubleTapZone.PAUSE -> {
+                                                if (player.isPlaying) player.pause() else player.play()
+                                            }
+                                        }
                                     },
                                 )
                             }
@@ -490,7 +508,7 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                                 )
                             }
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text("10秒", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                                Text("${seekFeedbackSec}秒", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                                 Text(
                                     if (seekFeedback > 0) "快进" else "快退",
                                     color = Color.White.copy(alpha = 0.75f),
