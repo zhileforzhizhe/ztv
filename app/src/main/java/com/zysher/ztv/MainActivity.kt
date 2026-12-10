@@ -9,8 +9,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animate
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -20,7 +20,6 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material.icons.Icons
@@ -44,10 +43,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.zysher.ztv.data.VideoItem
@@ -91,17 +87,6 @@ fun AppRoot() {
 /** 预测性返回手势进度驱动的整页右滑 (FlClash/官方样例同款: 手势→动画续接) */
 private fun Modifier.predictiveSlide(backProgress: Float): Modifier = graphicsLayer {
     translationX = backProgress * size.width
-}
-
-/** keep-alive 页面栈中隐藏页吞掉所有触摸, 防止透传到下层 */
-private fun Modifier.blockGestures(): Modifier = pointerInput(Unit) {
-    awaitEachGesture {
-        while (true) {
-            val event = awaitPointerEvent(PointerEventPass.Initial)
-            event.changes.forEach { it.consume() }
-            if (event.changes.none { it.pressed }) break
-        }
-    }
 }
 
 @Composable
@@ -191,23 +176,29 @@ fun ZtvApp(vm: AppViewModel) {
             .background(MaterialTheme.colorScheme.background),
     ) {
         // ---- keep-alive 页面栈: 到过的 tab 常驻组合 (FlClash IndexedStack 同款),
-        //      切换零重组/零加载, 新页盖在旧页上淡入, 滚动位置全程保留 ----
+        //      切换零重组/零加载, 隐藏页 alpha=0 并移出屏幕(不参与绘制与命中测试),
+        //      首次进入淡入, 滚动位置全程保留 ----
         var visited by remember { mutableStateOf(setOf(0)) }
         LaunchedEffect(tab) { visited = visited + tab }
 
         visited.sorted().forEach { t ->
             val selected = t == tab
-            val enterAlpha by animateFloatAsState(
-                targetValue = if (selected) 1f else 0f,
-                animationSpec = tween(220, easing = FastOutSlowInEasing),
-                label = "tabFade",
-            )
+            // Animatable 保证首次组合也从 0 淡入 (animateFloatAsState 首帧直达目标值)
+            val pageAlpha = remember(t) { Animatable(0f) }
+            LaunchedEffect(selected) {
+                pageAlpha.animateTo(
+                    if (selected) 1f else 0f,
+                    animationSpec = tween(220, easing = FastOutSlowInEasing),
+                )
+            }
             Box(
                 Modifier
                     .fillMaxSize()
-                    .zIndex(if (selected) 1f else 0f)
-                    .graphicsLayer { alpha = if (selected) enterAlpha else 1f }
-                    .then(if (!selected) Modifier.blockGestures() else Modifier),
+                    .graphicsLayer {
+                        alpha = pageAlpha.value
+                        // 隐藏页移出屏幕: 彻底排除命中测试, 不挡可见层/Dock 的触摸
+                        translationY = if (selected) 0f else size.height * 4f
+                    },
             ) {
                 when (t) {
                     0 -> HomeScreen(vm, openVod)
