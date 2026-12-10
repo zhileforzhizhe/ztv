@@ -1,5 +1,0 @@
-app: com.zysher.ztv v1.0.0
-device: Xiaomi 22041211AC (rubens)
-android: 15 (SDK 35)
-abi: arm64-v8a, armeabi-v7a, armeabi
-event: process started

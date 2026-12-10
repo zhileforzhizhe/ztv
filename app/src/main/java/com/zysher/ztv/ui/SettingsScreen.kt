@@ -132,6 +132,11 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
                         onClick = { navigator.push(Route.History) },
                     )
                     ArrowPreference(
+                        title = "声音设置",
+                        summary = "声道偏好 · 播放器音量 · 静音",
+                        onClick = { navigator.push(Route.Audio) },
+                    )
+                    ArrowPreference(
                         title = "清除搜索历史",
                         summary = "${search.history.size} 条记录",
                         onClick = vm::clearHistory,

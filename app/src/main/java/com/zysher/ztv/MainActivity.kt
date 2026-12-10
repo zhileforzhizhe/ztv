@@ -23,6 +23,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.runtime.withFrameNanos
@@ -39,6 +40,7 @@ import coil.ImageLoader
 import com.materialkolor.PaletteStyle
 import com.materialkolor.dynamiccolor.ColorSpec
 import com.zysher.ztv.download.DownloadStore
+import com.zysher.ztv.ui.AudioSettingsScreen
 import com.zysher.ztv.ui.ColorPaletteScreen
 import com.zysher.ztv.ui.DownloadsScreen
 import com.zysher.ztv.ui.HistoryScreen
@@ -222,6 +224,9 @@ private fun App(snapshot: ZtvPrefs.Snapshot) {
             // 二次启动有磁盘缓存几乎秒出; 数据未就绪最长 2s 兜底退出(不干等网络);
             // 最短展示 250ms 防闪; 淡出 300ms 渐隐
             var state by remember { mutableStateOf<AppState>(AppState.Splash) }
+            // 遮罩淡出与主内容出现两阶段分离: 先让首页在遮罩下完成首帧组合渲染,
+            // 稳定后遮罩才开始淡出——修"退出遮罩时卡"(同帧既组合首页又淡出, 掉帧)
+            var splashOut by remember { mutableStateOf(false) }
             LaunchedEffect(Unit) {
                 val startAt = System.currentTimeMillis()
                 withTimeoutOrNull(2000) {
@@ -233,7 +238,13 @@ private fun App(snapshot: ZtvPrefs.Snapshot) {
                 kotlinx.coroutines.delay(100)
                 val elapsed = System.currentTimeMillis() - startAt
                 if (elapsed < 250) kotlinx.coroutines.delay(250 - elapsed)
+                // 阶段1: 主内容开始组合(遮罩仍全屏盖住, 吸收首帧组合开销)
                 state = AppState.Main
+                // 阶段2: 等首页首帧上屏稳定, 遮罩才淡出(只做 alpha 变化, 丝滑)
+                withFrameNanos { }
+                withFrameNanos { }
+                kotlinx.coroutines.delay(120)
+                splashOut = true
             }
 
             Box(Modifier.fillMaxSize()) {
@@ -284,6 +295,9 @@ private fun App(snapshot: ZtvPrefs.Snapshot) {
                         entry<Route.Downloads>(swipeDismiss = swipeDismiss) {
                             DownloadsScreen(onBack = { navigator.pop() })
                         }
+                        entry<Route.Audio>(swipeDismiss = swipeDismiss) {
+                            AudioSettingsScreen(onBack = { navigator.pop() })
+                        }
                         entry<Route.History>(swipeDismiss = swipeDismiss) {
                             HistoryScreen(vm, onBack = { navigator.pop() })
                         }
@@ -292,7 +306,7 @@ private fun App(snapshot: ZtvPrefs.Snapshot) {
                 }
                 // 启动遮罩覆盖层：state 离开 Splash 时以 300ms 渐隐淡出（反应快不拖沓）
                 AnimatedVisibility(
-                    visible = state == AppState.Splash,
+                    visible = !splashOut,
                     exit = fadeOut(
                         animationSpec = tween(
                             durationMillis = 300,

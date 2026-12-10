@@ -84,7 +84,7 @@ object ZtvPrefs {
     private val enableNavigationBadge = BoolPref("enableNavigationBadge", true)
     private val enablePredictiveBack = BoolPref("enablePredictiveBack", true)
     private val enableSwipeDismiss = BoolPref("enableSwipeDismiss", true)
-    private val pagerInterceptionMode = IntPref("pagerInterceptionMode", 1)
+    private val pagerInterceptionMode = IntPref("pagerInterceptionMode", 0) // 0=Native 原生嵌套滚动(子列表横滑优先, 修分类按钮被抢), 1=CrossAxisInterceptor 全屏拦截
 
     /** m3u8 分片下载并发线程数（1-64，设置页键盘输入） */
     private val downloadThreads = IntPref("downloadThreads", 16)
@@ -92,6 +92,11 @@ object ZtvPrefs {
     /** 选集布局：false=方格（默认） true=列表（一行一集） */
     private val epListLayout = BoolPref("epListLayout", false)
     private val monetFlowSpeed = IntPref("monetFlowSpeed", 1) // 详情莫奈背景飘动速度: 0低/1中/2高(默认中, 飘动常开)
+
+    // ---- 声音 ----
+    private val audioChannelMode = IntPref("audioChannelMode", 0) // 声道偏好: 0自动/1立体声/2单声道
+    private val playerVolume = FloatPref("playerVolume", 1f) // 播放器音量 0.0-1.0
+    private val audioMuted = BoolPref("audioMuted", false) // 静音
     private val pageScale = FloatPref("pageScale", 1.0f)
     private val selectedMainPage = IntPref("selectedMainPage", 0)
 
@@ -110,6 +115,9 @@ object ZtvPrefs {
     val downloadThreadsFlow: StateFlow<Int> get() = downloadThreads.flow
     val epListLayoutFlow: StateFlow<Boolean> get() = epListLayout.flow
     val monetFlowSpeedFlow: StateFlow<Int> get() = monetFlowSpeed.flow
+    val audioChannelModeFlow: StateFlow<Int> get() = audioChannelMode.flow
+    val playerVolumeFlow: StateFlow<Float> get() = playerVolume.flow
+    val audioMutedFlow: StateFlow<Boolean> get() = audioMuted.flow
     val pageScaleFlow: StateFlow<Float> get() = pageScale.flow
     val selectedMainPageFlow: StateFlow<Int> get() = selectedMainPage.flow
 
@@ -145,6 +153,9 @@ object ZtvPrefs {
         downloadThreads.load()
         epListLayout.load()
         monetFlowSpeed.load()
+        audioChannelMode.load()
+        playerVolume.load()
+        audioMuted.load()
         pageScale.load()
         selectedMainPage.load()
     }
@@ -178,6 +189,9 @@ object ZtvPrefs {
     fun setPagerInterceptionMode(v: Int) = pagerInterceptionMode.set(v)
     fun setDownloadThreads(v: Int) = downloadThreads.set(v.coerceIn(1, 64))
     fun setMonetFlowSpeed(v: Int) = monetFlowSpeed.set(v.coerceIn(0, 2))
+    fun setAudioChannelMode(v: Int) = audioChannelMode.set(v.coerceIn(0, 2))
+    fun setPlayerVolume(v: Float) = playerVolume.set(v.coerceIn(0f, 1f))
+    fun setAudioMuted(v: Boolean) = audioMuted.set(v)
     fun setEpListLayout(v: Boolean) = epListLayout.set(v)
     fun setPageScale(v: Float) = pageScale.set(v)
     fun setSelectedMainPage(v: Int) = selectedMainPage.set(v)

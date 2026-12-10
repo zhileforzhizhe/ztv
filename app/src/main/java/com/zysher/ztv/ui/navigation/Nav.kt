@@ -32,6 +32,10 @@ sealed interface Route : NavKey {
     /** 播放历史（设置页入口，断点续播入口） */
     @Serializable
     data object History : Route
+
+    /** 声音设置（设置页入口，声道偏好/播放器音量/静音） */
+    @Serializable
+    data object Audio : Route
 }
 
 /**

@@ -170,7 +170,9 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
         return
     }
 
-    val player = remember { ExoPlayer.Builder(context).build() }
+    // 挂 trackSelector: 声道偏好(自动/立体声/单声道)经 maxAudioChannelCount 选轨
+    val trackSelector = remember { androidx.media3.exoplayer.trackselection.DefaultTrackSelector(context) }
+    val player = remember { ExoPlayer.Builder(context).setTrackSelector(trackSelector).build() }
 
     // ---- 播放器状态 ----
     var isPlaying by remember { mutableStateOf(false) }
@@ -325,6 +327,27 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
     LaunchedEffect(s.index) {
         positionMs = 0
         durationMs = 0
+    }
+
+    // 声道偏好: 自动不限 / 立体声≤2 / 单声道≤1 (media3 选轨参数)
+    val audioChannelMode by com.zysher.ztv.ZtvPrefs.audioChannelModeFlow.collectAsState()
+    LaunchedEffect(audioChannelMode) {
+        trackSelector.parameters = trackSelector.buildUponParameters()
+            .setMaxAudioChannelCount(
+                when (audioChannelMode) {
+                    1 -> 2
+                    2 -> 1
+                    else -> Int.MAX_VALUE
+                },
+            )
+            .build()
+    }
+
+    // 播放器音量 + 静音(设置 → 声音设置)
+    val playerVolume by com.zysher.ztv.ZtvPrefs.playerVolumeFlow.collectAsState()
+    val audioMuted by com.zysher.ztv.ZtvPrefs.audioMutedFlow.collectAsState()
+    LaunchedEffect(playerVolume, audioMuted) {
+        player.volume = if (audioMuted) 0f else playerVolume
     }
 
     // 控制层自动隐藏 (播放中 4s, 官方 bilibili 同款)
@@ -1660,13 +1683,19 @@ private fun BiliTextBtn(text: String, onClick: () -> Unit) {
     )
 }
 
-/** 详情区块入场动画: 依次错峰渐入+上移(进入播放页时集数/线路等内容顺滑浮现) */
+/**
+ * 详情区块入场动画: 等导航转场动画完成后, 依次错峰由无到有渐入+上移。
+ * 转场期间不播(否则动画在转场中播完, 看起来像闪一下), 转场结束才从 alpha=0 开始。
+ */
 @Composable
 private fun StaggerIn(index: Int, content: @Composable () -> Unit) {
+    val ready = com.zysher.ztv.ui.util.rememberContentReady()
     val a = remember { Animatable(0f) }
-    LaunchedEffect(Unit) {
-        kotlinx.coroutines.delay(index * 70L)
-        a.animateTo(1f, tween(380, easing = CubicBezierEasing(0.33f, 1f, 0.68f, 1f)))
+    LaunchedEffect(ready) {
+        if (ready) {
+            kotlinx.coroutines.delay(index * 70L)
+            a.animateTo(1f, tween(380, easing = CubicBezierEasing(0.33f, 1f, 0.68f, 1f)))
+        }
     }
     Box(
         Modifier.graphicsLayer {

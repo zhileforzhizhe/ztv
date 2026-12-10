@@ -216,29 +216,6 @@ fun HeroBanner(item: VideoItem, onPlay: (VideoItem) -> Unit) {
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            Spacer(Modifier.height(12.dp))
-            // 奈飞式白色播放按钮(标志性行动号召)
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(Color.White)
-                    .padding(start = 14.dp, end = 18.dp, top = 7.dp, bottom = 7.dp),
-            ) {
-                Icon(
-                    Icons.Filled.PlayArrow,
-                    contentDescription = null,
-                    tint = Color.Black,
-                    modifier = Modifier.size(20.dp),
-                )
-                Spacer(Modifier.width(3.dp))
-                Text(
-                    "播放",
-                    color = Color.Black,
-                    fontSize = 14.sp,
-                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-                )
-            }
             if (item.remarks.isNotBlank()) {
                 Spacer(Modifier.height(4.dp))
                 Text(
