@@ -91,6 +91,7 @@ object ZtvPrefs {
 
     /** 选集布局：false=方格（默认） true=列表（一行一集） */
     private val epListLayout = BoolPref("epListLayout", false)
+    private val playerMonetBg = BoolPref("playerMonetBg", false) // 播放详情区莫奈取色背景(默认关)
     private val pageScale = FloatPref("pageScale", 1.0f)
     private val selectedMainPage = IntPref("selectedMainPage", 0)
 
@@ -108,6 +109,7 @@ object ZtvPrefs {
     val pagerInterceptionModeFlow: StateFlow<Int> get() = pagerInterceptionMode.flow
     val downloadThreadsFlow: StateFlow<Int> get() = downloadThreads.flow
     val epListLayoutFlow: StateFlow<Boolean> get() = epListLayout.flow
+    val playerMonetBgFlow: StateFlow<Boolean> get() = playerMonetBg.flow
     val pageScaleFlow: StateFlow<Float> get() = pageScale.flow
     val selectedMainPageFlow: StateFlow<Int> get() = selectedMainPage.flow
 
@@ -142,6 +144,7 @@ object ZtvPrefs {
         pagerInterceptionMode.load()
         downloadThreads.load()
         epListLayout.load()
+        playerMonetBg.load()
         pageScale.load()
         selectedMainPage.load()
     }
@@ -174,6 +177,7 @@ object ZtvPrefs {
     fun setEnableSwipeDismiss(v: Boolean) = enableSwipeDismiss.set(v)
     fun setPagerInterceptionMode(v: Int) = pagerInterceptionMode.set(v)
     fun setDownloadThreads(v: Int) = downloadThreads.set(v.coerceIn(1, 64))
+    fun setPlayerMonetBg(v: Boolean) = playerMonetBg.set(v)
     fun setEpListLayout(v: Boolean) = epListLayout.set(v)
     fun setPageScale(v: Float) = pageScale.set(v)
     fun setSelectedMainPage(v: Int) = selectedMainPage.set(v)

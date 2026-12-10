@@ -18,8 +18,8 @@ android {
         minSdk = 26
         // prelook 同款：29 起手势小白条真正沉浸（无强制不透明 scrim）
         targetSdk = 29
-        versionCode = 15
-        versionName = "3.7.0"
+        versionCode = 16
+        versionName = "3.8.0"
         ndk {
             // 只打 arm64（运行设备为 arm64 手机）
             abiFilters += "arm64-v8a"
@@ -80,4 +80,5 @@ dependencies {
     implementation("androidx.media3:media3-ui:1.4.1")
     // 图片加载
     implementation("io.coil-kt:coil-compose:2.7.0")
+    implementation("androidx.palette:palette-ktx:1.0.0")
 }

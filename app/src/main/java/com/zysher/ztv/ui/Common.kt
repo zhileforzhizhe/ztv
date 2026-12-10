@@ -22,11 +22,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
@@ -502,6 +505,48 @@ fun ShimmerGrid() {
                         Modifier
                             .weight(1f)
                             .fillMaxWidth(),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 奈飞式 Hero 轮播横幅: 精选片 4s 自动轮播, 可手动滑动打断, 右下指示点跟随 */
+@Composable
+fun HeroCarousel(items: List<VideoItem>, onOpenDetail: (VideoItem) -> Unit) {
+    val pagerState = rememberPagerState { items.size }
+    LaunchedEffect(items.size) {
+        if (items.size < 2) return@LaunchedEffect
+        while (true) {
+            kotlinx.coroutines.delay(4000)
+            if (!pagerState.isScrollInProgress) {
+                runCatching {
+                    pagerState.animateScrollToPage((pagerState.currentPage + 1) % items.size)
+                }
+            }
+        }
+    }
+    Box {
+        HorizontalPager(state = pagerState) { page ->
+            HeroBanner(items[page], onOpenDetail)
+        }
+        if (items.size > 1) {
+            Row(
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 20.dp, bottom = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                repeat(items.size) { i ->
+                    Box(
+                        Modifier
+                            .size(if (pagerState.currentPage == i) 7.dp else 5.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (pagerState.currentPage == i) Color.White
+                                else Color.White.copy(alpha = 0.45f),
+                            ),
                     )
                 }
             }

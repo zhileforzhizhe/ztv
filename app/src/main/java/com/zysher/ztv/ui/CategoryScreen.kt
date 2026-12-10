@@ -71,10 +71,10 @@ fun CategoryScreen(
             ) {
                 items(ui.nav.size) { i ->
                     val n = ui.nav[i]
-                    FilterChip(
+                    PandaChip(
                         selected = n.typeId == ui.selectedType,
                         onClick = { vm.selectType(n.typeId) },
-                        label = { Text(n.typeName) },
+                        label = n.typeName,
                     )
                 }
             }
@@ -108,6 +108,22 @@ fun CategoryScreen(
     }
 }
 
+/** 筛选按钮: 选中态走主题主色(panda 模式即黑底白字/白底黑字), 全 App 统一 */
+@Composable
+private fun PandaChip(selected: Boolean, onClick: () -> Unit, label: String) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = { Text(label) },
+        colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            selectedContainerColor = MaterialTheme.colorScheme.primary,
+            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+        ),
+    )
+}
+
 /** 单行筛选: "全部" + 候选值; 传 null = 全部 */
 @Composable
 private fun FilterRow(
@@ -131,18 +147,18 @@ private fun FilterRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             item {
-                FilterChip(
+                PandaChip(
                     selected = selected == null,
                     onClick = { onSelect(null) },
-                    label = { Text("全部") },
+                    label = "全部",
                 )
             }
             items(values.size) { i ->
                 val v = values[i]
-                FilterChip(
+                PandaChip(
                     selected = selected == v,
                     onClick = { onSelect(v) },
-                    label = { Text(v) },
+                    label = v,
                 )
             }
         }

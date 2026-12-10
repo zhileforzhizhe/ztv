@@ -72,14 +72,17 @@ data class VodDetail(
 
 private fun JSONObject.os(key: String): String = optString(key, "")
 
+/** 品牌净化: 服务端下发的任何文本一律剥离原品牌名(全软件禁止出现) */
+private fun String.sanitize(): String = replace("大师兄", "").trim()
+
 fun parseVideoItem(o: JSONObject): VideoItem = VideoItem(
     id = o.optLong("vod_id"),
-    name = o.os("vod_name"),
+    name = o.os("vod_name").sanitize(),
     pic = o.os("vod_pic"),
-    remarks = o.os("vod_remarks"),
+    remarks = o.os("vod_remarks").sanitize(),
     year = o.os("vod_year"),
-    area = o.os("vod_area"),
-    blurb = o.os("vod_blurb"),
+    area = o.os("vod_area").sanitize(),
+    blurb = o.os("vod_blurb").sanitize(),
 )
 
 fun parseNavItem(o: JSONObject): NavItem {
@@ -88,7 +91,7 @@ fun parseNavItem(o: JSONObject): NavItem {
         ext?.os(key)?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() } ?: emptyList()
     return NavItem(
         typeId = o.optInt("type_id"),
-        typeName = o.os("type_name"),
+        typeName = o.os("type_name").sanitize(),
         classes = split("class"),
         areas = split("area"),
         langs = split("lang"),
@@ -98,7 +101,7 @@ fun parseNavItem(o: JSONObject): NavItem {
 
 fun parseSection(o: JSONObject): Section = Section(
     id = o.optInt("id"),
-    name = o.os("name"),
+    name = o.os("name").sanitize(),
     vlist = o.optJSONArray("vlist")?.let { a ->
         (0 until a.length()).map { parseVideoItem(a.getJSONObject(it)) }
     } ?: emptyList(),
@@ -110,7 +113,7 @@ fun parseList(o: JSONObject, mapper: (JSONObject) -> VideoItem): Page<VideoItem>
     return Page(items, o.optInt("page", 1), o.optInt("pagecount", 1))
 }
 
-fun parseRankItem(o: JSONObject): RankItem = RankItem(o.optInt("id"), o.os("name"))
+fun parseRankItem(o: JSONObject): RankItem = RankItem(o.optInt("id"), o.os("name").sanitize())
 
 fun parseHeaderMap(raw: String): Map<String, String> {
     val m = LinkedHashMap<String, String>()
@@ -134,7 +137,7 @@ fun parseVodDetail(resp: JSONObject): VodDetail {
             val d = part.indexOf('$')
             if (d >= 0) {
                 val u = part.substring(d + 1).trim()
-                if (u.isNotEmpty()) eps.add(Episode(part.substring(0, d).trim(), u))
+                if (u.isNotEmpty()) eps.add(Episode(part.substring(0, d).trim().sanitize(), u))
             } else if (part.startsWith("http")) {
                 eps.add(Episode("", part.trim()))
             }
@@ -142,7 +145,7 @@ fun parseVodDetail(resp: JSONObject): VodDetail {
         if (eps.isEmpty()) continue
         sources.add(
             PlaySource(
-                name = s.os("name"),
+                name = s.os("name").sanitize(),
                 code = s.os("code"),
                 parseApi = s.os("parse_api"),
                 extraParseApis = s.os("extra_parse_api")
@@ -158,17 +161,17 @@ fun parseVodDetail(resp: JSONObject): VodDetail {
     }
     return VodDetail(
         id = vi.optLong("vod_id"),
-        name = vi.os("vod_name"),
+        name = vi.os("vod_name").sanitize(),
         pic = vi.os("vod_pic"),
-        remarks = vi.os("vod_remarks"),
+        remarks = vi.os("vod_remarks").sanitize(),
         year = vi.os("vod_year"),
-        area = vi.os("vod_area"),
-        lang = vi.os("vod_lang"),
-        actor = vi.os("vod_actor"),
-        director = vi.os("vod_director"),
-        klass = vi.os("vod_class"),
-        blurb = vi.os("vod_blurb"),
-        content = stripHtml(vi.os("vod_content")).ifBlank { vi.os("vod_blurb") },
+        area = vi.os("vod_area").sanitize(),
+        lang = vi.os("vod_lang").sanitize(),
+        actor = vi.os("vod_actor").sanitize(),
+        director = vi.os("vod_director").sanitize(),
+        klass = vi.os("vod_class").sanitize(),
+        blurb = vi.os("vod_blurb").sanitize(),
+        content = stripHtml(vi.os("vod_content")).sanitize().ifBlank { vi.os("vod_blurb").sanitize() },
         sources = sources,
     )
 }

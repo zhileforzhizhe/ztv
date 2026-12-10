@@ -73,11 +73,14 @@ fun HomeScreen(
                         .nestedScroll(scrollBehavior.nestedScrollConnection),
                     contentPadding = innerPadding,
             ) {
-                // 奈飞式 Hero 横幅（首页第一屏大图，第一个分区第一部片）
-                val hero = home.sections.firstOrNull()?.vlist?.firstOrNull()
-                if (hero != null) {
+                // 奈飞式 Hero 轮播横幅（首页第一屏大图: 各精选分区首片轮播, 4s 自动换页）
+                val heroes = home.sections
+                    .mapNotNull { it.vlist.firstOrNull() }
+                    .distinctBy { it.id }
+                    .take(5)
+                if (heroes.isNotEmpty()) {
                     item(key = "hero") {
-                        HeroBanner(hero, onOpenDetail)
+                        HeroCarousel(heroes, onOpenDetail)
                     }
                 }
                 // 「继续观看」断点续播区（有历史才显示，奈飞式首屏）

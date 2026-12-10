@@ -33,6 +33,7 @@ import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.preference.ArrowPreference
+import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
@@ -76,6 +77,7 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
 
     val history by com.zysher.ztv.history.WatchHistory.entries.collectAsState()
     val threads by ZtvPrefs.downloadThreadsFlow.collectAsState()
+    val monetBg by ZtvPrefs.playerMonetBgFlow.collectAsState()
     var showThreadDialog by remember { mutableStateOf(false) }
     var threadInput by remember { mutableStateOf("16") }
 
@@ -128,6 +130,12 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
                         title = "清除搜索历史",
                         summary = "${search.history.size} 条记录",
                         onClick = vm::clearHistory,
+                    )
+                    SwitchPreference(
+                        title = "详情页莫奈取色背景",
+                        summary = "播放页详情区背景取自封面主题色（动态渐变）",
+                        checked = monetBg,
+                        onCheckedChange = { ZtvPrefs.setPlayerMonetBg(it) },
                     )
                 }
 

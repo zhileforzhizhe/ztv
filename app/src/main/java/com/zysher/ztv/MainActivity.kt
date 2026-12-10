@@ -22,6 +22,9 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -206,10 +209,20 @@ private fun App(snapshot: ZtvPrefs.Snapshot) {
                 )
             }
 
-            // 启动遮罩：最短展示 450ms 后慢速淡出（600ms EaseOutCubic）
+            // 启动遮罩: 首页数据加载完成(封面/文字就绪)即提前渐隐撤场;
+            // 数据未就绪最长 6s 兜底退出; 最短展示 500ms 防闪; 淡出 600ms EaseOutCubic
             var state by remember { mutableStateOf<AppState>(AppState.Splash) }
             LaunchedEffect(Unit) {
-                kotlinx.coroutines.delay(450)
+                val startAt = System.currentTimeMillis()
+                withTimeoutOrNull(6000) {
+                    snapshotFlow {
+                        vm.home.value.sections.isNotEmpty() || vm.home.value.error != null
+                    }.first { it }
+                }
+                // 数据就绪后再给首屏 500ms 渲染时间（封面/文字上屏）
+                kotlinx.coroutines.delay(500)
+                val elapsed = System.currentTimeMillis() - startAt
+                if (elapsed < 500) kotlinx.coroutines.delay(500 - elapsed)
                 state = AppState.Main
             }
 
