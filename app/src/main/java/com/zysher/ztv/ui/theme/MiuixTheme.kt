@@ -9,6 +9,7 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.graphics.Color
@@ -73,11 +74,14 @@ private fun miuixToM3(dark: Boolean): ColorScheme {
 @Composable
 fun MiuixKernelSUTheme(
     appSettings: AppSettings,
+    forceDark: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
     val systemDarkTheme = isSystemInDarkTheme()
-    val darkTheme = appSettings.colorMode.isDark || (appSettings.colorMode.isSystem && systemDarkTheme)
+    // forceDark: 播放页恒定深色(不随 App 深浅), SYSTEM/LIGHT/DARK→DARK, Monet 系→MonetDark
+    val darkTheme = forceDark || appSettings.colorMode.isDark ||
+            (appSettings.colorMode.isSystem && systemDarkTheme)
     val colorStyle = appSettings.paletteStyle
     val colorSpec = appSettings.colorSpec
 
@@ -113,8 +117,14 @@ fun MiuixKernelSUTheme(
     val darkColors = if (panda) pandaDarkColors()
     else top.yukonga.miuix.kmp.theme.darkColorScheme()
 
-    val controller = ThemeController(
+    val effectiveMode = if (forceDark) {
         when (appSettings.colorMode) {
+            ColorMode.SYSTEM, ColorMode.LIGHT, ColorMode.DARK -> ColorMode.DARK
+            else -> ColorMode.MONET_DARK
+        }
+    } else appSettings.colorMode
+    val controller = ThemeController(
+        when (effectiveMode) {
             ColorMode.SYSTEM -> ColorSchemeMode.System
             ColorMode.LIGHT -> ColorSchemeMode.Light
             ColorMode.DARK -> ColorSchemeMode.Dark
@@ -138,6 +148,20 @@ fun MiuixKernelSUTheme(
                 WindowInsetsControllerCompat(window, window.decorView).apply {
                     isAppearanceLightStatusBars = !darkTheme
                     isAppearanceLightNavigationBars = !darkTheme
+                }
+            }
+            if (forceDark) {
+                // 播放页深色主题卸载时按全局设置恢复状态栏图标深浅(外层主题不会重跑)
+                DisposableEffect(Unit) {
+                    onDispose {
+                        val window = (context as? Activity)?.window ?: return@onDispose
+                        val restoreDark = appSettings.colorMode.isDark ||
+                                (appSettings.colorMode.isSystem && systemDarkTheme)
+                        WindowInsetsControllerCompat(window, window.decorView).apply {
+                            isAppearanceLightStatusBars = !restoreDark
+                            isAppearanceLightNavigationBars = !restoreDark
+                        }
+                    }
                 }
             }
             CompositionLocalProvider(

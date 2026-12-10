@@ -86,6 +86,13 @@ class MainActivity : ComponentActivity() {
             ImageLoader.Builder(this)
                 .crossfade(true)
                 .allowRgb565(true)
+                // 图片磁盘缓存上限 64MB（缓存占用瘦身, 超限自动清最旧）
+                .diskCache {
+                    coil.disk.DiskCache.Builder()
+                        .directory(cacheDir.resolve("image_cache"))
+                        .maxSizeBytes(64L * 1024 * 1024)
+                        .build()
+                }
                 .build(),
         )
         val snapshot = ZtvPrefs.snapshot()
@@ -209,8 +216,8 @@ private fun App(snapshot: ZtvPrefs.Snapshot) {
                 )
             }
 
-            // 启动遮罩: 首页数据加载完成(封面/文字就绪)即提前渐隐撤场;
-            // 数据未就绪最长 6s 兜底退出; 最短展示 500ms 防闪; 淡出 600ms EaseOutCubic
+            // 启动遮罩: 首页数据加载完成(封面/文字就绪)即提前渐隐撤场(反应要快);
+            // 数据未就绪最长 6s 兜底退出; 最短展示 250ms 防闪; 淡出 300ms 渐隐
             var state by remember { mutableStateOf<AppState>(AppState.Splash) }
             LaunchedEffect(Unit) {
                 val startAt = System.currentTimeMillis()
@@ -219,10 +226,10 @@ private fun App(snapshot: ZtvPrefs.Snapshot) {
                         vm.home.value.sections.isNotEmpty() || vm.home.value.error != null
                     }.first { it }
                 }
-                // 数据就绪后再给首屏 500ms 渲染时间（封面/文字上屏）
-                kotlinx.coroutines.delay(500)
+                // 数据就绪后再给首屏 150ms 渲染时间（封面/文字上屏）—— 遮罩反应要快
+                kotlinx.coroutines.delay(150)
                 val elapsed = System.currentTimeMillis() - startAt
-                if (elapsed < 500) kotlinx.coroutines.delay(500 - elapsed)
+                if (elapsed < 250) kotlinx.coroutines.delay(250 - elapsed)
                 state = AppState.Main
             }
 
@@ -265,8 +272,11 @@ private fun App(snapshot: ZtvPrefs.Snapshot) {
                                 onBack = { navigator.pop() },
                             )
                         }
-                        entry<Route.Player>(swipeDismiss = swipeDismiss) { key ->
-                            PlayerRoute(vm, key.vodId, onClose = { navigator.pop() })
+                        // 播放页: 禁右滑退出(左右滑只做快进/快退手势) + 恒定深色(不随 App 深浅)
+                        entry<Route.Player>(swipeDismiss = NavSwipeDirection.None) { key ->
+                            KernelSUTheme(appSettings = appSettings, forceDark = true) {
+                                PlayerRoute(vm, key.vodId, onClose = { navigator.pop() })
+                            }
                         }
                         entry<Route.Downloads>(swipeDismiss = swipeDismiss) {
                             DownloadsScreen(onBack = { navigator.pop() })
@@ -277,12 +287,12 @@ private fun App(snapshot: ZtvPrefs.Snapshot) {
                     }
                 }
                 }
-                // 启动遮罩覆盖层：state 离开 Splash 时以 600ms EaseOutCubic 慢速淡出
+                // 启动遮罩覆盖层：state 离开 Splash 时以 300ms 渐隐淡出（反应快不拖沓）
                 AnimatedVisibility(
                     visible = state == AppState.Splash,
                     exit = fadeOut(
                         animationSpec = tween(
-                            durationMillis = 600,
+                            durationMillis = 300,
                             easing = CubicBezierEasing(0.33f, 1f, 0.68f, 1f),
                         ),
                     ),

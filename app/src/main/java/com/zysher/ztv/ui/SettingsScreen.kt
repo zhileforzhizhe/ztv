@@ -77,7 +77,7 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
 
     val history by com.zysher.ztv.history.WatchHistory.entries.collectAsState()
     val threads by ZtvPrefs.downloadThreadsFlow.collectAsState()
-    val monetBg by ZtvPrefs.playerMonetBgFlow.collectAsState()
+    val monetDynamic by ZtvPrefs.monetDynamicFlow.collectAsState()
     var showThreadDialog by remember { mutableStateOf(false) }
     var threadInput by remember { mutableStateOf("16") }
 
@@ -132,10 +132,10 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
                         onClick = vm::clearHistory,
                     )
                     SwitchPreference(
-                        title = "详情页莫奈取色背景",
-                        summary = "播放页详情区背景取自封面主题色（动态渐变）",
-                        checked = monetBg,
-                        onCheckedChange = { ZtvPrefs.setPlayerMonetBg(it) },
+                        title = "详情背景动态渐变",
+                        summary = "莫奈取色背景的颜色缓慢流动飘动（取色背景常开）",
+                        checked = monetDynamic,
+                        onCheckedChange = { ZtvPrefs.setMonetDynamic(it) },
                     )
                 }
 

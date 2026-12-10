@@ -18,8 +18,8 @@ android {
         minSdk = 26
         // prelook 同款：29 起手势小白条真正沉浸（无强制不透明 scrim）
         targetSdk = 29
-        versionCode = 16
-        versionName = "3.8.0"
+        versionCode = 17
+        versionName = "3.9.0"
         ndk {
             // 只打 arm64（运行设备为 arm64 手机）
             abiFilters += "arm64-v8a"
@@ -31,8 +31,22 @@ android {
     }
 
     buildTypes {
+        debug {
+            // APK 瘦身: debug 包也跑 R8 裁剪 + 资源收缩(未裁剪 dex 81MB → 裁后大幅缩小)
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+        }
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
         }
     }
 

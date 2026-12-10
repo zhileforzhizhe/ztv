@@ -32,6 +32,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -200,7 +201,7 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
     var speedBoost by remember { mutableStateOf(false) } // 长按 2x 倍速畅看中 (bilibili-pure 同款)
     var infoExpanded by remember { mutableStateOf(false) } // 简介展开
     val epListLayout by com.zysher.ztv.ZtvPrefs.epListLayoutFlow.collectAsState() // 选集布局: 方格/列表
-    val monetBg by com.zysher.ztv.ZtvPrefs.playerMonetBgFlow.collectAsState() // 详情区莫奈取色背景(默认关)
+    val monetDynamic by com.zysher.ztv.ZtvPrefs.monetDynamicFlow.collectAsState() // 详情莫奈背景动态渐变(取色常开)
     var monetColors by remember { mutableStateOf<List<Color>?>(null) } // 封面取色染层
     val detailListState = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -359,9 +360,9 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
     // 详情区莫奈取色: 封面 Palette 取主色 → 半透明染层(深色压暗浅色减淡), 详情区背景渐变用
     val monetDark = isInDarkTheme()
     val monetPic = detail.detail?.pic
-    LaunchedEffect(monetBg, monetPic, monetDark) {
+    LaunchedEffect(monetPic, monetDark) {
         monetColors = null
-        if (!monetBg || monetPic.isNullOrBlank()) return@LaunchedEffect
+        if (monetPic.isNullOrBlank()) return@LaunchedEffect
         val ctx = context
         val bmp = withContext(Dispatchers.IO) {
             runCatching {
@@ -529,10 +530,11 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                     if (fullscreen) {
                         Modifier.fillMaxSize()
                     } else {
-                        // 竖屏: 画面从状态栏下开始（状态栏叠在上方黑区上，不再压住视频）
+                        // 竖屏: 画面从状态栏下开始再往下沉 16dp(不紧贴顶, 长屏机好够到)
                         Modifier
-                            .aspectRatio(16f / 9f)
                             .statusBarsPadding()
+                            .padding(top = 16.dp)
+                            .aspectRatio(16f / 9f)
                     },
                 ),
         ) {
@@ -987,11 +989,8 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                         BiliTextBtn("选集") {
                             if (fullscreen) showEpSheet = true
                             else {
-                                // 竖屏: 滚动详情列表到选集标题处 (info=0, sources>1 时 eptitle=2)
-                                val srcCount = detail.detail?.sources?.size ?: 0
-                                scope.launch {
-                                    detailListState.animateScrollToItem(1 + (if (srcCount > 1) 1 else 0))
-                                }
+                                // 竖屏: 介绍/线路固定后集数区就在头部, 滚到集数列表顶即可
+                                scope.launch { detailListState.animateScrollToItem(0) }
                             }
                         }
                         BiliTextBtn("下载") { downloadCurrent() }
@@ -1026,6 +1025,7 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
         }
 
         // ---- 竖屏: 详情信息卡 + 线路 + 选集（奈飞式播放详情页） ----
+        // 介绍/线路/选集标题固定不滚, 仅集数区上下滑(选集滑动不影响上面的介绍)
         if (!fullscreen) {
             MonetBackdrop(
                 modifier = Modifier
@@ -1033,113 +1033,105 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                     .weight(1f),
                 base = MaterialTheme.colorScheme.background,
                 colors = monetColors,
+                dynamic = monetDynamic,
             ) {
-            LazyColumn(
-                Modifier.fillMaxSize(),
-                state = detailListState,
-            ) {
-                // 视频信息卡: 片名 + 元信息 + 简介可展开
-                item(key = "info") {
-                    Box(Modifier.animateItem(fadeInSpec = tween(350))) {
-                        VodInfoCard(detail.detail, s, infoExpanded) { infoExpanded = !infoExpanded }
-                    }
-                }
+                Column(Modifier.fillMaxSize()) {
+                    // 固定区 1: 视频信息卡(片名 + 元信息 + 简介可展开)
+                    VodInfoCard(detail.detail, s, infoExpanded) { infoExpanded = !infoExpanded }
 
-                // 线路
-                val sources = detail.detail?.sources.orEmpty()
-                if (sources.size > 1) {
-                    item(key = "sources") {
-                        Box(Modifier.animateItem(fadeInSpec = tween(350, delayMillis = 60))) {
-                            // 多线路换行排布(摆不下进第二行/第三行), 不再左右滚动
-                            FlowRow(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                sources.forEachIndexed { i, src ->
-                                    SourceChip(
-                                        text = src.name.ifBlank { "线路${i + 1}" },
-                                        selected = i == s.sourceIndex,
-                                        onClick = { vm.switchSource(i) },
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // 选集标题 + 布局切换（方格/列表）
-                item(key = "eptitle") {
-                    Box(Modifier.animateItem(fadeInSpec = tween(350, delayMillis = 120))) {
-                        Row(
+                    // 固定区 2: 线路(多线路换行, 摆不下进第二行/第三行)
+                    val sources = detail.detail?.sources.orEmpty()
+                    if (sources.size > 1) {
+                        FlowRow(
                             Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                "选集",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                "${s.episodes.size} 集",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Spacer(Modifier.weight(1f))
-                            // 方格 ⇄ 列表 布局切换
-                            Text(
-                                if (epListLayout) "方格" else "列表",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable { com.zysher.ztv.ZtvPrefs.setEpListLayout(!epListLayout) }
-                                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                            )
-                        }
-                    }
-                }
-
-                if (epListLayout) {
-                    // ---- 列表模式: 一行一集，上下滑动选集（左右留边不贴屏幕） ----
-                    itemsIndexedList(
-                        s.episodes,
-                        key = { i, _ -> "ep$i" },
-                    ) { i, ep ->
-                        Box(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp)) {
-                            EpisodeRow(vm, s, i, ep)
-                        }
-                    }
-                } else {
-                    // ---- 方格模式: 4 列等宽等高方格（行级回收，行间距 8dp 不黏连） ----
-                    itemsIndexedList(
-                        s.episodes.chunked(4),
-                        key = { rowIdx, _ -> "eprow$rowIdx" },
-                    ) { rowIdx, row ->
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .animateItem(fadeInSpec = tween(350, delayMillis = 160 + (rowIdx % 3) * 40))
-                                .padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
+                                .padding(horizontal = 16.dp, vertical = 4.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            row.forEachIndexed { colIdx, ep ->
-                                Box(Modifier.weight(1f)) {
-                                    EpisodeCell(vm, s, rowIdx * 4 + colIdx, ep)
-                                }
+                            sources.forEachIndexed { i, src ->
+                                SourceChip(
+                                    text = src.name.ifBlank { "线路${i + 1}" },
+                                    selected = i == s.sourceIndex,
+                                    onClick = { vm.switchSource(i) },
+                                )
                             }
-                            repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
                         }
                     }
+
+                    // 固定区 3: 选集标题 + 布局切换(方格/列表)
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "选集",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            "${s.episodes.size} 集",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.weight(1f))
+                        Text(
+                            if (epListLayout) "方格" else "列表",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { com.zysher.ztv.ZtvPrefs.setEpListLayout(!epListLayout) }
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                        )
+                    }
+
+                    // 滚动区: 仅集数(上下滑不出集数范围)
+                    LazyColumn(
+                        Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        state = detailListState,
+                    ) {
+                        if (epListLayout) {
+                            // ---- 列表模式: 一行一集，上下滑动选集（左右留边不贴屏幕） ----
+                            itemsIndexedList(
+                                s.episodes,
+                                key = { i, _ -> "ep$i" },
+                            ) { i, ep ->
+                                Box(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp)) {
+                                    EpisodeRow(vm, s, i, ep)
+                                }
+                            }
+                        } else {
+                            // ---- 方格模式: 4 列等宽等高方格（行级回收，行间距 8dp 不黏连） ----
+                            itemsIndexedList(
+                                s.episodes.chunked(4),
+                                key = { rowIdx, _ -> "eprow$rowIdx" },
+                            ) { rowIdx, row ->
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .animateItem(fadeInSpec = tween(350, delayMillis = 160 + (rowIdx % 3) * 40))
+                                        .padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    row.forEachIndexed { colIdx, ep ->
+                                        Box(Modifier.weight(1f)) {
+                                            EpisodeCell(vm, s, rowIdx * 4 + colIdx, ep)
+                                        }
+                                    }
+                                    repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                                }
+                            }
+                        }
+                        item(key = "bottom") { Spacer(Modifier.height(24.dp)) }
+                    }
                 }
-                item(key = "bottom") { Spacer(Modifier.height(24.dp)) }
-            }
             }
         }
     }
@@ -1615,15 +1607,26 @@ private fun MonetBackdrop(
     modifier: Modifier = Modifier,
     base: Color,
     colors: List<Color>?,
+    dynamic: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     if (colors != null) {
-        val phase by rememberInfiniteTransition(label = "monet").animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(tween(8000, easing = LinearEasing), RepeatMode.Reverse),
-            label = "monetPhase",
-        )
+        // 取色完成过渡: 封面取色就绪后染层 800ms 渐入(默认底色 → 莫奈色渐变)
+        val reveal = remember { Animatable(0f) }
+        LaunchedEffect(Unit) {
+            reveal.animateTo(1f, tween(800))
+        }
+        // 动态渐变(开关, 默认关): 8s 周期呼吸; 关时静止省电
+        val phase = if (dynamic) {
+            rememberInfiniteTransition(label = "monet").animateFloat(
+                initialValue = 0f,
+                targetValue = 1f,
+                animationSpec = infiniteRepeatable(tween(8000, easing = LinearEasing), RepeatMode.Reverse),
+                label = "monetPhase",
+            ).value
+        } else {
+            0.5f
+        }
         Box(
             modifier
                 .background(base)
@@ -1631,7 +1634,7 @@ private fun MonetBackdrop(
                     val boost = 0.7f + 0.3f * phase
                     drawRect(
                         Brush.verticalGradient(
-                            colors.map { it.copy(alpha = it.alpha * boost) },
+                            colors.map { it.copy(alpha = it.alpha * boost * reveal.value) },
                             startY = 0f,
                             endY = size.height,
                         ),

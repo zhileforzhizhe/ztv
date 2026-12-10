@@ -267,12 +267,18 @@ fun SectionRow(title: String, items: List<VideoItem>, onClick: (VideoItem) -> Un
                 fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
             )
         }
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            items(items.size) { i ->
-                PosterCard(items[i], Modifier.width(110.dp), onClick)
+        // 分区片单平铺 3 列（不再左右滑: 横滑已被主页 tab 切换占用）
+        items.chunked(3).forEach { row ->
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                row.forEach { v ->
+                    PosterCard(v, Modifier.weight(1f), onClick)
+                }
+                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
     }

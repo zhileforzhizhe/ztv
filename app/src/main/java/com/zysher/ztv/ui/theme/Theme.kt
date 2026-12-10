@@ -65,10 +65,12 @@ fun ColorSpec.SpecVersion.effectiveFor(style: PaletteStyle): ColorSpec.SpecVersi
 @Composable
 fun KernelSUTheme(
     appSettings: AppSettings,
+    forceDark: Boolean = false,
     content: @Composable () -> Unit
 ) {
     MiuixKernelSUTheme(
         appSettings = appSettings,
+        forceDark = forceDark,
         content = content
     )
 }
