@@ -213,7 +213,7 @@ class DownloadService : Service() {
             }
 
             val list = segs.segments
-            val threads = com.zysher.ztv.ZtvPrefs.downloadThreadsFlow.value.coerceIn(1, 8)
+            val threads = com.zysher.ztv.ZtvPrefs.downloadThreadsFlow.value.coerceIn(1, 64)
             if (threads <= 1) {
                 // 单线程：串行逐段
                 for ((i, seg) in list.withIndex()) {

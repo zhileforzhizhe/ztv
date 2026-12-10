@@ -10,6 +10,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -73,6 +76,8 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
 
     val history by com.zysher.ztv.history.WatchHistory.entries.collectAsState()
     val threads by ZtvPrefs.downloadThreadsFlow.collectAsState()
+    var showThreadDialog by remember { mutableStateOf(false) }
+    var threadInput by remember { mutableStateOf("16") }
 
     Scaffold(
         topBar = {
@@ -139,8 +144,11 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
                     )
                     ArrowPreference(
                         title = "下载线程数",
-                        summary = "同时下载 $threads 个分片 · 点击调整（1-8）",
-                        onClick = { ZtvPrefs.setDownloadThreads(threads % 8 + 1) },
+                        summary = "同时下载 $threads 个分片 · 点击输入（1-64）",
+                        onClick = {
+                            threadInput = threads.toString()
+                            showThreadDialog = true
+                        },
                     )
                 }
 
@@ -170,5 +178,58 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
                 Spacer(Modifier.height(24.dp + bottomInnerPadding))
             }
         }
+    }
+
+    // 下载线程数键盘输入对话框（正则校验 1-64）
+    if (showThreadDialog) {
+        val valid = Regex("^[1-9][0-9]{0,1}$").matches(threadInput.trim()) &&
+            threadInput.trim().toInt() in 1..64
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showThreadDialog = false },
+            title = { Text("下载线程数", style = MaterialTheme.typography.titleMedium) },
+            text = {
+                androidx.compose.foundation.layout.Column {
+                    Text(
+                        "同时下载的分片数量（1-64）。线程越多速度越快，" +
+                            "但过高可能被源站限流或占用较多内存。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    androidx.compose.material3.OutlinedTextField(
+                        value = threadInput,
+                        onValueChange = { v ->
+                            // 只允许数字，最多 2 位（正则 ^[0-9]{0,2}$ 源头拦截）
+                            if (Regex("^[0-9]{0,2}$").matches(v)) threadInput = v
+                        },
+                        singleLine = true,
+                        isError = threadInput.isNotBlank() && !valid,
+                        supportingText = {
+                            if (threadInput.isNotBlank() && !valid) {
+                                Text("请输入 1-64 之间的整数", color = MaterialTheme.colorScheme.error)
+                            }
+                        },
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                            keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
+                        ),
+                    )
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(
+                    onClick = {
+                        val n = threadInput.trim().toIntOrNull() ?: return@TextButton
+                        if (n in 1..64) ZtvPrefs.setDownloadThreads(n)
+                        showThreadDialog = false
+                    },
+                    enabled = valid,
+                ) { Text("确定") }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { showThreadDialog = false }) {
+                    Text("取消")
+                }
+            },
+        )
     }
 }

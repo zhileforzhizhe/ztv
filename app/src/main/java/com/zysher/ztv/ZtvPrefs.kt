@@ -86,8 +86,11 @@ object ZtvPrefs {
     private val enableSwipeDismiss = BoolPref("enableSwipeDismiss", true)
     private val pagerInterceptionMode = IntPref("pagerInterceptionMode", 1)
 
-    /** m3u8 分片下载并发线程数（1-8） */
-    private val downloadThreads = IntPref("downloadThreads", 3)
+    /** m3u8 分片下载并发线程数（1-64，设置页键盘输入） */
+    private val downloadThreads = IntPref("downloadThreads", 16)
+
+    /** 选集布局：false=方格（默认） true=列表（一行一集） */
+    private val epListLayout = BoolPref("epListLayout", false)
     private val pageScale = FloatPref("pageScale", 1.0f)
     private val selectedMainPage = IntPref("selectedMainPage", 0)
 
@@ -104,6 +107,7 @@ object ZtvPrefs {
     val enableSwipeDismissFlow: StateFlow<Boolean> get() = enableSwipeDismiss.flow
     val pagerInterceptionModeFlow: StateFlow<Int> get() = pagerInterceptionMode.flow
     val downloadThreadsFlow: StateFlow<Int> get() = downloadThreads.flow
+    val epListLayoutFlow: StateFlow<Boolean> get() = epListLayout.flow
     val pageScaleFlow: StateFlow<Float> get() = pageScale.flow
     val selectedMainPageFlow: StateFlow<Int> get() = selectedMainPage.flow
 
@@ -137,6 +141,7 @@ object ZtvPrefs {
         enableSwipeDismiss.load()
         pagerInterceptionMode.load()
         downloadThreads.load()
+        epListLayout.load()
         pageScale.load()
         selectedMainPage.load()
     }
@@ -168,7 +173,8 @@ object ZtvPrefs {
     fun setEnablePredictiveBack(v: Boolean) = enablePredictiveBack.set(v)
     fun setEnableSwipeDismiss(v: Boolean) = enableSwipeDismiss.set(v)
     fun setPagerInterceptionMode(v: Int) = pagerInterceptionMode.set(v)
-    fun setDownloadThreads(v: Int) = downloadThreads.set(v.coerceIn(1, 8))
+    fun setDownloadThreads(v: Int) = downloadThreads.set(v.coerceIn(1, 64))
+    fun setEpListLayout(v: Boolean) = epListLayout.set(v)
     fun setPageScale(v: Float) = pageScale.set(v)
     fun setSelectedMainPage(v: Int) = selectedMainPage.set(v)
 

@@ -28,7 +28,10 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.Button
@@ -158,8 +161,89 @@ fun VideoGrid(
     }
 }
 
-/** 首页推荐分区（标题主色竖条 + 横滑海报） */
+/**
+ * 奈飞式 Hero 横幅: 大图 + 渐变遮罩 + 大标题 + 播放按钮。
+ * 渐变尾部渐隐到页面底色，与下方列表无缝衔接（奈飞首页招牌排版）。
+ */
 @Composable
+fun HeroBanner(item: VideoItem, onPlay: (VideoItem) -> Unit) {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(380.dp)
+            .clickable { onPlay(item) },
+    ) {
+        coil.compose.AsyncImage(
+            model = item.pic,
+            contentDescription = item.name,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+        )
+        // 双层渐变: 底部压黑保文字可读 + 尾部渐隐到页面底色
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0f to Color.Transparent,
+                        0.55f to Color.Black.copy(alpha = 0.25f),
+                        0.8f to Color.Black.copy(alpha = 0.6f),
+                        1f to Color.Black.copy(alpha = 0.86f),
+                    ),
+                ),
+        )
+        Column(
+            Modifier
+                .align(Alignment.BottomStart)
+                .padding(horizontal = 20.dp, vertical = 18.dp),
+        ) {
+            Text(
+                item.name,
+                color = Color.White,
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (item.remarks.isNotBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    item.remarks,
+                    color = Color.White.copy(alpha = 0.75f),
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.height(14.dp))
+            // 播放按钮: 纯白底黑字胶囊（奈飞同款高对比）
+            Row(
+                Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.White)
+                    .clickable { onPlay(item) }
+                    .padding(horizontal = 20.dp, vertical = 9.dp),
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+            ) {
+                Icon(
+                    Icons.Filled.PlayArrow,
+                    contentDescription = null,
+                    tint = Color.Black,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    "播放",
+                    color = Color.Black,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                )
+            }
+        }
+    }
+}
+
+/** 首页推荐分区（标题主色竖条 + 横滑海报） */@Composable
 fun SectionRow(title: String, items: List<VideoItem>, onClick: (VideoItem) -> Unit) {
     Column {
         Row(

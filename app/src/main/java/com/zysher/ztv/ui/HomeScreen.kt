@@ -73,6 +73,13 @@ fun HomeScreen(
                         .nestedScroll(scrollBehavior.nestedScrollConnection),
                     contentPadding = innerPadding,
             ) {
+                // 奈飞式 Hero 横幅（首页第一屏大图，第一个分区第一部片）
+                val hero = home.sections.firstOrNull()?.vlist?.firstOrNull()
+                if (hero != null) {
+                    item(key = "hero") {
+                        HeroBanner(hero, onOpenDetail)
+                    }
+                }
                 // 「继续观看」断点续播区（有历史才显示，奈飞式首屏）
                 if (history.isNotEmpty()) {
                     item(key = "continue") {

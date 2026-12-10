@@ -1,57 +1,26 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 启动遮罩 logo（浅色背景用·深线条）: 小电视 + 播放三角, 与应用图标同源 -->
+<!-- 启动遮罩 logo（浅色背景用·深线条）: 圆形小人, 与应用图标同源 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="96dp"
     android:height="96dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <group
-        android:scaleX="0.62"
-        android:scaleY="0.62"
-        android:pivotX="54"
-        android:pivotY="54">
+    <!-- 圆脸 -->
+    <path
+        android:strokeColor="#1B1B1F"
+        android:strokeWidth="3.6"
+        android:fillColor="#00000000"
+        android:strokeLineCap="round"
+        android:pathData="M34,54 a20,20 0 1 0 40,0 a20,20 0 1 0 -40,0 Z" />
 
-        <path
-            android:strokeColor="#1B1B1F"
-            android:strokeWidth="4.5"
-            android:fillColor="#00000000"
-            android:strokeLineCap="round"
-            android:pathData="M43,43.5 L33.5,29" />
-        <path
-            android:strokeColor="#1B1B1F"
-            android:strokeWidth="4.5"
-            android:fillColor="#00000000"
-            android:strokeLineCap="round"
-            android:pathData="M65,43.5 L74.5,29" />
+    <!-- 左眼 (竖椭圆) -->
+    <path
+        android:fillColor="#1B1B1F"
+        android:pathData="M44.2,51.5 a3,3 0 0 1 6,0 v5 a3,3 0 0 1 -6,0 Z" />
 
-        <path
-            android:strokeColor="#1B1B1F"
-            android:strokeWidth="4.5"
-            android:fillColor="#00000000"
-            android:strokeLineCap="round"
-            android:strokeLineJoin="round"
-            android:pathData="M31,43.5 L77,43.5 A7.5,7.5 0 0 1 84.5,51 L84.5,72 A7.5,7.5 0 0 1 77,79.5 L31,79.5 A7.5,7.5 0 0 1 23.5,72 L23.5,51 A7.5,7.5 0 0 1 31,43.5 Z" />
-
-        <path
-            android:strokeColor="#1B1B1F"
-            android:strokeWidth="4"
-            android:fillColor="#00000000"
-            android:strokeLineCap="round"
-            android:strokeLineJoin="round"
-            android:pathData="M50,54 L50,68 L62,61 Z" />
-
-        <path
-            android:strokeColor="#1B1B1F"
-            android:strokeWidth="4.5"
-            android:fillColor="#00000000"
-            android:strokeLineCap="round"
-            android:pathData="M39,79.5 L39,86" />
-        <path
-            android:strokeColor="#1B1B1F"
-            android:strokeWidth="4.5"
-            android:fillColor="#00000000"
-            android:strokeLineCap="round"
-            android:pathData="M69,79.5 L69,86" />
-    </group>
+    <!-- 右眼 (竖椭圆) -->
+    <path
+        android:fillColor="#1B1B1F"
+        android:pathData="M57.8,51.5 a3,3 0 0 1 6,0 v5 a3,3 0 0 1 -6,0 Z" />
 </vector>

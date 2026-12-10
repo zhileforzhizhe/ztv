@@ -19,7 +19,12 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -70,6 +75,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -79,6 +85,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
@@ -100,6 +107,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import com.zysher.ztv.AppViewModel
+import com.zysher.ztv.ui.theme.isInDarkTheme
 import com.zysher.ztv.data.Episode
 import com.zysher.ztv.data.VodDetail
 import com.zysher.ztv.download.DownloadService
@@ -167,6 +175,13 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
     var showEpSheet by remember { mutableStateOf(false) }
     var speedBoost by remember { mutableStateOf(false) } // 长按 3x 倍速畅看中 (B 站交互)
     var infoExpanded by remember { mutableStateOf(false) } // 简介展开
+    val epListLayout by com.zysher.ztv.ZtvPrefs.epListLayoutFlow.collectAsState() // 选集布局: 方格/列表
+    var portraitFull by androidx.compose.runtime.saveable.rememberSaveable {
+        mutableStateOf(false)
+    } // 竖屏比例视频(如 9:16)的竖屏全屏
+    var videoScale by remember { mutableStateOf(1f) } // 双指缩放画面 (1x-4x, B 站同款)
+    var videoOffX by remember { mutableStateOf(0f) }
+    var videoOffY by remember { mutableStateOf(0f) }
 
     // 下载/复制：本集真实直链在 PlayState.Ready
     val clipboard = LocalClipboardManager.current
@@ -225,26 +240,30 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
         }
     }
 
-    LaunchedEffect(landscape) { setSystemBarsHidden(activity, landscape) }
+    val fullscreen = landscape || portraitFull
+    LaunchedEffect(fullscreen) { setSystemBarsHidden(activity, fullscreen) }
 
     // ---- 播放历史: 断点续播 + 进度保存 ----
-    val vodId = detail.detail?.id ?: 0L
+    // 注意: 全部读 vm 的实时 flow（LaunchedEffect 协程闭包会捕获启动时的旧 Session，
+    // state 变 Ready 时 key 不变协程不重启——读捕获的 s 会永远是 Resolving，血泪教训）
     var sourceRestored by remember { mutableStateOf(false) }
     var positionRestored by remember { mutableStateOf(false) }
 
     fun saveProgress() {
-        val st = s.state
-        if (vodId == 0L || durationMs <= 0 || st !is AppViewModel.PlayState.Ready) return
+        val cur = vm.session.value ?: return
+        val d = vm.detail.value.detail ?: return
+        if (d.id == 0L || durationMs <= 0) return
+        if (cur.state !is AppViewModel.PlayState.Ready) return
         // 刚起播不记；快看完不记（重看从头）
         if (positionMs < 10_000 || durationMs - positionMs < 20_000) return
         com.zysher.ztv.history.WatchHistory.put(
             com.zysher.ztv.history.WatchHistory.Entry(
-                vodId = vodId,
-                title = s.vodName,
-                pic = detail.detail?.pic.orEmpty(),
-                sourceIndex = s.sourceIndex,
-                epIndex = s.index,
-                epName = s.episodes.getOrNull(s.index)?.name.orEmpty(),
+                vodId = d.id,
+                title = cur.vodName,
+                pic = d.pic,
+                sourceIndex = cur.sourceIndex,
+                epIndex = cur.index,
+                epName = cur.episodes.getOrNull(cur.index)?.name.orEmpty(),
                 positionMs = positionMs,
                 durationMs = durationMs,
                 ts = System.currentTimeMillis(),
@@ -252,12 +271,14 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
         )
     }
 
-    // 进入时恢复上次的源/集（只一次）
-    LaunchedEffect(vodId) {
-        if (vodId == 0L || sourceRestored) return@LaunchedEffect
+    // 进入时恢复上次的源/集（只一次；读实时 session）
+    LaunchedEffect(detail.detail?.id) {
+        val vid = detail.detail?.id ?: 0L
+        if (vid == 0L || sourceRestored) return@LaunchedEffect
         sourceRestored = true
-        val h = com.zysher.ztv.history.WatchHistory.get(vodId) ?: return@LaunchedEffect
-        if (h.sourceIndex != s.sourceIndex || h.epIndex != s.index) {
+        val h = com.zysher.ztv.history.WatchHistory.get(vid) ?: return@LaunchedEffect
+        val cur = vm.session.value ?: return@LaunchedEffect
+        if (h.sourceIndex != cur.sourceIndex || h.epIndex != cur.index) {
             vm.playEpisode(h.sourceIndex, h.epIndex)
         }
     }
@@ -266,7 +287,8 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
     LaunchedEffect(s.state, s.sourceIndex, s.index) {
         val st = s.state
         if (st is AppViewModel.PlayState.Ready && !positionRestored) {
-            val h = com.zysher.ztv.history.WatchHistory.get(vodId)
+            val vid = detail.detail?.id ?: 0L
+            val h = com.zysher.ztv.history.WatchHistory.get(vid)
             if (h != null && h.sourceIndex == s.sourceIndex && h.epIndex == s.index) {
                 positionRestored = true
                 if (h.positionMs > 10_000 &&
@@ -279,8 +301,8 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
     }
 
     // 定期保存进度（每 5s）
-    LaunchedEffect(vodId, s.sourceIndex, s.index) {
-        if (vodId != 0L) {
+    LaunchedEffect(detail.detail?.id, s.sourceIndex, s.index) {
+        if ((detail.detail?.id ?: 0L) != 0L) {
             while (true) {
                 delay(5000)
                 saveProgress()
@@ -289,7 +311,7 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
     }
 
     // 退出播放器时保存
-    DisposableEffect(vodId) {
+    DisposableEffect(Unit) {
         onDispose { saveProgress() }
     }
 
@@ -301,11 +323,14 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
         }
     }
 
-    // 换集: 重置进度 + 显示控制层
+    // 换集: 重置进度 + 显示控制层 + 复位双指缩放
     LaunchedEffect(s.index) {
         positionMs = 0
         durationMs = 0
         controlsVisible = true
+        videoScale = 1f
+        videoOffX = 0f
+        videoOffY = 0f
     }
 
     // 双击快进/快退反馈气泡 650ms 后消失
@@ -333,6 +358,11 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
     // 解析成功 → 装载媒体 (换集/换源/重试都会触发)
     LaunchedEffect(s.state) {
         val st = s.state
+        if (st is AppViewModel.PlayState.Resolving) {
+            // 点了新集/新源: 立即停掉旧集画面和声音，不能等新集解析完还在放旧集
+            player.stop()
+            player.clearMediaItems()
+        }
         if (st is AppViewModel.PlayState.Ready) {
             val ua = st.headers["user-agent"]
             val rest = st.headers.filterKeys { it != "user-agent" }
@@ -352,26 +382,50 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
         }
     }
 
-    // 横屏时返回手势 = 退出全屏 (优先于关闭播放器)
-    PredictiveBackHandler(enabled = landscape) { flow ->
+    // 全屏(横屏或竖屏全屏)时返回手势 = 先退全屏 (优先于关闭播放器)
+    PredictiveBackHandler(enabled = fullscreen) { flow ->
         try {
             flow.collect { }
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            when {
+                landscape ->
+                    activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                portraitFull -> {
+                    portraitFull = false
+                    activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                }
+            }
         } catch (_: CancellationException) {
         }
     }
 
     val onBackOut: () -> Unit = {
-        if (landscape) {
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-        } else {
-            onClose()
+        when {
+            landscape ->
+                activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            portraitFull -> {
+                portraitFull = false
+                activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
+            else -> onClose()
         }
     }
+
+    // 全屏: 按视频画面比例自动选方向——竖屏比例(如抖音 9:16)竖屏全屏, 其余横屏全屏
     val toggleFullscreen: () -> Unit = {
-        activity?.requestedOrientation =
-            if (landscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-            else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        if (landscape || portraitFull) {
+            portraitFull = false
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        } else {
+            val vs = player.videoSize
+            if (vs.width > 0 && vs.height > vs.width) {
+                portraitFull = true
+                activity?.requestedOrientation =
+                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            } else {
+                activity?.requestedOrientation =
+                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            }
+        }
     }
 
     Column(
@@ -384,7 +438,7 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
             Modifier
                 .fillMaxWidth()
                 .then(
-                    if (landscape) {
+                    if (fullscreen) {
                         Modifier.fillMaxSize()
                     } else {
                         // 竖屏: 画面从状态栏下开始（状态栏叠在上方黑区上，不再压住视频）
@@ -453,7 +507,15 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                                 this.player = player
                             }
                         },
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            // 双指缩放画面 (B 站同款): graphicsLayer 平移+缩放
+                            .graphicsLayer {
+                                scaleX = videoScale
+                                scaleY = videoScale
+                                translationX = videoOffX
+                                translationY = videoOffY
+                            },
                     )
 
                     // 手势层: 单击显隐 / 双击 ±10s / 长按 3x 倍速 / 拖动 (横滑快进, 左亮度右音量)
@@ -484,17 +546,21 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                                         }
                                     },
                                     onLongPress = {
-                                        // B 站长按 3x 倍速畅看，松开恢复
+                                        // bilibili-pure SpeedController.startOverride:
+                                        // 长按 2x 倍速畅看（参照项目默认 2.0f）+ 长按触觉反馈
                                         if (!speedBoost) {
+                                            view.performHapticFeedback(
+                                                android.view.HapticFeedbackConstants.LONG_PRESS,
+                                            )
                                             speedBoost = true
-                                            player.setPlaybackSpeed(3f)
+                                            player.setPlaybackSpeed(2f)
                                         }
                                     },
                                     onPress = {
                                         try {
                                             tryAwaitRelease()
                                         } finally {
-                                            // 手势取消/释放都要恢复原速，防 3x 卡死
+                                            // 手势取消/释放都要恢复原速，防倍速卡死
                                             if (speedBoost) {
                                                 speedBoost = false
                                                 player.setPlaybackSpeed(speed)
@@ -507,6 +573,9 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                                 var mode = 0 // 0 未定 / 1 快进 / 2 亮度 / 3 音量
                                 var ax = 0f
                                 var ay = 0f
+                                // bilibili-pure: 系统触觉阈值做轴锁定（不用魔数）
+                                val slop = android.view.ViewConfiguration.get(context)
+                                    .scaledTouchSlop.toFloat()
                                 detectDragGestures(
                                     onDragStart = {
                                         mode = 0; ax = 0f; ay = 0f
@@ -526,10 +595,12 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                                     },
                                 ) { change, amt ->
                                     change.consume()
+                                    // bilibili-pure: 倍速畅看中忽略拖动手势
+                                    if (speedBoost) return@detectDragGestures
                                     if (mode == 0) {
                                         ax += amt.x
                                         ay += amt.y
-                                        if (abs(ax) > 30f || abs(ay) > 30f) {
+                                        if (abs(ax) > slop || abs(ay) > slop) {
                                             mode = if (abs(ax) > abs(ay)) {
                                                 1
                                             } else if (change.position.x < size.width * 0.5f) {
@@ -579,6 +650,30 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                                             }
                                         }
                                     }
+                                }
+                            },
+                    )
+
+                    // 双指缩放画面 (B 站同款): 1x-4x, 双指拖动平移, 缩回 1x 自动复位
+                    Box(
+                        Modifier
+                            .matchParentSize()
+                            .pointerInput(Unit) {
+                                awaitEachGesture {
+                                    awaitFirstDown(requireUnconsumed = false)
+                                    do {
+                                        val event = awaitPointerEvent()
+                                        if (event.changes.size >= 2) {
+                                            val zoom = event.calculateZoom()
+                                            val pan = event.calculatePan()
+                                            videoScale = (videoScale * zoom).coerceIn(1f, 4f)
+                                            val maxX = (videoScale - 1f) * size.width / 2f
+                                            val maxY = (videoScale - 1f) * size.height / 2f
+                                            videoOffX = (videoOffX + pan.x).coerceIn(-maxX, maxX)
+                                            videoOffY = (videoOffY + pan.y).coerceIn(-maxY, maxY)
+                                            event.changes.forEach { it.consume() }
+                                        }
+                                    } while (event.changes.any { it.pressed })
                                 }
                             },
                     )
@@ -732,7 +827,7 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                         visible = controlsVisible,
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
-                            .then(if (landscape) Modifier.navigationBarsPadding() else Modifier),
+                            .then(if (fullscreen) Modifier.navigationBarsPadding() else Modifier),
                         enter = fadeIn(tween(150)),
                         exit = fadeOut(tween(200)),
                     ) {
@@ -774,7 +869,7 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                                 horizontalArrangement = Arrangement.End,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                if (landscape) {
+                                if (fullscreen) {
                                     BarTextBtn("选集") { showEpSheet = true }
                                 }
                                 BarTextBtn("下载") {
@@ -817,7 +912,7 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                                     }
                                 }
                                 BarTextBtn("倍速") { showSpeedSheet = true }
-                                BarTextBtn(if (landscape) "退出全屏" else "全屏", onClick = toggleFullscreen)
+                                BarTextBtn(if (fullscreen) "退出全屏" else "全屏", onClick = toggleFullscreen)
                             }
                         }
                     }
@@ -826,7 +921,7 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
         }
 
         // ---- 竖屏: 详情信息卡 + 线路 + 选集（奈飞式播放详情页） ----
-        if (!landscape) {
+        if (!fullscreen) {
             LazyColumn(
                 Modifier
                     .fillMaxWidth()
@@ -850,10 +945,10 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 items(sources.size) { i ->
-                                    FilterChip(
+                                    SourceChip(
+                                        text = sources[i].name.ifBlank { "线路${i + 1}" },
                                         selected = i == s.sourceIndex,
                                         onClick = { vm.switchSource(i) },
-                                        label = { Text(sources[i].name.ifBlank { "线路${i + 1}" }) },
                                     )
                                 }
                             }
@@ -861,7 +956,7 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                     }
                 }
 
-                // 选集标题
+                // 选集标题 + 布局切换（方格/列表）
                 item(key = "eptitle") {
                     Box(Modifier.animateItem(fadeInSpec = tween(350, delayMillis = 120))) {
                         Row(
@@ -881,31 +976,55 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                            Spacer(Modifier.weight(1f))
+                            // 方格 ⇄ 列表 布局切换
+                            Text(
+                                if (epListLayout) "方格" else "列表",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { com.zysher.ztv.ZtvPrefs.setEpListLayout(!epListLayout) }
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
                         }
                     }
                 }
 
-                // 选集网格: 按行 chunked（行级回收，单集影片也紧凑无大片空白）
-                itemsIndexedList(
-                    s.episodes.chunked(4),
-                    key = { rowIdx, _ -> "eprow$rowIdx" },
-                ) { rowIdx, row ->
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .animateItem(fadeInSpec = tween(350, delayMillis = 160 + (rowIdx % 3) * 40))
-                            .padding(horizontal = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        row.forEachIndexed { colIdx, ep ->
-                            Box(Modifier.weight(1f)) {
-                                EpisodeCell(vm, s, rowIdx * 4 + colIdx, ep)
-                            }
+                if (epListLayout) {
+                    // ---- 列表模式: 一行一集，上下滑动选集 ----
+                    itemsIndexedList(
+                        s.episodes,
+                        key = { i, _ -> "ep$i" },
+                    ) { i, ep ->
+                        Box(Modifier.padding(bottom = 8.dp)) {
+                            EpisodeRow(vm, s, i, ep)
                         }
-                        repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                } else {
+                    // ---- 方格模式: 4 列等宽等高方格（行级回收，行间距 8dp 不黏连） ----
+                    itemsIndexedList(
+                        s.episodes.chunked(4),
+                        key = { rowIdx, _ -> "eprow$rowIdx" },
+                    ) { rowIdx, row ->
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .animateItem(fadeInSpec = tween(350, delayMillis = 160 + (rowIdx % 3) * 40))
+                                .padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            row.forEachIndexed { colIdx, ep ->
+                                Box(Modifier.weight(1f)) {
+                                    EpisodeCell(vm, s, rowIdx * 4 + colIdx, ep)
+                                }
+                            }
+                            repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                        }
                     }
                 }
-                item(key = "bottom") { Spacer(Modifier.height(28.dp)) }
+                item(key = "bottom") { Spacer(Modifier.height(24.dp)) }
             }
         }
     }
@@ -922,8 +1041,8 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
         )
     }
 
-    // ---- 横屏选集弹层 ----
-    if (showEpSheet && landscape) {
+    // ---- 横屏选集弹层 (含竖屏全屏模式) ----
+    if (showEpSheet && fullscreen) {
         EpisodeSheet(
             vm = vm,
             s = s,
@@ -1137,10 +1256,10 @@ private fun EpisodeSheet(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     items(sources.size) { i ->
-                        FilterChip(
+                        SourceChip(
+                            text = sources[i].name.ifBlank { "线路${i + 1}" },
                             selected = i == s.sourceIndex,
                             onClick = { vm.switchSource(i) },
-                            label = { Text(sources[i].name.ifBlank { "线路${i + 1}" }) },
                         )
                     }
                 }
@@ -1276,31 +1395,72 @@ private fun VodInfoCard(
     }
 }
 
-/** 单个选集卡片 */
+/**
+ * 黑白规范色（用户规定，不受主题影响）:
+ * 浅色模式 = 纯黑底白字；深色模式 = 纯白底黑字。
+ */
+@Composable
+private fun monoSolid(): Color = if (isInDarkTheme()) Color.White else Color.Black
+
+@Composable
+private fun monoInvert(): Color = if (isInDarkTheme()) Color.Black else Color.White
+
+/** 线路切换按钮（黑白规范胶囊） */
+@Composable
+private fun SourceChip(text: String, selected: Boolean, onClick: () -> Unit) {
+    val solid = monoSolid()
+    val invert = monoInvert()
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(50))
+            .background(if (selected) solid else solid.copy(alpha = 0.08f))
+            .border(
+                width = 1.dp,
+                color = if (selected) solid else solid.copy(alpha = 0.30f),
+                shape = RoundedCornerShape(50),
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 7.dp),
+    ) {
+        Text(
+            text,
+            color = if (selected) invert else solid,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/** 方格模式: 单个选集方格——等宽(weight) 等高(40dp) 固定尺寸，黑白规范 */
 @Composable
 private fun EpisodeCell(vm: AppViewModel, s: AppViewModel.Session, i: Int, ep: Episode) {
     val current = i == s.index
     val resolving = current && s.state is AppViewModel.PlayState.Resolving
+    val solid = monoSolid()
+    val invert = monoInvert()
     Row(
         Modifier
+            .fillMaxWidth()
+            .height(40.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(
                 when {
-                    resolving -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-                    current -> MaterialTheme.colorScheme.primary
-                    else -> MaterialTheme.colorScheme.surfaceContainer
+                    resolving -> solid.copy(alpha = 0.45f)
+                    current -> solid
+                    else -> solid.copy(alpha = 0.08f)
                 },
             )
-            .clickable { vm.playEpisodeAt(i) }
-            .padding(horizontal = 8.dp, vertical = 9.dp),
-        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
+            .clickable { vm.playEpisodeAt(i) },
+        horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (current) {
             Icon(
                 Icons.Filled.PlayArrow,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onPrimary,
+                tint = invert,
                 modifier = Modifier.size(13.dp),
             )
             Spacer(Modifier.width(3.dp))
@@ -1309,8 +1469,56 @@ private fun EpisodeCell(vm: AppViewModel, s: AppViewModel.Session, i: Int, ep: E
             ep.name.ifBlank { "第${i + 1}集" },
             style = MaterialTheme.typography.labelMedium,
             fontWeight = if (current) FontWeight.Bold else FontWeight.Normal,
-            color = if (current) MaterialTheme.colorScheme.onPrimary
-            else MaterialTheme.colorScheme.onSurface,
+            color = if (current) invert else solid,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/** 列表模式: 一行一集（46dp 等高，黑白规范） */
+@Composable
+private fun EpisodeRow(vm: AppViewModel, s: AppViewModel.Session, i: Int, ep: Episode) {
+    val current = i == s.index
+    val resolving = current && s.state is AppViewModel.PlayState.Resolving
+    val solid = monoSolid()
+    val invert = monoInvert()
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(46.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(
+                when {
+                    resolving -> solid.copy(alpha = 0.45f)
+                    current -> solid
+                    else -> solid.copy(alpha = 0.06f)
+                },
+            )
+            .clickable { vm.playEpisodeAt(i) }
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (current) {
+            Icon(
+                Icons.Filled.PlayArrow,
+                contentDescription = null,
+                tint = invert,
+                modifier = Modifier.size(14.dp),
+            )
+            Spacer(Modifier.width(5.dp))
+        }
+        Text(
+            "第${i + 1}集",
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = if (current) FontWeight.Bold else FontWeight.Normal,
+            color = if (current) invert else solid,
+        )
+        Spacer(Modifier.width(10.dp))
+        Text(
+            ep.name,
+            style = MaterialTheme.typography.labelMedium,
+            color = if (current) invert else solid.copy(alpha = 0.75f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
