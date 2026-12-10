@@ -1,5 +1,6 @@
 package com.zysher.ztv.ui.theme
 
+import android.app.Activity
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
@@ -11,22 +12,29 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowInsetsControllerCompat
+import top.yukonga.miuix.kmp.theme.ColorSchemeMode
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.theme.ThemeController
 
 /**
- * ZTV 主题引擎 — 参照 FlClash genColorScheme:
- * 动态取色(Android12+) 或 seed 色板生成; 纯黑模式; 色彩风格; 文字缩放。
+ * ZTV 主题引擎 — KSU Manager (Miuix) 同款双层结构:
+ * 外层 MiuixTheme (HyperOS 组件供色, materialkolor 从种子生成);
+ * 内层 Material3 (播放器/网格等存量 M3 组件供色, HSV seedScheme)。
  */
 @Composable
 fun ZtvTheme(
     prefs: ThemePrefs,
     content: @Composable () -> Unit,
 ) {
+    val context = LocalContext.current
     val dark = when (prefs.mode) {
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
         ThemeMode.LIGHT -> false
@@ -35,22 +43,44 @@ fun ZtvTheme(
 
     val colorScheme = buildColorScheme(prefs, dark)
 
+    // KSU rememberMiuixThemeController 同款: 种子色 → HyperOS 调色
+    val controller = remember(prefs, dark) {
+        ThemeController(
+            colorSchemeMode = when (prefs.mode) {
+                ThemeMode.SYSTEM -> ColorSchemeMode.System
+                ThemeMode.LIGHT -> ColorSchemeMode.Light
+                ThemeMode.DARK -> ColorSchemeMode.Dark
+            },
+            keyColor = prefs.primaryColor?.let { Color(it.toInt()) },
+            isDark = dark,
+        )
+    }
+
     val density = LocalDensity.current
     CompositionLocalProvider(
         LocalDensity provides Density(density.density, density.fontScale * prefs.fontScale),
     ) {
-        MaterialTheme(
-            colorScheme = colorScheme,
-            typography = Typography(),
-            shapes = ZtvShapes,
-            content = content,
-        )
+        MiuixTheme(controller = controller) {
+            // KSU MiuixKernelSUTheme 同款: 状态栏外观随深浅模式
+            LaunchedEffect(dark) {
+                val window = (context as? Activity)?.window ?: return@LaunchedEffect
+                WindowInsetsControllerCompat(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = !dark
+                    isAppearanceLightNavigationBars = !dark
+                }
+            }
+            MaterialTheme(
+                colorScheme = colorScheme,
+                typography = Typography(),
+                shapes = ZtvShapes,
+                content = content,
+            )
+        }
     }
 }
 
 /**
- * FlClash (prism_ui) 圆角令牌:
- * 按钮/Chip → 12, 输入框 → 10, 对话框 → 28 (AppCorner 系列)
+ * 圆角令牌 (M3 组件用; miuix 组件自带 HyperOS 圆角)
  */
 val ZtvShapes = androidx.compose.material3.Shapes(
     extraSmall = androidx.compose.foundation.shape.RoundedCornerShape(10.dp),
@@ -96,8 +126,8 @@ private fun hsvColor(h: Float, s: Float, v: Float): Color =
     Color(android.graphics.Color.HSVToColor(floatArrayOf(h, s, v)))
 
 /**
- * seed → Material 色板 (HSV 近似生成, FlClash seededColorScheme 的轻量实现)
- * VIVID 保持种子饱和度, SOFT 整体降饱和 (FlClash ColorStyle)
+ * seed → Material 色板 (HSV 近似生成, 供 M3 存量组件)
+ * VIVID 保持种子饱和度, SOFT 整体降饱和
  */
 fun seedScheme(seedArgb: Long, dark: Boolean, pureBlack: Boolean, style: ColorStyle): ColorScheme {
     val hsv = hsvOf(seedArgb)
@@ -117,7 +147,6 @@ fun seedScheme(seedArgb: Long, dark: Boolean, pureBlack: Boolean, style: ColorSt
             secondaryContainer = hsvColor(h, (s * 0.25f).coerceIn(0f, 1f), 0.93f),
             onSecondaryContainer = hsvColor(h, (s * 0.6f).coerceIn(0f, 1f), 0.16f),
             tertiary = hsvColor((h + 40f) % 360f, (s * 0.6f).coerceIn(0f, 1f), 0.55f),
-            // FlClash 白色调 (prism SurfaceLevel): page=surfaceContainer 淡灰 / 卡片=surfaceBright 近白
             background = hsvColor(h, 0.16f, 0.958f),
             onBackground = hsvColor(h, s.coerceAtMost(0.5f), 0.12f),
             surface = hsvColor(h, 0.05f, 0.995f),

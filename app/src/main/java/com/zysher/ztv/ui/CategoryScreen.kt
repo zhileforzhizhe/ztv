@@ -17,59 +17,79 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.zysher.ztv.AppViewModel
 import com.zysher.ztv.data.NavItem
 import com.zysher.ztv.data.VideoItem
+import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
+import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 
+/** 分类页 — KSU 结构: Scaffold + GlassTopAppBar + 筛选 + 网格 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CategoryScreen(vm: AppViewModel, onOpenDetail: (VideoItem) -> Unit) {
     val ui by vm.category.collectAsStateWithLifecycle()
     val nav = ui.nav.firstOrNull { it.typeId == ui.selectedType }
+    val scrollBehavior = MiuixScrollBehavior()
 
-    Column(Modifier.fillMaxSize()) {
-        FlTitleBar("分类")
-
-        // 分类切换
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+    Scaffold(
+        topBar = {
+            GlassTopAppBar(
+                title = "分类",
+                backdrop = null,
+                scrollBehavior = scrollBehavior,
+            )
+        },
+        popupHost = { },
+    ) { innerPadding ->
+        Column(
+            Modifier
+                .fillMaxSize()
+                .padding(top = innerPadding.calculateTopPadding())
+                .nestedScroll(scrollBehavior.nestedScrollConnection),
         ) {
-            items(ui.nav.size) { i ->
-                val n = ui.nav[i]
-                FilterChip(
-                    selected = n.typeId == ui.selectedType,
-                    onClick = { vm.selectType(n.typeId) },
-                    label = { Text(n.typeName) },
-                )
+            // 分类切换
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(ui.nav.size) { i ->
+                    val n = ui.nav[i]
+                    FilterChip(
+                        selected = n.typeId == ui.selectedType,
+                        onClick = { vm.selectType(n.typeId) },
+                        label = { Text(n.typeName) },
+                    )
+                }
             }
-        }
 
-        // 筛选维度
-        nav?.let { n ->
-            FilterRow("类型", n.classes, ui.fClass) { vm.setClass(it) }
-            FilterRow("地区", n.areas, ui.fArea) { vm.setArea(it) }
-            FilterRow("年份", n.years.sortedDescending(), ui.fYear) { vm.setYear(it) }
-            if (n.langs.isNotEmpty()) {
-                FilterRow("语言", n.langs, ui.fLang) { vm.setLang(it) }
+            // 筛选维度
+            nav?.let { n ->
+                FilterRow("类型", n.classes, ui.fClass) { vm.setClass(it) }
+                FilterRow("地区", n.areas, ui.fArea) { vm.setArea(it) }
+                FilterRow("年份", n.years.sortedDescending(), ui.fYear) { vm.setYear(it) }
+                if (n.langs.isNotEmpty()) {
+                    FilterRow("语言", n.langs, ui.fLang) { vm.setLang(it) }
+                }
             }
-        }
 
-        Box(Modifier.fillMaxSize()) {
-            when {
-                ui.loading && ui.items.isEmpty() -> ShimmerGrid()
-                ui.error != null && ui.items.isEmpty() -> ErrorBox(ui.error ?: "") { vm.loadCategory(reset = true) }
-                ui.items.isEmpty() && !ui.loading -> EmptyBox("暂无内容")
-                else -> VideoGrid(ui.items, onLoadMore = { vm.loadCategory(reset = false) }, onClick = onOpenDetail)
-            }
-            if (ui.loading && ui.items.isNotEmpty()) {
-                CircularProgressIndicator(
-                    Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(16.dp),
-                )
+            Box(Modifier.fillMaxSize()) {
+                when {
+                    ui.loading && ui.items.isEmpty() -> ShimmerGrid()
+                    ui.error != null && ui.items.isEmpty() -> ErrorBox(ui.error ?: "") { vm.loadCategory(reset = true) }
+                    ui.items.isEmpty() && !ui.loading -> EmptyBox("暂无内容")
+                    else -> VideoGrid(ui.items, onLoadMore = { vm.loadCategory(reset = false) }, onClick = onOpenDetail)
+                }
+                if (ui.loading && ui.items.isNotEmpty()) {
+                    CircularProgressIndicator(
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(16.dp),
+                    )
+                }
             }
         }
     }

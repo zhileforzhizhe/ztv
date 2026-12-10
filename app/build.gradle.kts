@@ -6,14 +6,14 @@ plugins {
 
 android {
     namespace = "com.zysher.ztv"
-    compileSdk = 35
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "com.zysher.ztv"
-        minSdk = 21
-        targetSdk = 35
-        versionCode = 6
-        versionName = "1.5.0"
+        minSdk = 26
+        targetSdk = 37
+        versionCode = 7
+        versionName = "2.0.0"
     }
 
     buildTypes {
@@ -27,30 +27,39 @@ android {
         }
     }
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
-    }
-    kotlinOptions {
-        jvmTarget = "17"
+        sourceCompatibility = JavaVersion.VERSION_21
+        targetCompatibility = JavaVersion.VERSION_21
     }
     buildFeatures {
         compose = true
     }
 }
 
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
+    }
+}
+
 dependencies {
-    // Compose
-    implementation(platform("androidx.compose:compose-bom:2024.12.01"))
+    // Compose (KSU Manager 同款 BOM)
+    implementation(platform("androidx.compose:compose-bom:2026.12.00"))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")
     debugImplementation("androidx.compose.ui:ui-tooling")
 
     implementation("androidx.core:core-ktx:1.13.1")
-    implementation("androidx.activity:activity-compose:1.9.2")
-    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.6")
-    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.6")
+    implementation("androidx.activity:activity-compose:1.13.0")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.11.1")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+
+    // Miuix — KSU Manager 同款 HyperOS 风格组件库 (top.yukonga.miuix.kmp)
+    implementation("top.yukonga.miuix.kmp:miuix-ui-android:0.9.5-rc05")
+    implementation("top.yukonga.miuix.kmp:miuix-icons-symbol-android:0.9.5-rc05")
+    implementation("top.yukonga.miuix.kmp:miuix-preference-android:0.9.5-rc05")
+    implementation("top.yukonga.miuix.kmp:miuix-glass-android:0.9.5-rc05")
 
     // 播放器
     implementation("androidx.media3:media3-exoplayer:1.4.1")

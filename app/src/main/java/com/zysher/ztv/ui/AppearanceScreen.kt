@@ -15,13 +15,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
@@ -32,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -39,159 +40,170 @@ import com.zysher.ztv.AppViewModel
 import com.zysher.ztv.ui.theme.ColorStyle
 import com.zysher.ztv.ui.theme.ThemePrefs
 import com.zysher.ztv.ui.theme.ThemeMode
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
+import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
+import top.yukonga.miuix.kmp.glass.GlassTopAppBar
+import top.yukonga.miuix.kmp.preference.SwitchPreference
 
 /**
- * 外观设置 — FlClash ThemeView 复刻:
- * 实时预览 / 外观模式(选项行+Check) / 纯黑 / 主题色板 / 色彩风格 / 文字大小
+ * 外观设置 — KSU 结构: Scaffold + GlassTopAppBar(返回) + Card 分组 + Preference 组件
  */
 @Composable
 fun AppearanceScreen(vm: AppViewModel, onBack: () -> Unit) {
     val prefs by vm.themePrefs.collectAsStateWithLifecycle()
+    val scrollBehavior = MiuixScrollBehavior()
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .verticalScroll(rememberScrollState()),
-    ) {
-        FlPageHeader("外观", onBack = onBack)
-
-        // ---- 实时预览 (FlClash ThemeLivePreview) ----
-        ThemePreviewCard(prefs)
-
-        // ---- 外观模式 (FlClash ListItem.options: 每行一选 + Check) ----
-        FlSectionHeader("外观模式")
-        FlGroupCard {
-            val modes = listOf(
-                ThemeMode.SYSTEM to "跟随系统",
-                ThemeMode.LIGHT to "浅色",
-                ThemeMode.DARK to "深色",
+    Scaffold(
+        topBar = {
+            GlassTopAppBar(
+                title = "外观",
+                backdrop = null,
+                scrollBehavior = scrollBehavior,
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                    }
+                },
             )
-            modes.forEachIndexed { i, (mode, label) ->
-                FlItemRow(
-                    title = label,
-                    divider = i < modes.size - 1,
-                    onClick = { vm.updateTheme { it.copy(mode = mode) } },
-                    trailing = {
-                        if (prefs.mode == mode) {
-                            Icon(
-                                Icons.Filled.Check,
-                                contentDescription = null,
-                                modifier = Modifier
-                                    .padding(start = 10.dp)
-                                    .size(20.dp),
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                    },
-                )
-            }
-        }
+        },
+        popupHost = { },
+    ) { innerPadding ->
+        LazyColumn(
+            Modifier
+                .fillMaxSize()
+                .nestedScroll(scrollBehavior.nestedScrollConnection),
+            contentPadding = innerPadding,
+        ) {
+            item {
+                // ---- 实时预览 ----
+                Box(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                    ThemePreviewCard(prefs)
+                }
 
-        // ---- 纯黑模式 ----
-        FlSectionHeader("纯黑模式")
-        FlGroupCard {
-            FlItemRow(
-                title = "纯黑模式",
-                subtitle = "深色下使用纯黑背景（AMOLED 省电）",
-                onClick = { vm.updateTheme { it.copy(pureBlack = !prefs.pureBlack) } },
-                trailing = {
-                    Switch(
+                // ---- 外观模式 ----
+                Card(
+                    modifier = Modifier
+                        .padding(top = 6.dp)
+                        .fillMaxWidth(),
+                ) {
+                    GlassDropdownPreference(
+                        backdrop = null,
+                        title = "外观模式",
+                        summary = "跟随系统 / 浅色 / 深色",
+                        items = listOf("跟随系统", "浅色", "深色"),
+                        selectedIndex = prefs.mode.ordinal,
+                        onSelectedIndexChange = { i ->
+                            vm.updateTheme { it.copy(mode = ThemeMode.entries[i]) }
+                        },
+                    )
+                }
+
+                // ---- 纯黑模式 ----
+                Card(
+                    modifier = Modifier
+                        .padding(top = 12.dp)
+                        .fillMaxWidth(),
+                ) {
+                    SwitchPreference(
+                        title = "纯黑模式",
+                        summary = "深色下使用纯黑背景（AMOLED 省电）",
                         checked = prefs.pureBlack,
                         onCheckedChange = { v -> vm.updateTheme { it.copy(pureBlack = v) } },
                     )
-                },
-            )
-        }
+                }
 
-        // ---- 主题色 ----
-        FlSectionHeader("主题色")
-        FlGroupCard {
-            val pc = prefs.primaryColor
-            Text(
-                if (pc == null) "跟随系统（Material You 动态取色）"
-                else "色板 · %06X".format(pc and 0xFFFFFF),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-            )
-            ColorSwatches(
-                selected = prefs.primaryColor,
-                onSelect = { c -> vm.updateTheme { it.copy(primaryColor = c) } },
-            )
-        }
-
-        // ---- 色彩风格 ----
-        FlSectionHeader("色彩风格")
-        FlGroupCard {
-            val styles = listOf(ColorStyle.VIVID to "鲜艳", ColorStyle.SOFT to "柔和")
-            styles.forEachIndexed { i, (style, label) ->
-                FlItemRow(
-                    title = label,
-                    divider = i < styles.size - 1,
-                    onClick = { vm.updateTheme { it.copy(colorStyle = style) } },
-                    trailing = {
-                        if (prefs.colorStyle == style) {
-                            Icon(
-                                Icons.Filled.Check,
-                                contentDescription = null,
-                                modifier = Modifier
-                                    .padding(start = 10.dp)
-                                    .size(20.dp),
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                    },
-                )
-            }
-        }
-
-        // ---- 文字大小 ----
-        FlSectionHeader("文字大小")
-        FlGroupCard {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("A", style = MaterialTheme.typography.labelSmall)
-                Slider(
-                    value = ThemePrefs.FONT_SCALES.indexOfFirst { it.first == prefs.fontScale }
-                        .coerceAtLeast(0).toFloat(),
-                    onValueChange = { idx ->
-                        val i = idx.toInt().coerceIn(ThemePrefs.FONT_SCALES.indices)
-                        vm.updateTheme { it.copy(fontScale = ThemePrefs.FONT_SCALES[i].first) }
-                    },
-                    steps = ThemePrefs.FONT_SCALES.size - 2,
-                    valueRange = 0f..(ThemePrefs.FONT_SCALES.size - 1).toFloat(),
+                // ---- 主题色 ----
+                Card(
                     modifier = Modifier
-                        .weight(1f)
-                        .padding(horizontal = 12.dp),
-                )
-                Text("A", style = MaterialTheme.typography.titleLarge)
+                        .padding(top = 12.dp)
+                        .fillMaxWidth(),
+                ) {
+                    val pc = prefs.primaryColor
+                    Text(
+                        if (pc == null) "跟随系统（Material You 动态取色）"
+                        else "色板 · %06X".format(pc and 0xFFFFFF),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    )
+                    ColorSwatches(
+                        selected = prefs.primaryColor,
+                        onSelect = { c -> vm.updateTheme { it.copy(primaryColor = c) } },
+                    )
+                }
+
+                // ---- 色彩风格 ----
+                Card(
+                    modifier = Modifier
+                        .padding(top = 12.dp)
+                        .fillMaxWidth(),
+                ) {
+                    GlassDropdownPreference(
+                        backdrop = null,
+                        title = "色彩风格",
+                        summary = "鲜艳保持种子饱和度 / 柔和整体降饱和",
+                        items = listOf("鲜艳", "柔和"),
+                        selectedIndex = if (prefs.colorStyle == ColorStyle.VIVID) 0 else 1,
+                        onSelectedIndexChange = { i ->
+                            vm.updateTheme {
+                                it.copy(colorStyle = if (i == 0) ColorStyle.VIVID else ColorStyle.SOFT)
+                            }
+                        },
+                    )
+                }
+
+                // ---- 文字大小 ----
+                Card(
+                    modifier = Modifier
+                        .padding(top = 12.dp)
+                        .fillMaxWidth(),
+                ) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("A", style = MaterialTheme.typography.labelSmall)
+                        Slider(
+                            value = ThemePrefs.FONT_SCALES.indexOfFirst { it.first == prefs.fontScale }
+                                .coerceAtLeast(0).toFloat(),
+                            onValueChange = { idx ->
+                                val i = idx.toInt().coerceIn(ThemePrefs.FONT_SCALES.indices)
+                                vm.updateTheme { it.copy(fontScale = ThemePrefs.FONT_SCALES[i].first) }
+                            },
+                            steps = ThemePrefs.FONT_SCALES.size - 2,
+                            valueRange = 0f..(ThemePrefs.FONT_SCALES.size - 1).toFloat(),
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 12.dp),
+                        )
+                        Text("A", style = MaterialTheme.typography.titleLarge)
+                    }
+                    Text(
+                        "当前: " + (ThemePrefs.FONT_SCALES.firstOrNull { it.first == prefs.fontScale }?.second
+                            ?: "标准"),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .padding(horizontal = 16.dp)
+                            .padding(bottom = 10.dp),
+                    )
+                }
+                Spacer(Modifier.height(32.dp))
             }
-            Text(
-                "当前: " + (ThemePrefs.FONT_SCALES.firstOrNull { it.first == prefs.fontScale }?.second
-                    ?: "标准"),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier
-                    .padding(horizontal = 16.dp)
-                    .padding(bottom = 10.dp),
-            )
         }
-        Spacer(Modifier.height(32.dp))
     }
 }
 
-/** FlClash ThemeLivePreview 的简化版: 当前配色下的迷你界面预览 */
+/** 主题实时预览: 当前配色下的迷你界面预览 */
 @Composable
 private fun ThemePreviewCard(prefs: ThemePrefs) {
     Column(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp)
             .clip(RoundedCornerShape(26.dp))
             .background(MaterialTheme.colorScheme.surfaceContainer)
             .padding(16.dp),
@@ -269,7 +281,7 @@ private fun ThemePreviewCard(prefs: ThemePrefs) {
     }
 }
 
-/** FlClash 色板: 跟随系统 + 8 色网格, 选中描边 */
+/** 色板: 跟随系统 + 8 色网格, 选中描边 */
 @Composable
 private fun ColorSwatches(selected: Long?, onSelect: (Long?) -> Unit) {
     val dynamicAvailable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S

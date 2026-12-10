@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -29,6 +28,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.text.KeyboardActions
@@ -36,82 +36,101 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.zysher.ztv.AppViewModel
 import com.zysher.ztv.data.VideoItem
+import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
+import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 
+/** 搜索页 — KSU 结构: Scaffold + GlassTopAppBar + 搜索框 + 网格 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SearchScreen(vm: AppViewModel, onOpenDetail: (VideoItem) -> Unit) {
     val ui by vm.search.collectAsStateWithLifecycle()
     var query by remember { mutableStateOf(ui.submitted ?: "") }
+    val scrollBehavior = MiuixScrollBehavior()
 
-    Column(Modifier.fillMaxSize()) {
-        FlTitleBar("搜索")
-
-        OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp),
-            placeholder = { Text("搜索影片名 / 演员") },
-            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-            trailingIcon = {
-                if (query.isNotEmpty()) {
-                    IconButton(onClick = { query = "" }) {
-                        Icon(Icons.Filled.Close, contentDescription = "清空")
-                    }
-                }
-            },
-            singleLine = true,
-            shape = MaterialTheme.shapes.extraLarge,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { vm.search(query) }),
-        )
-
-        // 搜索历史
-        if (ui.submitted == null && ui.history.isNotEmpty()) {
-            Row(
-                Modifier
+    Scaffold(
+        topBar = {
+            GlassTopAppBar(
+                title = "搜索",
+                backdrop = null,
+                scrollBehavior = scrollBehavior,
+            )
+        },
+        popupHost = { },
+    ) { innerPadding ->
+        Column(
+            Modifier
+                .fillMaxSize()
+                .padding(top = innerPadding.calculateTopPadding())
+                .nestedScroll(scrollBehavior.nestedScrollConnection),
+        ) {
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    "历史",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    items(ui.history.size) { i ->
-                        AssistChip(
-                            onClick = {
-                                query = ui.history[i]
-                                vm.search(ui.history[i])
-                            },
-                            label = { Text(ui.history[i]) },
-                        )
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                placeholder = { Text("搜索影片名 / 演员") },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (query.isNotEmpty()) {
+                        IconButton(onClick = { query = "" }) {
+                            Icon(Icons.Filled.Close, contentDescription = "清空")
+                        }
                     }
-                }
-                TextButton(onClick = vm::clearHistory) { Text("清除") }
-            }
-        }
+                },
+                singleLine = true,
+                shape = MaterialTheme.shapes.extraLarge,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { vm.search(query) }),
+            )
 
-        Box(Modifier.fillMaxSize()) {
-            when {
-                ui.loading && ui.items.isEmpty() -> ShimmerGrid()
-                ui.error != null && ui.items.isEmpty() -> ErrorBox(ui.error ?: "") { vm.search(query) }
-                ui.items.isEmpty() && ui.submitted != null && !ui.loading -> EmptyBox("没有找到「${ui.submitted}」相关内容")
-                ui.items.isEmpty() -> EmptyBox("输入关键词开始搜索")
-                else -> VideoGrid(ui.items, onLoadMore = { vm.loadSearch(reset = false) }, onClick = onOpenDetail)
-            }
-            if (ui.loading && ui.items.isNotEmpty()) {
-                CircularProgressIndicator(
+            // 搜索历史
+            if (ui.submitted == null && ui.history.isNotEmpty()) {
+                Row(
                     Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(16.dp),
-                )
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "历史",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        items(ui.history.size) { i ->
+                            AssistChip(
+                                onClick = {
+                                    query = ui.history[i]
+                                    vm.search(ui.history[i])
+                                },
+                                label = { Text(ui.history[i]) },
+                            )
+                        }
+                    }
+                    TextButton(onClick = vm::clearHistory) { Text("清除") }
+                }
+            }
+
+            Box(Modifier.fillMaxSize()) {
+                when {
+                    ui.loading && ui.items.isEmpty() -> ShimmerGrid()
+                    ui.error != null && ui.items.isEmpty() -> ErrorBox(ui.error ?: "") { vm.search(query) }
+                    ui.items.isEmpty() && ui.submitted != null && !ui.loading -> EmptyBox("没有找到「${ui.submitted}」相关内容")
+                    ui.items.isEmpty() -> EmptyBox("输入关键词开始搜索")
+                    else -> VideoGrid(ui.items, onLoadMore = { vm.loadSearch(reset = false) }, onClick = onOpenDetail)
+                }
+                if (ui.loading && ui.items.isNotEmpty()) {
+                    CircularProgressIndicator(
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(16.dp),
+                    )
+                }
             }
         }
     }
