@@ -66,7 +66,6 @@ import top.yukonga.miuix.kmp.nav.transition.NavSwipeDirection
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        CrashReporter.install(this)
         enableEdgeToEdge()
         // 小白条沉浸：关掉系统强制对比 scrim（API 29+ 默认开）
         if (Build.VERSION.SDK_INT >= 29) {
@@ -126,12 +125,6 @@ class MainActivity : ComponentActivity() {
 private fun App(snapshot: ZtvPrefs.Snapshot) {
     val context = LocalContext.current
     val vm: AppViewModel = viewModel()
-
-    // 首帧渲染完成 → 诊断标记（区分组合阶段卡死与渲染后卡死）
-    LaunchedEffect(Unit) {
-        androidx.compose.runtime.withFrameNanos { }
-        CrashReporter.markUiReady()
-    }
 
     // ── KernelSU 同款设置状态（初值=冷启动快照，后续由 Flow 持续回填） ──
     var colorModeInt by remember { mutableIntStateOf(snapshot.themeMode) }
