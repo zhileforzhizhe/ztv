@@ -55,11 +55,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val home: StateFlow<HomeUi> = _home.asStateFlow()
 
     fun refreshHome(pull: Boolean = false) {
+        // 缓存先行: 二次启动先展示落盘首页(启动遮罩秒退), 网络刷新成功后覆盖写回
+        if (!pull && _home.value.sections.isEmpty()) {
+            com.zysher.ztv.data.HomeCache.read(getApplication())?.let { cached ->
+                _home.update { it.copy(loading = false, error = null, sections = cached) }
+            }
+        }
         if (pull) _home.update { it.copy(refreshing = true) }
         else _home.update { it.copy(loading = it.sections.isEmpty()) }
         viewModelScope.launch {
             try {
                 val sections = Repository.indexRecommend()
+                com.zysher.ztv.data.HomeCache.write(getApplication(), sections)
                 _home.update {
                     it.copy(
                         loading = false, refreshing = false, error = null,

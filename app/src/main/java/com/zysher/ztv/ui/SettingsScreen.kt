@@ -1,10 +1,14 @@
 package com.zysher.ztv.ui
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -17,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.zysher.ztv.AppViewModel
@@ -77,7 +82,7 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
 
     val history by com.zysher.ztv.history.WatchHistory.entries.collectAsState()
     val threads by ZtvPrefs.downloadThreadsFlow.collectAsState()
-    val monetDynamic by ZtvPrefs.monetDynamicFlow.collectAsState()
+    val flowSpeed by ZtvPrefs.monetFlowSpeedFlow.collectAsState()
     var showThreadDialog by remember { mutableStateOf(false) }
     var threadInput by remember { mutableStateOf("16") }
 
@@ -131,12 +136,43 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
                         summary = "${search.history.size} 条记录",
                         onClick = vm::clearHistory,
                     )
-                    SwitchPreference(
-                        title = "详情背景动态渐变",
-                        summary = "莫奈取色背景的颜色缓慢流动飘动（取色背景常开）",
-                        checked = monetDynamic,
-                        onCheckedChange = { ZtvPrefs.setMonetDynamic(it) },
-                    )
+                    // 详情背景飘动速度: 低/中/高三档(飘动常开, 默认中)
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .padding(top = 14.dp, bottom = 6.dp),
+                    ) {
+                        Text(
+                            "详情背景飘动速度",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            "莫奈取色背景的颜色流动快慢（背景取色常开）",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onBackgroundVariant,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf("低", "中", "高").forEachIndexed { i, label ->
+                                FilterChip(
+                                    selected = flowSpeed == i,
+                                    onClick = {
+                                        com.zysher.ztv.ui.util.Haptics.tap()
+                                        ZtvPrefs.setMonetFlowSpeed(i)
+                                    },
+                                    label = { Text(label) },
+                                    colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
+                                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                                    ),
+                                )
+                            }
+                        }
+                    }
                 }
 
                 // ---- 下载 ----

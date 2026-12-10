@@ -91,7 +91,7 @@ object ZtvPrefs {
 
     /** 选集布局：false=方格（默认） true=列表（一行一集） */
     private val epListLayout = BoolPref("epListLayout", false)
-    private val monetDynamic = BoolPref("monetDynamic", false) // 详情莫奈背景动态渐变(取色常开, 开关只管动效)
+    private val monetFlowSpeed = IntPref("monetFlowSpeed", 1) // 详情莫奈背景飘动速度: 0低/1中/2高(默认中, 飘动常开)
     private val pageScale = FloatPref("pageScale", 1.0f)
     private val selectedMainPage = IntPref("selectedMainPage", 0)
 
@@ -109,7 +109,7 @@ object ZtvPrefs {
     val pagerInterceptionModeFlow: StateFlow<Int> get() = pagerInterceptionMode.flow
     val downloadThreadsFlow: StateFlow<Int> get() = downloadThreads.flow
     val epListLayoutFlow: StateFlow<Boolean> get() = epListLayout.flow
-    val monetDynamicFlow: StateFlow<Boolean> get() = monetDynamic.flow
+    val monetFlowSpeedFlow: StateFlow<Int> get() = monetFlowSpeed.flow
     val pageScaleFlow: StateFlow<Float> get() = pageScale.flow
     val selectedMainPageFlow: StateFlow<Int> get() = selectedMainPage.flow
 
@@ -144,7 +144,7 @@ object ZtvPrefs {
         pagerInterceptionMode.load()
         downloadThreads.load()
         epListLayout.load()
-        monetDynamic.load()
+        monetFlowSpeed.load()
         pageScale.load()
         selectedMainPage.load()
     }
@@ -177,7 +177,7 @@ object ZtvPrefs {
     fun setEnableSwipeDismiss(v: Boolean) = enableSwipeDismiss.set(v)
     fun setPagerInterceptionMode(v: Int) = pagerInterceptionMode.set(v)
     fun setDownloadThreads(v: Int) = downloadThreads.set(v.coerceIn(1, 64))
-    fun setMonetDynamic(v: Boolean) = monetDynamic.set(v)
+    fun setMonetFlowSpeed(v: Int) = monetFlowSpeed.set(v.coerceIn(0, 2))
     fun setEpListLayout(v: Boolean) = epListLayout.set(v)
     fun setPageScale(v: Float) = pageScale.set(v)
     fun setSelectedMainPage(v: Int) = selectedMainPage.set(v)

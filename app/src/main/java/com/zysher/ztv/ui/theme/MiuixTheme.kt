@@ -13,6 +13,9 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.view.WindowInsetsControllerCompat
 import com.materialkolor.dynamiccolor.ColorSpec
@@ -165,13 +168,21 @@ fun MiuixKernelSUTheme(
                 }
             }
             CompositionLocalProvider(
+                // forceDark(播放页恒定深色)时同步覆盖 LocalColorMode:
+                // isInDarkTheme/monoSolid 黑白规范全部切深色版——浅色模式进播放页
+                // 黑白关系错乱(深底黑字)的根因修复
+                LocalColorMode provides if (forceDark) 2 else appSettings.colorMode.value,
                 LocalContentColor provides MiuixTheme.colorScheme.onBackground,
                 // M3 环境内容色同源提供：所有未显式指定颜色的 M3 Text/组件
                 // 深色模式下不再落到默认黑（暗色片名黑的系统性根治）
                 androidx.compose.material3.LocalContentColor provides MiuixTheme.colorScheme.onBackground,
             ) {
                 // M3 桥接：所有存量 M3 组件跟随 miuix 主题色板（修紫色/深色文字黑）
-                MaterialTheme(colorScheme = miuixToM3(darkTheme)) {
+                // + 全局排版加大一档(全软件字偏小的主诉点)
+                MaterialTheme(
+                    colorScheme = miuixToM3(darkTheme),
+                    typography = ZtvTypography,
+                ) {
                     content()
                 }
             }
@@ -292,4 +303,20 @@ private fun pandaDarkColors() = Colors(
     sliderKeyPoint = Color(0x4D9E9E9E),
     sliderKeyPointForeground = Color(0xFFFFFFFF),
     sliderBackground = Color(0x26FFFFFF),
+)
+
+
+// ==================== 全局排版（字号加大档）====================
+// M3 默认字号偏小, 全局加大一档: 片名/正文更易读; 标题统一加粗(奈飞式重标题)
+private val ZtvTypography = androidx.compose.material3.Typography(
+    headlineSmall = TextStyle(fontSize = 24.sp, fontWeight = FontWeight.Bold, lineHeight = 31.sp),
+    titleLarge = TextStyle(fontSize = 20.sp, fontWeight = FontWeight.Bold, lineHeight = 26.sp),
+    titleMedium = TextStyle(fontSize = 17.sp, fontWeight = FontWeight.SemiBold, lineHeight = 23.sp),
+    titleSmall = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.SemiBold, lineHeight = 21.sp),
+    bodyLarge = TextStyle(fontSize = 16.sp, lineHeight = 23.sp),
+    bodyMedium = TextStyle(fontSize = 14.sp, lineHeight = 20.sp),
+    bodySmall = TextStyle(fontSize = 12.5.sp, lineHeight = 17.sp),
+    labelLarge = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Medium),
+    labelMedium = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium),
+    labelSmall = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Medium),
 )

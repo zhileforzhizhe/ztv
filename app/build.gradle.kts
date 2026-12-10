@@ -18,8 +18,8 @@ android {
         minSdk = 26
         // prelook 同款：29 起手势小白条真正沉浸（无强制不透明 scrim）
         targetSdk = 29
-        versionCode = 17
-        versionName = "3.9.0"
+        versionCode = 18
+        versionName = "4.0.0"
         ndk {
             // 只打 arm64（运行设备为 arm64 手机）
             abiFilters += "arm64-v8a"

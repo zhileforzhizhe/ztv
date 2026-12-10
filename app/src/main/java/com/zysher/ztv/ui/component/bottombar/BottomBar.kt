@@ -161,6 +161,7 @@ fun BottomBar(
                             label = item.label,
                             selected = mainState.selectedPage == index,
                             onClick = {
+                                com.zysher.ztv.ui.util.Haptics.tap()
                                 mainState.animateToPage(index)
                             },
                             badge = navigationBadgeFor(index, navigationBadge),
@@ -188,6 +189,7 @@ fun BottomBar(
                 FloatingBottomBarItem(
                     selected = mainState.selectedPage == index,
                     onClick = {
+                        com.zysher.ztv.ui.util.Haptics.tap()
                         activateTab(index)
                     },
                     modifier = Modifier.defaultMinSize(minWidth = 76.dp)

@@ -98,7 +98,10 @@ fun RankScreen(
 private fun PandaChip(selected: Boolean, onClick: () -> Unit, label: String) {
     FilterChip(
         selected = selected,
-        onClick = onClick,
+        onClick = {
+            com.zysher.ztv.ui.util.Haptics.tap()
+            onClick()
+        },
         label = { Text(label) },
         colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,

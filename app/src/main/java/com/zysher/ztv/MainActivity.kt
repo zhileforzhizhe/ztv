@@ -77,6 +77,8 @@ class MainActivity : ComponentActivity() {
         DownloadStore.init(this)
         com.zysher.ztv.history.WatchHistory.init(this)
         // 上次未完成的下载自动续传（进程被杀时 RUNNING 已在 init 中归位 QUEUED）
+        // 全局震动反馈(按钮点按清脆触感)
+        com.zysher.ztv.ui.util.Haptics.init(this)
         if (DownloadStore.hasQueued()) {
             com.zysher.ztv.download.DownloadService.start(this)
         }
@@ -216,18 +218,19 @@ private fun App(snapshot: ZtvPrefs.Snapshot) {
                 )
             }
 
-            // 启动遮罩: 首页数据加载完成(封面/文字就绪)即提前渐隐撤场(反应要快);
-            // 数据未就绪最长 6s 兜底退出; 最短展示 250ms 防闪; 淡出 300ms 渐隐
+            // 启动遮罩: 首页数据加载完成(封面/文字就绪)即提前渐隐撤场;
+            // 二次启动有磁盘缓存几乎秒出; 数据未就绪最长 2s 兜底退出(不干等网络);
+            // 最短展示 250ms 防闪; 淡出 300ms 渐隐
             var state by remember { mutableStateOf<AppState>(AppState.Splash) }
             LaunchedEffect(Unit) {
                 val startAt = System.currentTimeMillis()
-                withTimeoutOrNull(6000) {
+                withTimeoutOrNull(2000) {
                     snapshotFlow {
                         vm.home.value.sections.isNotEmpty() || vm.home.value.error != null
                     }.first { it }
                 }
-                // 数据就绪后再给首屏 150ms 渲染时间（封面/文字上屏）—— 遮罩反应要快
-                kotlinx.coroutines.delay(150)
+                // 数据就绪后再给首屏 100ms 渲染时间（封面/文字上屏）
+                kotlinx.coroutines.delay(100)
                 val elapsed = System.currentTimeMillis() - startAt
                 if (elapsed < 250) kotlinx.coroutines.delay(250 - elapsed)
                 state = AppState.Main

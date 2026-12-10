@@ -80,7 +80,10 @@ fun PosterCard(item: VideoItem, modifier: Modifier = Modifier, onClick: (VideoIt
                 scaleY = scale
             }
             .clip(RoundedCornerShape(12.dp))
-            .clickable(interactionSource = interaction, indication = null) { onClick(item) },
+            .clickable(interactionSource = interaction, indication = null) {
+                com.zysher.ztv.ui.util.Haptics.tap()
+                onClick(item)
+            },
     ) {
         Box(
             Modifier
@@ -107,7 +110,7 @@ fun PosterCard(item: VideoItem, modifier: Modifier = Modifier, onClick: (VideoIt
                     Text(
                         item.remarks,
                         color = Color.White,
-                        fontSize = 9.sp,
+                        fontSize = 10.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -117,9 +120,11 @@ fun PosterCard(item: VideoItem, modifier: Modifier = Modifier, onClick: (VideoIt
         Spacer(Modifier.height(5.dp))
         Text(
             item.name,
-            // 直读 miuix 色板（与顶栏/底栏同源），显式色防任何桥接/默认值问题
+            // 片名加大一档+中等字重(全软件字偏小的主诉点); 直读 miuix 色板显式色防桥接问题
             color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onBackground,
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.bodyMedium,
+            fontSize = 13.sp,
+            fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = 2.dp),
@@ -174,7 +179,10 @@ fun HeroBanner(item: VideoItem, onPlay: (VideoItem) -> Unit) {
         Modifier
             .fillMaxWidth()
             .height(380.dp)
-            .clickable { onPlay(item) },
+            .clickable {
+                com.zysher.ztv.ui.util.Haptics.tap()
+                onPlay(item)
+            },
     ) {
         coil.compose.AsyncImage(
             model = item.pic,
@@ -208,6 +216,29 @@ fun HeroBanner(item: VideoItem, onPlay: (VideoItem) -> Unit) {
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
+            Spacer(Modifier.height(12.dp))
+            // 奈飞式白色播放按钮(标志性行动号召)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(Color.White)
+                    .padding(start = 14.dp, end = 18.dp, top = 7.dp, bottom = 7.dp),
+            ) {
+                Icon(
+                    Icons.Filled.PlayArrow,
+                    contentDescription = null,
+                    tint = Color.Black,
+                    modifier = Modifier.size(20.dp),
+                )
+                Spacer(Modifier.width(3.dp))
+                Text(
+                    "播放",
+                    color = Color.Black,
+                    fontSize = 14.sp,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                )
+            }
             if (item.remarks.isNotBlank()) {
                 Spacer(Modifier.height(4.dp))
                 Text(

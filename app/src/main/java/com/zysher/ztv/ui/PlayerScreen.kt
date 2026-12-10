@@ -91,6 +91,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -123,14 +124,8 @@ import com.zysher.ztv.data.Episode
 import com.zysher.ztv.data.VodDetail
 import com.zysher.ztv.download.DownloadService
 import com.zysher.ztv.download.DownloadStore
-import com.zysher.ztv.ui.player.DOUBLE_TAP_BACKWARD_MS
-import com.zysher.ztv.ui.player.DOUBLE_TAP_FORWARD_MS
-import com.zysher.ztv.ui.player.EDGE_ZONE_RATIO
 import com.zysher.ztv.ui.player.FULL_WIDTH_SEEK_MS
-import com.zysher.ztv.ui.player.DoubleTapZone
 import com.zysher.ztv.ui.player.clampSeekMs
-import com.zysher.ztv.ui.player.doubleTapTargetMs
-import com.zysher.ztv.ui.player.doubleTapZone
 import androidx.palette.graphics.Palette
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -146,7 +141,8 @@ private val BiliPink = Color(0xFFFB7299)
 /**
  * 全屏播放器 — bilibili 风格控制层:
  * - 自绘控制器: 上下渐变遮罩 + 时间/缓冲进度条(拖动加粗+时间气泡) + 选集/倍速/全屏
- * - 手势: 单击显隐控制层 / 双击左右 ±10s / 横滑快进(预览) / 左半屏竖滑亮度 / 右半屏竖滑音量
+ * - 手势: 单击显隐控制层 / 双击播放暂停 / 横滑快进(预览) / 长按 2x 倍速 / 双指缩放
+ *   (左右分区双击快进快退、边缘竖滑亮度音量已按需求移除)
  * - 自动隐藏 4s / 播完自动下一集 / 横屏返回先退全屏
  * - 竖屏: 16:9 画面 + 线路切换 + 选集面板; 横屏: 全屏 + 选集底部弹层
  */
@@ -192,16 +188,12 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
     var scrubbing by remember { mutableStateOf(false) }
     var scrubPos by remember { mutableStateOf(0L) }
     var scrubForward by remember { mutableStateOf(true) }
-    var seekFeedback by remember { mutableStateOf(0) } // -1 快退 / 1 快进
-    var seekFeedbackSec by remember { mutableStateOf(10) } // 双击偏移秒数
-    var vvKind by remember { mutableStateOf(0) } // 0 无 / 1 亮度 / 2 音量
-    var vvValue by remember { mutableStateOf(0.5f) }
     var showSpeedSheet by remember { mutableStateOf(false) }
     var showEpSheet by remember { mutableStateOf(false) }
     var speedBoost by remember { mutableStateOf(false) } // 长按 2x 倍速畅看中 (bilibili-pure 同款)
     var infoExpanded by remember { mutableStateOf(false) } // 简介展开
     val epListLayout by com.zysher.ztv.ZtvPrefs.epListLayoutFlow.collectAsState() // 选集布局: 方格/列表
-    val monetDynamic by com.zysher.ztv.ZtvPrefs.monetDynamicFlow.collectAsState() // 详情莫奈背景动态渐变(取色常开)
+    val flowSpeed by com.zysher.ztv.ZtvPrefs.monetFlowSpeedFlow.collectAsState() // 详情莫奈背景飘动速度: 0低/1中/2高(默认中, 常开)
     var monetColors by remember { mutableStateOf<List<Color>?>(null) } // 封面取色染层
     val detailListState = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -214,17 +206,6 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
     val notifPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { }
-
-    val audio = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
-    var brightness by remember {
-        mutableStateOf(
-            activity?.window?.attributes?.screenBrightness?.takeIf { it >= 0f } ?: 0.5f,
-        )
-    }
-    var volume by remember {
-        val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-        mutableStateOf(audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / max)
-    }
 
     DisposableEffect(player) {
         val listener = object : Player.Listener {
@@ -348,10 +329,8 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
 
     // 控制层自动隐藏 (播放中 4s, 官方 bilibili 同款)
     val sheetOpen = showSpeedSheet || showEpSheet
-    LaunchedEffect(controllerVisible, isPlaying, scrubbing, barScrubbing, sheetOpen, seekFeedback, vvKind, speedBoost) {
-        if (controllerVisible && isPlaying && !scrubbing && !barScrubbing && !sheetOpen &&
-            seekFeedback == 0 && vvKind == 0 && !speedBoost
-        ) {
+    LaunchedEffect(controllerVisible, isPlaying, scrubbing, barScrubbing, sheetOpen, speedBoost) {
+        if (controllerVisible && isPlaying && !scrubbing && !barScrubbing && !sheetOpen && !speedBoost) {
             delay(4000)
             controllerVisible = false
         }
@@ -384,14 +363,6 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
             listOf(base.copy(alpha = 0.40f), base.copy(alpha = 0.22f), Color.Transparent)
         } else {
             listOf(base.copy(alpha = 0.20f), base.copy(alpha = 0.10f), Color.Transparent)
-        }
-    }
-
-    // 双击快进/快退反馈气泡 650ms 后消失
-    LaunchedEffect(seekFeedback) {
-        if (seekFeedback != 0) {
-            delay(650)
-            seekFeedback = 0
         }
     }
 
@@ -530,10 +501,10 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                     if (fullscreen) {
                         Modifier.fillMaxSize()
                     } else {
-                        // 竖屏: 画面从状态栏下开始再往下沉 16dp(不紧贴顶, 长屏机好够到)
+                        // 竖屏: 画面从状态栏下开始再往下沉 28dp(靠屏幕中央一点, 长屏机好够到)
                         Modifier
                             .statusBarsPadding()
-                            .padding(top = 16.dp)
+                            .padding(top = 28.dp)
                             .aspectRatio(16f / 9f)
                     },
                 ),
@@ -570,9 +541,6 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
 
                         var touchStartX = 0f
                         var touchStartY = 0f
-                        var isOnLeftEdge = false
-                        var isOnRightEdge = false
-                        var isVerticalSwipe = false
                         var isHorizontalSeek = false
                         var axisLocked = false
                         var multiTouch = false
@@ -601,37 +569,9 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                                     }
                                 }
 
-                                // 双击分区: 左 30% 快退 10s / 右 30% 快进 15s / 中央 播放暂停
+                                // 双击播放/暂停 (左右分区双击快进快退已按需求移除)
                                 override fun onDoubleTap(e: android.view.MotionEvent): Boolean {
-                                    when (doubleTapZone(e.x, width)) {
-                                        DoubleTapZone.BACKWARD -> {
-                                            player.seekTo(
-                                                doubleTapTargetMs(
-                                                    player.currentPosition,
-                                                    DoubleTapZone.BACKWARD,
-                                                    player.duration,
-                                                ),
-                                            )
-                                            seekFeedbackSec = (DOUBLE_TAP_BACKWARD_MS / 1000).toInt()
-                                            seekFeedback = -1
-                                        }
-
-                                        DoubleTapZone.FORWARD -> {
-                                            player.seekTo(
-                                                doubleTapTargetMs(
-                                                    player.currentPosition,
-                                                    DoubleTapZone.FORWARD,
-                                                    player.duration,
-                                                ),
-                                            )
-                                            seekFeedbackSec = (DOUBLE_TAP_FORWARD_MS / 1000).toInt()
-                                            seekFeedback = 1
-                                        }
-
-                                        DoubleTapZone.PAUSE -> {
-                                            if (player.isPlaying) player.pause() else player.play()
-                                        }
-                                    }
+                                    if (player.isPlaying) player.pause() else player.play()
                                     return true
                                 }
                             },
@@ -665,10 +605,6 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                                     hasFocus = false
                                     touchStartX = ev.x
                                     touchStartY = ev.y
-                                    val w = width
-                                    isOnLeftEdge = w > 0 && ev.x < w * EDGE_ZONE_RATIO
-                                    isOnRightEdge = w > 0 && ev.x > w * (1f - EDGE_ZONE_RATIO)
-                                    isVerticalSwipe = isOnLeftEdge || isOnRightEdge
                                     isHorizontalSeek = false
                                     axisLocked = false
                                 }
@@ -677,7 +613,6 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                                     multiTouch = true
                                     isHorizontalSeek = false
                                     scrubbing = false
-                                    vvKind = 0
                                 }
 
                                 android.view.MotionEvent.ACTION_MOVE -> {
@@ -723,30 +658,6 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                                                 clampSeekMs(seekStartPositionMs + deltaMs, durationMs)
                                             scrubForward = target >= scrubPos
                                             scrubPos = target
-                                        } else if (isVerticalSwipe && axisLocked) {
-                                            // 仅左右 30% 边缘竖滑有效 (bilibili-pure EDGE_ZONE_RATIO)
-                                            if (isOnLeftEdge) {
-                                                brightness =
-                                                    (brightness - dy / (height * 0.8f)).coerceIn(0.02f, 1f)
-                                                vvKind = 1
-                                                vvValue = brightness
-                                                (ctx as? android.app.Activity)?.window?.let { w ->
-                                                    w.attributes = w.attributes
-                                                        .also { it.screenBrightness = brightness }
-                                                }
-                                            } else {
-                                                val max =
-                                                    audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-                                                        .coerceAtLeast(1)
-                                                volume = (volume - dy / (height * 0.8f)).coerceIn(0f, 1f)
-                                                audio.setStreamVolume(
-                                                    AudioManager.STREAM_MUSIC,
-                                                    (volume * max).roundToInt(),
-                                                    0,
-                                                )
-                                                vvKind = 2
-                                                vvValue = volume
-                                            }
                                         }
                                     }
                                 }
@@ -763,7 +674,6 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                                         }
                                     }
                                     scrubbing = false
-                                    vvKind = 0
                                     axisLocked = false
                                     isHorizontalSeek = false
                                     multiTouch = false
@@ -828,42 +738,6 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                 }
             }
 
-            // 双击快进/快退反馈 (官方 bilibili 同款: 半透明圆角框 + 箭头 + 秒数)
-            if (seekFeedback != 0) {
-                Row(
-                    Modifier
-                        .align(if (seekFeedback > 0) Alignment.CenterEnd else Alignment.CenterStart)
-                        .padding(horizontal = 40.dp)
-                        .clip(RoundedCornerShape(24.dp))
-                        .background(Color.Black.copy(alpha = 0.4f))
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (seekFeedback < 0) {
-                        Icon(
-                            Icons.Filled.KeyboardArrowLeft,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(24.dp),
-                        )
-                    }
-                    Text(
-                        "${seekFeedbackSec}秒",
-                        color = Color.White,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    if (seekFeedback > 0) {
-                        Icon(
-                            Icons.Filled.KeyboardArrowRight,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(24.dp),
-                        )
-                    }
-                }
-            }
-
             // 横滑快进预览
             if (scrubbing) {
                 Column(
@@ -881,35 +755,6 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                         color = Color.White.copy(alpha = 0.75f),
                         fontSize = 12.sp,
                     )
-                }
-            }
-
-            // 亮度/音量指示
-            if (vvKind != 0) {
-                Column(
-                    Modifier.align(Alignment.Center),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Text(
-                        if (vvKind == 1) "亮度" else "音量",
-                        color = Color.White,
-                        fontSize = 12.sp,
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Box(
-                        Modifier
-                            .width(120.dp)
-                            .height(4.dp)
-                            .clip(RoundedCornerShape(2.dp))
-                            .background(Color.White.copy(alpha = 0.3f)),
-                    ) {
-                        Box(
-                            Modifier
-                                .fillMaxWidth(vvValue.coerceIn(0f, 1f))
-                                .height(4.dp)
-                                .background(Color.White),
-                        )
-                    }
                 }
             }
 
@@ -970,7 +815,10 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                             .padding(horizontal = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        IconButton(onClick = { if (player.isPlaying) player.pause() else player.play() }) {
+                        IconButton(onClick = {
+                            com.zysher.ztv.ui.util.Haptics.tap()
+                            if (player.isPlaying) player.pause() else player.play()
+                        }) {
                             Icon(
                                 if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                                 contentDescription = if (isPlaying) "暂停" else "播放",
@@ -983,6 +831,8 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                             color = Color.White.copy(alpha = 0.95f),
                             fontSize = 12.sp,
                             maxLines = 1,
+                            // 等宽数字: 时间跳动时宽度不抖, 更精致
+                            style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
                         )
                         Spacer(Modifier.weight(1f))
                         BiliTextBtn(if (speed != 1f) "${speed}x" else "倍速") { showSpeedSheet = true }
@@ -995,7 +845,10 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                         }
                         BiliTextBtn("下载") { downloadCurrent() }
                         BiliTextBtn("复制") { copyCurrent() }
-                        IconButton(onClick = toggleFullscreen) {
+                        IconButton(onClick = {
+                            com.zysher.ztv.ui.util.Haptics.tap()
+                            toggleFullscreen()
+                        }) {
                             Icon(
                                 if (fullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
                                 contentDescription = "全屏",
@@ -1033,33 +886,38 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                     .weight(1f),
                 base = MaterialTheme.colorScheme.background,
                 colors = monetColors,
-                dynamic = monetDynamic,
+                flowSpeed = flowSpeed,
             ) {
                 Column(Modifier.fillMaxSize()) {
-                    // 固定区 1: 视频信息卡(片名 + 元信息 + 简介可展开)
-                    VodInfoCard(detail.detail, s, infoExpanded) { infoExpanded = !infoExpanded }
+                    // 固定区 1: 视频信息卡(片名 + 元信息 + 简介可展开) — 错峰入场
+                    StaggerIn(0) {
+                        VodInfoCard(detail.detail, s, infoExpanded) { infoExpanded = !infoExpanded }
+                    }
 
                     // 固定区 2: 线路(多线路换行, 摆不下进第二行/第三行)
                     val sources = detail.detail?.sources.orEmpty()
                     if (sources.size > 1) {
-                        FlowRow(
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            sources.forEachIndexed { i, src ->
-                                SourceChip(
-                                    text = src.name.ifBlank { "线路${i + 1}" },
-                                    selected = i == s.sourceIndex,
-                                    onClick = { vm.switchSource(i) },
-                                )
+                        StaggerIn(1) {
+                            FlowRow(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                sources.forEachIndexed { i, src ->
+                                    SourceChip(
+                                        text = src.name.ifBlank { "线路${i + 1}" },
+                                        selected = i == s.sourceIndex,
+                                        onClick = { vm.switchSource(i) },
+                                    )
+                                }
                             }
                         }
                     }
 
-                    // 固定区 3: 选集标题 + 布局切换(方格/列表)
+                    // 固定区 3: 选集标题 + 布局切换(方格/列表) — 错峰入场
+                    StaggerIn(2) {
                     Row(
                         Modifier
                             .fillMaxWidth()
@@ -1089,6 +947,7 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                                 .padding(horizontal = 10.dp, vertical = 4.dp),
                         )
                     }
+                    }
 
                     // 滚动区: 仅集数(上下滑不出集数范围)
                     LazyColumn(
@@ -1103,7 +962,11 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                                 s.episodes,
                                 key = { i, _ -> "ep$i" },
                             ) { i, ep ->
-                                Box(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp)) {
+                                Box(
+                                    Modifier
+                                        .animateItem(fadeInSpec = tween(350, delayMillis = 60 + (i % 6) * 40))
+                                        .padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                                ) {
                                     EpisodeRow(vm, s, i, ep)
                                 }
                             }
@@ -1200,7 +1063,10 @@ private fun PlayerTopBar(s: AppViewModel.Session, onBack: () -> Unit, modifier: 
             .padding(top = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconButton(onClick = onBack) {
+        IconButton(onClick = {
+            com.zysher.ztv.ui.util.Haptics.tap()
+            onBack()
+        }) {
             Icon(Icons.Filled.ArrowBack, contentDescription = "返回", tint = Color.White)
         }
         Column(Modifier.weight(1f)) {
@@ -1255,7 +1121,10 @@ private fun SpeedSheet(current: Float, onSelect: (Float) -> Unit, onDismiss: () 
                     rowSpeeds.forEach { sp ->
                         FilterChip(
                             selected = current == sp,
-                            onClick = { onSelect(sp) },
+                            onClick = {
+                                com.zysher.ztv.ui.util.Haptics.tap()
+                                onSelect(sp)
+                            },
                             label = { Text("${sp}x") },
                             modifier = Modifier.weight(1f),
                             colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
@@ -1491,7 +1360,10 @@ private fun EpisodeCell(vm: AppViewModel, s: AppViewModel.Session, i: Int, ep: E
                     else -> solid.copy(alpha = 0.08f)
                 },
             )
-            .clickable { vm.playEpisodeAt(i) },
+            .clickable {
+                com.zysher.ztv.ui.util.Haptics.tap()
+                vm.playEpisodeAt(i)
+            },
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1534,7 +1406,10 @@ private fun EpisodeRow(vm: AppViewModel, s: AppViewModel.Session, i: Int, ep: Ep
                     else -> solid.copy(alpha = 0.06f)
                 },
             )
-            .clickable { vm.playEpisodeAt(i) }
+            .clickable {
+                com.zysher.ztv.ui.util.Haptics.tap()
+                vm.playEpisodeAt(i)
+            }
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1607,7 +1482,7 @@ private fun MonetBackdrop(
     modifier: Modifier = Modifier,
     base: Color,
     colors: List<Color>?,
-    dynamic: Boolean = false,
+    flowSpeed: Int = 1,
     content: @Composable () -> Unit,
 ) {
     if (colors != null) {
@@ -1616,17 +1491,18 @@ private fun MonetBackdrop(
         LaunchedEffect(Unit) {
             reveal.animateTo(1f, tween(800))
         }
-        // 动态渐变(开关, 默认关): 8s 周期呼吸; 关时静止省电
-        val phase = if (dynamic) {
-            rememberInfiniteTransition(label = "monet").animateFloat(
-                initialValue = 0f,
-                targetValue = 1f,
-                animationSpec = infiniteRepeatable(tween(8000, easing = LinearEasing), RepeatMode.Reverse),
-                label = "monetPhase",
-            ).value
-        } else {
-            0.5f
+        // 飘动周期按速度档: 低 6s / 中 3.5s / 高 2.2s(比旧版 8s 明显更快, 默认中)
+        val periodMs = when (flowSpeed) {
+            0 -> 6000
+            2 -> 2200
+            else -> 3500
         }
+        val phase = rememberInfiniteTransition(label = "monet").animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(periodMs, easing = LinearEasing), RepeatMode.Reverse),
+            label = "monetPhase",
+        ).value
         Box(
             modifier
                 .background(base)
@@ -1674,6 +1550,7 @@ private fun BiliProgress(
                 detectTapGestures { pos ->
                     if (durationMs > 0) {
                         val f = (pos.x / size.width).coerceIn(0f, 1f)
+                        com.zysher.ztv.ui.util.Haptics.tap()
                         onScrubEnd((f * durationMs).toLong())
                     }
                 }
@@ -1775,7 +1652,26 @@ private fun BiliTextBtn(text: String, onClick: () -> Unit) {
         maxLines = 1,
         modifier = Modifier
             .clip(RoundedCornerShape(6.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 9.dp, vertical = 8.dp),
+            .clickable {
+                com.zysher.ztv.ui.util.Haptics.tap()
+                onClick()
+            }
+            .padding(horizontal = 10.dp, vertical = 8.dp),
     )
+}
+
+/** 详情区块入场动画: 依次错峰渐入+上移(进入播放页时集数/线路等内容顺滑浮现) */
+@Composable
+private fun StaggerIn(index: Int, content: @Composable () -> Unit) {
+    val a = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(index * 70L)
+        a.animateTo(1f, tween(380, easing = CubicBezierEasing(0.33f, 1f, 0.68f, 1f)))
+    }
+    Box(
+        Modifier.graphicsLayer {
+            alpha = a.value
+            translationY = (1f - a.value) * 18.dp.toPx()
+        },
+    ) { content() }
 }
