@@ -67,6 +67,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // 画中画进出回调(androidx.core 兼容层, 全 API 版本可用):
+        // 播放器布局据此只渲染画面区(窗口即视频, 控制层全收)
+        addOnPictureInPictureModeChangedListener { info ->
+            com.zysher.ztv.ui.util.PipState.pip.value = info.isInPictureInPictureMode
+        }
         // 小白条沉浸：关掉系统强制对比 scrim（API 29+ 默认开）
         if (Build.VERSION.SDK_INT >= 29) {
             window.isNavigationBarContrastEnforced = false
@@ -113,6 +118,39 @@ class MainActivity : ComponentActivity() {
         setContent {
             App(snapshot)
         }
+    }
+
+    // ---- 画中画 (v5.0): 播放中按 Home 自动进小窗续播 ----
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        // 播放中用户回桌面: 进画中画小窗 (API 26+ 免权限)
+        if (Build.VERSION.SDK_INT >= 26 &&
+            com.zysher.ztv.ui.util.PlayerGlobal.isPlaying.value
+        ) {
+            val w = com.zysher.ztv.ui.util.PlayerGlobal.videoW
+            val h = com.zysher.ztv.ui.util.PlayerGlobal.videoH
+            val r = if (h > 0) w.toFloat() / h else 16f / 9f
+            val ratio = when {
+                r > 2.39219f -> android.util.Rational(239219, 100000)
+                r < 0.41841f -> android.util.Rational(41841, 100000)
+                else -> android.util.Rational(w, h)
+            }
+            runCatching {
+                enterPictureInPictureMode(
+                    android.app.PictureInPictureParams.Builder()
+                        .setAspectRatio(ratio)
+                        .build(),
+                )
+            }
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // 正常按 Home 播放中会先进画中画不走到这; 走到这里=小窗被划掉/应用真退后台
+        com.zysher.ztv.ui.util.PipState.pip.value = false
+        com.zysher.ztv.ui.util.PlayerGlobal.playerRef.value?.pause()
     }
 }
 

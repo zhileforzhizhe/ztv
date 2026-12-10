@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
@@ -18,8 +20,8 @@ android {
         minSdk = 26
         // prelook 同款：29 起手势小白条真正沉浸（无强制不透明 scrim）
         targetSdk = 29
-        versionCode = 21
-        versionName = "4.1.1"
+        versionCode = 22
+        versionName = "5.0.0"
         ndk {
             // 只打 arm64（运行设备为 arm64 手机）
             abiFilters += "arm64-v8a"
@@ -28,6 +30,19 @@ android {
 
     buildFeatures {
         buildConfig = true
+    }
+
+    signingConfigs {
+        create("release") {
+            // 正式签名(v5.0 起商用发版): 密钥与口令在 keystore.properties(gitignore, 勿入库)
+            val ksProps = Properties()
+            val ksFile = rootProject.file("keystore.properties")
+            if (ksFile.exists()) ksProps.load(ksFile.inputStream())
+            storeFile = rootProject.file(ksProps.getProperty("storeFile", "ztv-release.jks"))
+            storePassword = ksProps.getProperty("storePassword", "")
+            keyAlias = ksProps.getProperty("keyAlias", "")
+            keyPassword = ksProps.getProperty("keyPassword", "")
+        }
     }
 
     buildTypes {
@@ -43,6 +58,7 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            signingConfig = signingConfigs.getByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",

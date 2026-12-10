@@ -63,12 +63,18 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Cast
+import androidx.compose.material.icons.filled.CastConnected
+import androidx.compose.material.icons.filled.Forward10
+import androidx.compose.material.icons.filled.Replay10
+import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -77,6 +83,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -219,9 +226,28 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                 if (state == Player.STATE_READY) durationMs = player.duration.coerceAtLeast(0L)
                 if (state == Player.STATE_ENDED) ended = true
             }
+
+            override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
+                // 画中画窗口宽高比跟随视频画面
+                if (videoSize.width > 0 && videoSize.height > 0) {
+                    com.zysher.ztv.ui.util.PlayerGlobal.videoW = videoSize.width
+                    com.zysher.ztv.ui.util.PlayerGlobal.videoH = videoSize.height
+                }
+            }
         }
         player.addListener(listener)
-        onDispose { player.removeListener(listener) }
+        com.zysher.ztv.ui.util.PlayerGlobal.playerRef.value = player
+        onDispose {
+            player.removeListener(listener)
+            if (com.zysher.ztv.ui.util.PlayerGlobal.playerRef.value === player) {
+                com.zysher.ztv.ui.util.PlayerGlobal.playerRef.value = null
+            }
+        }
+    }
+
+    // 画中画: 全局播放状态上报(Activity 层按 Home 进小窗/小窗被划掉时暂停用)
+    androidx.compose.runtime.LaunchedEffect(isPlaying) {
+        com.zysher.ztv.ui.util.PlayerGlobal.isPlaying.value = isPlaying
     }
 
     // 位置轮询
@@ -250,6 +276,11 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
 
     val fullscreen = landscape || portraitFull
     LaunchedEffect(fullscreen) { setSystemBarsHidden(activity, fullscreen) }
+
+    // 画中画: 只渲染画面区(窗口即视频), 控制层全收
+    val inPip = com.zysher.ztv.ui.util.PipState.pip.value
+    LaunchedEffect(inPip) { if (inPip) controllerVisible = false }
+    val fullscreenOrPip = fullscreen || inPip
 
     // ---- 播放历史: 断点续播 + 进度保存 ----
     // 源/集的续播已在 VM 层完成（AppViewModel.playDirect 直接用历史起播，所有入口统一走
@@ -400,7 +431,8 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                 DefaultMediaSourceFactory(dsFactory).createMediaSource(MediaItem.fromUri(st.url))
             player.setMediaSource(mediaSource, true)
             player.prepare()
-            player.playWhenReady = true
+            // 投屏中: 本机只装载不自动播(电视在放); 拉回手机/停投屏后由用户控制
+            player.playWhenReady = !com.zysher.ztv.dlna.DlnaCast.isActive
         }
     }
 
@@ -496,6 +528,81 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
         }
     }
 
+    // ---- 投屏 (DLNA): 电视进度可控 + 投屏断点同步一次 + 手机/电视双控制 ----
+    val cast by com.zysher.ztv.dlna.DlnaCast.state.collectAsState()
+    var showCastSheet by remember { mutableStateOf(false) }
+    var castDevices by remember { mutableStateOf<List<com.zysher.ztv.dlna.DlnaDevice>>(emptyList()) }
+    var castSearching by remember { mutableStateOf(false) }
+    var lastCastUrl by remember { mutableStateOf<String?>(null) }
+
+    fun rescanCast() {
+        scope.launch {
+            castSearching = true
+            castDevices = emptyList()
+            castDevices = com.zysher.ztv.dlna.Ssdp.discover(context)
+            castSearching = false
+        }
+    }
+
+    fun startCast(dev: com.zysher.ztv.dlna.DlnaDevice) {
+        val st = s.state
+        if (st !is AppViewModel.PlayState.Ready) {
+            Toast.makeText(context, "视频解析中，稍后再试", Toast.LENGTH_SHORT).show()
+            return
+        }
+        // 手机暂停保留断点; 投屏时同步一次手机进度到电视, 此后双端独立可控
+        player.pause()
+        lastCastUrl = st.url
+        com.zysher.ztv.dlna.DlnaCast.start(
+            dev,
+            st.url,
+            "${s.vodName} ${s.episodes.getOrNull(s.index)?.name ?: ""}".trim(),
+            player.currentPosition / 1000,
+        )
+        showCastSheet = false
+    }
+
+    // 拉回手机: 同步电视当前进度到手机并本机续播
+    fun pullBackToPhone() {
+        val pos = cast.posSec
+        com.zysher.ztv.dlna.DlnaCast.stopCast(alsoStopTv = true)
+        if (pos > 0) player.seekTo(pos * 1000)
+        player.play()
+        showCastSheet = false
+    }
+
+    // 投屏中换集 → 电视跟随换集(从头播); 首次投屏/未投屏不触发
+    val readyUrl = (s.state as? AppViewModel.PlayState.Ready)?.url
+    LaunchedEffect(readyUrl) {
+        if (readyUrl == null) return@LaunchedEffect
+        val prev = lastCastUrl
+        if (prev != null && prev != readyUrl && com.zysher.ztv.dlna.DlnaCast.isActive) {
+            com.zysher.ztv.dlna.DlnaCast.playUrl(
+                readyUrl,
+                "${s.vodName} ${s.episodes.getOrNull(s.index)?.name ?: ""}".trim(),
+            )
+        }
+    }
+
+    // 投屏连接成功提示(仅新连接时弹一次; 重进播放页接回已有投屏不弹)
+    var wasCastActive by remember { mutableStateOf(cast.active) }
+    LaunchedEffect(cast.active) {
+        if (cast.active && !wasCastActive && cast.deviceName.isNotEmpty()) {
+            Toast.makeText(context, "已投屏到 ${cast.deviceName}", Toast.LENGTH_SHORT).show()
+        }
+        wasCastActive = cast.active
+    }
+
+    // 电视端播完自动下一集(片尾 3s 内触发; 跟随换集后电视从头播)
+    var castEndHandled by remember { mutableStateOf(false) }
+    LaunchedEffect(readyUrl) { castEndHandled = false }
+    LaunchedEffect(cast.posSec, cast.durSec) {
+        if (cast.active && !castEndHandled && cast.durSec > 30 && cast.posSec >= cast.durSec - 3) {
+            castEndHandled = true
+            vm.playAdjacent(1)
+        }
+    }
+
     Column(
         Modifier
             .fillMaxSize()
@@ -506,7 +613,7 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
             Modifier
                 .fillMaxWidth()
                 .then(
-                    if (fullscreen) {
+                    if (fullscreenOrPip) {
                         Modifier.fillMaxSize()
                     } else {
                         // 竖屏: 画面从状态栏下开始再往下沉 28dp(靠屏幕中央一点, 长屏机好够到)
@@ -782,7 +889,37 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                             ),
                         ),
                 ) {
-                    PlayerTopBar(s, onBackOut)
+                    PlayerTopBar(s, onBackOut, castActive = cast.active, onCast = { showCastSheet = true })
+                }
+            }
+
+            // 投屏中: 顶栏下小胶囊(点击展开投屏控制面板); 画中画时隐藏
+            if (cast.active && !inPip) {
+                Row(
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .statusBarsPadding()
+                        .padding(top = 54.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.Black.copy(alpha = 0.45f))
+                        .clickable { showCastSheet = true }
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        Icons.Filled.CastConnected,
+                        contentDescription = null,
+                        tint = Color(0xFFFB7299),
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        if (cast.starting) "投屏连接中 · ${cast.deviceName}"
+                        else "投屏中 · ${cast.deviceName}",
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                    )
                 }
             }
 
@@ -887,7 +1024,7 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
 
         // ---- 竖屏: 详情信息卡 + 线路 + 选集（奈飞式播放详情页） ----
         // 介绍/线路/选集标题固定不滚, 仅集数区上下滑(选集滑动不影响上面的介绍)
-        if (!fullscreen) {
+        if (!fullscreenOrPip) {
             MonetBackdrop(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1007,6 +1144,23 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
         }
     }
 
+    // ---- 投屏弹层 ----
+    if (showCastSheet) {
+        CastSheet(
+            cast = cast,
+            devices = castDevices,
+            searching = castSearching,
+            onRescan = ::rescanCast,
+            onDevice = ::startCast,
+            onResume = { com.zysher.ztv.dlna.DlnaCast.resume() },
+            onPause = { com.zysher.ztv.dlna.DlnaCast.pause() },
+            onSeek = { com.zysher.ztv.dlna.DlnaCast.seek(it) },
+            onStopCast = { com.zysher.ztv.dlna.DlnaCast.stopCast(true) },
+            onPullBack = ::pullBackToPhone,
+            onDismiss = { showCastSheet = false },
+        )
+    }
+
     // ---- 倍速弹层 ----
     if (showSpeedSheet) {
         SpeedSheet(
@@ -1063,7 +1217,13 @@ private fun PlayerSkeleton(onBack: () -> Unit) {
 
 /** 顶部栏: 返回 + 标题 + 集数 */
 @Composable
-private fun PlayerTopBar(s: AppViewModel.Session, onBack: () -> Unit, modifier: Modifier = Modifier) {
+private fun PlayerTopBar(
+    s: AppViewModel.Session,
+    onBack: () -> Unit,
+    castActive: Boolean = false,
+    onCast: () -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
     Row(
         modifier
             .fillMaxWidth()
@@ -1099,8 +1259,20 @@ private fun PlayerTopBar(s: AppViewModel.Session, onBack: () -> Unit, modifier: 
             "${s.index + 1}/${s.episodes.size}",
             color = Color.White.copy(alpha = 0.85f),
             style = MaterialTheme.typography.labelMedium,
-            modifier = Modifier.padding(end = 16.dp),
+            modifier = Modifier.padding(end = 4.dp),
         )
+        // 投屏按钮: 空心=未连接, 高亮实心=投屏中(点击打开设备列表/控制面板)
+        IconButton(onClick = {
+            com.zysher.ztv.ui.util.Haptics.tap()
+            onCast()
+        }) {
+            Icon(
+                if (castActive) Icons.Filled.CastConnected else Icons.Filled.Cast,
+                contentDescription = "投屏",
+                tint = if (castActive) Color(0xFFFB7299) else Color.White,
+                modifier = Modifier.size(22.dp),
+            )
+        }
     }
 }
 
@@ -1695,4 +1867,214 @@ private fun StaggerIn(index: Int, content: @Composable () -> Unit) {
             translationY = (1f - a.value) * 18.dp.toPx()
         },
     ) { content() }
+}
+
+
+/** 投屏弹层: 未连接=设备列表(SSDP 搜索); 已连接=电视进度控制面板(双控制) */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CastSheet(
+    cast: com.zysher.ztv.dlna.DlnaCast.CastState,
+    devices: List<com.zysher.ztv.dlna.DlnaDevice>,
+    searching: Boolean,
+    onRescan: () -> Unit,
+    onDevice: (com.zysher.ztv.dlna.DlnaDevice) -> Unit,
+    onResume: () -> Unit,
+    onPause: () -> Unit,
+    onSeek: (Long) -> Unit,
+    onStopCast: () -> Unit,
+    onPullBack: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        if (!cast.active) {
+            // ---- 设备选择 ----
+            Column(Modifier.padding(horizontal = 20.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.Cast, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "投屏到设备",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "电视/盒子需与手机连接同一 Wi-Fi（DLNA 多屏互动）",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(10.dp))
+                if (searching) {
+                    Row(
+                        Modifier.padding(vertical = 18.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(10.dp))
+                        Text("正在搜索附近设备…", style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+                devices.forEach { dev ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                com.zysher.ztv.ui.util.Haptics.tap()
+                                onDevice(dev)
+                            }
+                            .padding(horizontal = 12.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            Icons.Filled.Tv,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp),
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Text(dev.name, style = MaterialTheme.typography.bodyLarge)
+                    }
+                }
+                if (!searching && devices.isEmpty()) {
+                    Text(
+                        "未找到设备，请确认：\n· 电视与手机在同一 Wi-Fi\n· 电视的 DLNA/多屏互动开关已打开",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 10.dp),
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                Button(
+                    onClick = {
+                        com.zysher.ztv.ui.util.Haptics.tap()
+                        onRescan()
+                    },
+                    enabled = !searching,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(if (searching) "搜索中…" else if (devices.isEmpty()) "重新搜索" else "再次搜索")
+                }
+                Spacer(Modifier.height(30.dp))
+            }
+        } else {
+            // ---- 投屏控制面板: 电视进度可控 ----
+            Column(Modifier.padding(horizontal = 20.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        Icons.Filled.CastConnected,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Column {
+                        Text(
+                            "正在投屏",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            cast.deviceName,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+
+                // 电视进度条(拖动即 Seek 电视, 1.5s 轮询回显)
+                var scrub by remember { mutableStateOf<Float?>(null) }
+                val durF = cast.durSec.toFloat().coerceAtLeast(1f)
+                val posF = (scrub ?: cast.posSec.toFloat()).coerceIn(0f, durF)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(
+                        "电视进度",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        "${fmtTime(posF.toLong() * 1000)} / " +
+                            if (cast.durSec > 0) fmtTime(cast.durSec * 1000) else "--:--",
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
+                Slider(
+                    value = posF,
+                    onValueChange = { scrub = it },
+                    onValueChangeFinished = {
+                        scrub?.let { onSeek(it.toLong()) }
+                        scrub = null
+                    },
+                    valueRange = 0f..durF,
+                )
+                Spacer(Modifier.height(4.dp))
+
+                // 电视播放控制(±10s / 播放暂停)
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = {
+                        com.zysher.ztv.ui.util.Haptics.tap()
+                        onSeek((cast.posSec - 10).coerceAtLeast(0))
+                    }) {
+                        Icon(Icons.Filled.Replay10, contentDescription = "快退10秒")
+                    }
+                    IconButton(
+                        onClick = {
+                            com.zysher.ztv.ui.util.Haptics.tap()
+                            if (cast.playing) onPause() else onResume()
+                        },
+                        modifier = Modifier.padding(horizontal = 24.dp),
+                    ) {
+                        Icon(
+                            if (cast.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                            contentDescription = if (cast.playing) "暂停" else "播放",
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    IconButton(onClick = {
+                        com.zysher.ztv.ui.util.Haptics.tap()
+                        onSeek(cast.posSec + 10)
+                    }) {
+                        Icon(Icons.Filled.Forward10, contentDescription = "快进10秒")
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "投屏时已同步一次手机进度。此后手机与电视进度各自独立，互不影响；" +
+                        "「回到手机播放」会把电视当前进度拉回手机续播。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(14.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            com.zysher.ztv.ui.util.Haptics.tap()
+                            onPullBack()
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("回到手机播放")
+                    }
+                    Button(
+                        onClick = {
+                            com.zysher.ztv.ui.util.Haptics.tap()
+                            onStopCast()
+                            onDismiss()
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("停止投屏")
+                    }
+                }
+                Spacer(Modifier.height(30.dp))
+            }
+        }
+    }
 }

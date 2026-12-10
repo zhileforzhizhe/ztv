@@ -77,19 +77,20 @@ fun HomeScreen(
         }
     }
     // 两色各自动画过渡: 换封面 900ms 平滑渐变到下一组颜色(不硬切)
-    // 浅色模式: 浓度加大一倍 + 提取色太浅时压暗到中亮(白底上淡彩看不见)
+    // v5.0 染层「一眼可见」: 颜色先 boostForGradient 归一化(拉饱和/深提亮浅压暗),
+    // 浓度大幅上调——v4.1.x 只调浓度不修色, 深浅色下用户都反馈不明显
     val (pairA, pairB) = monetPair ?: (0 to 0)
     val topColor by animateColorAsState(
         if (monetPair != null) {
-            val c = if (monetDark) Color(pairA) else Color(pairA).punchyForLight()
-            c.copy(alpha = if (monetDark) 0.32f else 0.32f)
+            Color(com.zysher.ztv.ui.util.Monet.boostForGradient(pairA, monetDark))
+                .copy(alpha = if (monetDark) 0.45f else 0.50f)
         } else Color.Transparent,
         tween(900),
     )
     val bottomColor by animateColorAsState(
         if (monetPair != null) {
-            val c = if (monetDark) Color(pairB) else Color(pairB).punchyForLight()
-            c.copy(alpha = if (monetDark) 0.16f else 0.18f)
+            Color(com.zysher.ztv.ui.util.Monet.boostForGradient(pairB, monetDark))
+                .copy(alpha = if (monetDark) 0.28f else 0.32f)
         } else Color.Transparent,
         tween(900),
     )
@@ -175,10 +176,3 @@ fun HomeScreen(
     }
 }
 
-/** 浅色模式染层归一化: 提取色太浅(亮度>0.7)时压暗到中亮, 白底上淡彩才看得见 */
-private fun androidx.compose.ui.graphics.Color.punchyForLight(): androidx.compose.ui.graphics.Color {
-    val lum = red * 0.299f + green * 0.587f + blue * 0.114f
-    if (lum <= 0.70f) return this
-    val f = 0.58f / lum
-    return androidx.compose.ui.graphics.Color(red * f, green * f, blue * f)
-}

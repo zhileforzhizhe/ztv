@@ -13,6 +13,19 @@ import kotlinx.coroutines.withContext
  */
 object Monet {
 
+    /**
+     * 染层可见性归一化 (v5.0)：取色器给的 vibrant/muted 色也常发灰发淡，
+     * 直接叠浓度在白底/黑底上都看不出来（v4.1.1 两轮调淡的教训）。
+     * HSV 域把颜色修「浓」：饱和度拉足(≥0.45)，深色底提亮 / 浅色底压暗。
+     */
+    fun boostForGradient(argb: Int, dark: Boolean): Int {
+        val hsv = FloatArray(3)
+        android.graphics.Color.colorToHSV(argb, hsv)
+        hsv[1] = (hsv[1] * 1.35f).coerceIn(0.45f, 1f)
+        hsv[2] = if (dark) hsv[2].coerceIn(0.55f, 1f) else hsv[2].coerceIn(0.40f, 0.72f)
+        return android.graphics.Color.HSVToColor(hsv)
+    }
+
     /** 封面提取两色 (主色, 次色)，ARGB；失败返回 null */
     suspend fun twoColors(context: Context, pic: String): Pair<Int, Int>? =
         withContext(Dispatchers.IO) {

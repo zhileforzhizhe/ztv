@@ -180,6 +180,42 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
                     }
                 }
 
+                // ---- 关于 (v5.0) ----
+                Card(
+                    modifier = Modifier
+                        .padding(top = 12.dp)
+                        .fillMaxWidth(),
+                ) {
+                    ArrowPreference(
+                        title = "当前版本",
+                        summary = "v" + com.zysher.ztv.BuildConfig.VERSION_NAME + " · 点击查看更新日志",
+                        onClick = {
+                            runCatching {
+                                context.startActivity(
+                                    android.content.Intent(
+                                        android.content.Intent.ACTION_VIEW,
+                                        android.net.Uri.parse("https://github.com/zhileforzhizhe/ztv/releases"),
+                                    ),
+                                )
+                            }
+                        },
+                    )
+                    ArrowPreference(
+                        title = "项目主页",
+                        summary = "GitHub · zhileforzhizhe/ztv",
+                        onClick = {
+                            runCatching {
+                                context.startActivity(
+                                    android.content.Intent(
+                                        android.content.Intent.ACTION_VIEW,
+                                        android.net.Uri.parse("https://github.com/zhileforzhizhe/ztv"),
+                                    ),
+                                )
+                            }
+                        },
+                    )
+                }
+
                 // ---- 下载 ----
                 Card(
                     modifier = Modifier

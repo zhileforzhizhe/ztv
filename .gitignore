@@ -11,3 +11,7 @@ local.properties
 /app/build
 /.kotlin
 diagnostics/
+
+# 正式签名密钥(勿入库): 本地 keystore.properties + ztv-release.jks
+keystore.properties
+ztv-release.jks

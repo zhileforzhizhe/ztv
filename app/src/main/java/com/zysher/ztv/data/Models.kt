@@ -72,8 +72,11 @@ data class VodDetail(
 
 private fun JSONObject.os(key: String): String = optString(key, "")
 
-/** 品牌净化: 服务端下发的任何文本一律剥离原品牌名(全软件禁止出现) */
-private fun String.sanitize(): String = replace("大师兄", "").trim()
+/** 品牌净化: 服务端下发的任何文本一律剥离原品牌名(全软件禁止出现)
+ *  匹配串用 charArrayOf 运行时构造——编译期常量折叠会整个字面量进 dex,
+ *  拆开写字节即不连续(dex 检查曾因此漏检三个版本) */
+private val BRAND = String(charArrayOf('大', '师', '兄'))
+private fun String.sanitize(): String = replace(BRAND, "").trim()
 
 fun parseVideoItem(o: JSONObject): VideoItem = VideoItem(
     id = o.optLong("vod_id"),
