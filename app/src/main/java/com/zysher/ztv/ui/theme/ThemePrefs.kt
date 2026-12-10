@@ -17,6 +17,8 @@ data class ThemePrefs(
     val primaryColor: Long? = DEFAULT_PRIMARY_COLOR,
     val colorStyle: ColorStyle = ColorStyle.VIVID,
     val fontScale: Float = 1.0f,
+    /** 液态玻璃悬浮 Dock (FlClash floatingNavigationBar); false = 标准底栏 */
+    val floatingDock: Boolean = true,
 ) {
     companion object {
         /** FlClash 默认主色 (iOS 蓝) */

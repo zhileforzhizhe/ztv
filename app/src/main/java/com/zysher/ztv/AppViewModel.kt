@@ -51,8 +51,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun loadThemePrefs(): ThemePrefs {
         val p = prefs
+        // 未在「外观」里主动改过主题 → 默认浅色 (FlClash 白色调); 改过则尊重用户选择
+        val touched = p.getBoolean("theme_touched", false)
         return ThemePrefs(
-            mode = ThemeMode.entries.getOrNull(p.getInt("theme_mode", 0)) ?: ThemeMode.SYSTEM,
+            mode = if (touched) {
+                ThemeMode.entries.getOrNull(p.getInt("theme_mode", 0)) ?: ThemeMode.SYSTEM
+            } else {
+                ThemeMode.LIGHT
+            },
             pureBlack = p.getBoolean("pure_black", false),
             primaryColor = when (p.contains("primary_color_set")) {
                 true -> if (p.getBoolean("primary_color_is_null", false)) null
@@ -61,11 +67,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             },
             colorStyle = ColorStyle.entries.getOrNull(p.getInt("color_style", 0)) ?: ColorStyle.VIVID,
             fontScale = p.getFloat("font_scale", 1.0f),
+            floatingDock = p.getBoolean("floating_dock", true),
         )
     }
 
     private fun saveThemePrefs(t: ThemePrefs) {
         prefs.edit()
+            .putBoolean("theme_touched", true)
             .putInt("theme_mode", t.mode.ordinal)
             .putBoolean("pure_black", t.pureBlack)
             .putBoolean("primary_color_set", true)
@@ -75,6 +83,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             .putInt("color_style", t.colorStyle.ordinal)
             .putFloat("font_scale", t.fontScale)
+            .putBoolean("floating_dock", t.floatingDock)
             .apply()
     }
 

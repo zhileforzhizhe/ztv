@@ -5,13 +5,23 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
+import android.media.AudioManager
 import android.os.Build
 import android.view.View
 import android.view.ViewGroup
+import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -20,7 +30,12 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.matchParentSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
@@ -28,14 +43,20 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -49,31 +70,41 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import com.zysher.ztv.AppViewModel
+import com.zysher.ztv.data.Episode
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+/** bilibili 品牌粉 — 播放器进度条专用 */
+private val BiliPink = Color(0xFFFB7299)
 
 /**
- * 全屏播放器:
- * - 控制层使用 media3 官方 PlayerView 控制器 (统一、完整的播放体验):
- *   播放/暂停、±10s、进度条、缓冲指示、自动隐藏、全屏按钮
- * - 竖屏: 标题栏 + 16:9 画面 + 线路切换 + 选集面板
- * - 横屏: 全屏画面, 隐藏系统栏
- * - 换集/换线路/重试自动重载
+ * 全屏播放器 — bilibili 风格控制层:
+ * - 自绘控制器: 上下渐变遮罩 + 时间/缓冲进度条(拖动加粗+时间气泡) + 选集/倍速/全屏
+ * - 手势: 单击显隐控制层 / 双击左右 ±10s / 横滑快进(预览) / 左半屏竖滑亮度 / 右半屏竖滑音量
+ * - 自动隐藏 4s / 播完自动下一集 / 横屏返回先退全屏
+ * - 竖屏: 16:9 画面 + 线路切换 + 选集面板; 横屏: 全屏 + 选集底部弹层
  */
 @UnstableApi
 @Composable
@@ -93,12 +124,63 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
     val s = session ?: initial ?: return
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
-    val player = remember {
-        ExoPlayer.Builder(context)
-            // 官方控制器 ±10s 按钮的步长 (media3 1.4.1: setter 在 Builder 上)
-            .setSeekBackIncrementMs(10_000)
-            .setSeekForwardIncrementMs(10_000)
-            .build()
+    val player = remember { ExoPlayer.Builder(context).build() }
+
+    // ---- 播放器状态 ----
+    var isPlaying by remember { mutableStateOf(false) }
+    var isBuffering by remember { mutableStateOf(false) }
+    var positionMs by remember { mutableStateOf(0L) }
+    var durationMs by remember { mutableStateOf(0L) }
+    var bufferedMs by remember { mutableStateOf(0L) }
+    var ended by remember { mutableStateOf(false) }
+    var speed by remember { mutableStateOf(1f) }
+
+    // ---- 控制层状态 ----
+    var controlsVisible by remember { mutableStateOf(true) }
+    var scrubbing by remember { mutableStateOf(false) }
+    var scrubPos by remember { mutableStateOf(0L) }
+    var scrubForward by remember { mutableStateOf(true) }
+    var seekFeedback by remember { mutableStateOf(0) } // -1 快退 / 1 快进
+    var vvKind by remember { mutableStateOf(0) } // 0 无 / 1 亮度 / 2 音量
+    var vvValue by remember { mutableStateOf(0.5f) }
+    var showSpeedSheet by remember { mutableStateOf(false) }
+    var showEpSheet by remember { mutableStateOf(false) }
+
+    val audio = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
+    var brightness by remember {
+        mutableStateOf(
+            activity?.window?.attributes?.screenBrightness?.takeIf { it >= 0f } ?: 0.5f,
+        )
+    }
+    var volume by remember {
+        val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        mutableStateOf(audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / max)
+    }
+
+    DisposableEffect(player) {
+        val listener = object : Player.Listener {
+            override fun onIsPlayingChanged(playing: Boolean) {
+                isPlaying = playing
+            }
+
+            override fun onPlaybackStateChanged(state: Int) {
+                isBuffering = state == Player.STATE_BUFFERING
+                if (state == Player.STATE_READY) durationMs = player.duration.coerceAtLeast(0L)
+                if (state == Player.STATE_ENDED) ended = true
+            }
+        }
+        player.addListener(listener)
+        onDispose { player.removeListener(listener) }
+    }
+
+    // 位置轮询
+    LaunchedEffect(player) {
+        while (true) {
+            if (!scrubbing) positionMs = player.currentPosition.coerceAtLeast(0L)
+            bufferedMs = player.bufferedPosition.coerceAtLeast(0L)
+            if (durationMs <= 0) durationMs = player.duration.coerceAtLeast(0L)
+            delay(500)
+        }
     }
 
     DisposableEffect(Unit) {
@@ -112,6 +194,43 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
     }
 
     LaunchedEffect(landscape) { setSystemBarsHidden(activity, landscape) }
+
+    // 播完自动下一集
+    LaunchedEffect(ended) {
+        if (ended) {
+            ended = false
+            if (s.index < s.episodes.size - 1) vm.playAdjacent(1)
+        }
+    }
+
+    // 换集: 重置进度 + 显示控制层
+    LaunchedEffect(s.index) {
+        positionMs = 0
+        durationMs = 0
+        controlsVisible = true
+    }
+
+    // 双击快进/快退反馈气泡 650ms 后消失
+    LaunchedEffect(seekFeedback) {
+        if (seekFeedback != 0) {
+            delay(650)
+            seekFeedback = 0
+        }
+    }
+
+    // 控制层自动隐藏 (播放中 4s)
+    val sheetOpen = showSpeedSheet || showEpSheet
+    LaunchedEffect(controlsVisible, isPlaying, scrubbing, sheetOpen, seekFeedback, vvKind) {
+        if (controlsVisible && isPlaying && !scrubbing && !sheetOpen &&
+            seekFeedback == 0 && vvKind == 0
+        ) {
+            delay(4000)
+            controlsVisible = false
+        }
+    }
+
+    // 倍速
+    LaunchedEffect(speed) { player.setPlaybackSpeed(speed) }
 
     // 解析成功 → 装载媒体 (换集/换源/重试都会触发)
     LaunchedEffect(s.state) {
@@ -135,52 +254,34 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
         }
     }
 
+    // 横屏时返回手势 = 退出全屏 (优先于关闭播放器)
+    PredictiveBackHandler(enabled = landscape) { flow ->
+        try {
+            flow.collect { }
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+        } catch (_: CancellationException) {
+        }
+    }
+
+    val onBackOut: () -> Unit = {
+        if (landscape) {
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+        } else {
+            onClose()
+        }
+    }
+    val toggleFullscreen: () -> Unit = {
+        activity?.requestedOrientation =
+            if (landscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+    }
+
     Column(
         Modifier
             .fillMaxSize()
             .background(Color.Black),
     ) {
-        // ---- 竖屏标题栏 ----
-        if (!landscape) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .background(Color(0xFF0D0D10))
-                    .statusBarsPadding()
-                    .padding(horizontal = 4.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = onClose) {
-                    Icon(Icons.Filled.ArrowBack, contentDescription = "退出播放", tint = Color.White)
-                }
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        s.vodName,
-                        color = Color.White,
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    val epName = s.episodes.getOrNull(s.index)?.name
-                    if (!epName.isNullOrBlank()) {
-                        Text(
-                            epName,
-                            color = Color.White.copy(alpha = 0.7f),
-                            style = MaterialTheme.typography.labelSmall,
-                            maxLines = 1,
-                        )
-                    }
-                }
-                Text(
-                    "${s.index + 1}/${s.episodes.size}",
-                    color = Color.White.copy(alpha = 0.85f),
-                    style = MaterialTheme.typography.labelMedium,
-                    modifier = Modifier.padding(end = 16.dp),
-                )
-            }
-        }
-
-        // ---- 画面 ----
+        // ---- 画面区 ----
         Box(
             Modifier
                 .fillMaxWidth()
@@ -199,16 +300,13 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                             )
                         }
                     }
+                    PlayerTopBar(s, onBackOut, Modifier.align(Alignment.TopCenter))
                 }
 
                 is AppViewModel.PlayState.Failed -> {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                "解析失败",
-                                color = Color.White,
-                                style = MaterialTheme.typography.titleMedium,
-                            )
+                            Text("解析失败", color = Color.White, style = MaterialTheme.typography.titleMedium)
                             Spacer(Modifier.height(6.dp))
                             Text(
                                 st.msg,
@@ -232,6 +330,7 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                             }
                         }
                     }
+                    PlayerTopBar(s, onBackOut, Modifier.align(Alignment.TopCenter))
                 }
 
                 is AppViewModel.PlayState.Ready -> {
@@ -242,25 +341,298 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                                     ViewGroup.LayoutParams.MATCH_PARENT,
                                     ViewGroup.LayoutParams.MATCH_PARENT,
                                 )
-                                useController = true
+                                useController = false
                                 setShutterBackgroundColor(android.graphics.Color.BLACK)
-                                controllerAutoShow = true
                                 this.player = player
-                                setFullscreenButtonClickListener {
-                                    val nowLandscape =
-                                        resources.configuration.orientation ==
-                                            Configuration.ORIENTATION_LANDSCAPE
-                                    activity?.requestedOrientation =
-                                        if (nowLandscape) {
-                                            ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-                                        } else {
-                                            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                                        }
-                                }
                             }
                         },
                         modifier = Modifier.fillMaxSize(),
                     )
+
+                    // 手势层: 单击显隐 / 双击 ±10s / 拖动 (横滑快进, 左亮度右音量)
+                    Box(
+                        Modifier
+                            .matchParentSize()
+                            .pointerInput(Unit) {
+                                detectTapGestures(
+                                    onTap = { controlsVisible = !controlsVisible },
+                                    onDoubleTap = { off ->
+                                        val back = off.x < size.width / 2f
+                                        val d = player.duration
+                                        val target =
+                                            (player.currentPosition + if (back) -10_000L else 10_000L)
+                                                .coerceAtLeast(0L)
+                                        player.seekTo(if (d > 0) target.coerceAtMost(d) else target)
+                                        seekFeedback = if (back) -1 else 1
+                                    },
+                                )
+                            }
+                            .pointerInput(Unit) {
+                                var mode = 0 // 0 未定 / 1 快进 / 2 亮度 / 3 音量
+                                var ax = 0f
+                                var ay = 0f
+                                detectDragGestures(
+                                    onDragStart = {
+                                        mode = 0; ax = 0f; ay = 0f
+                                    },
+                                    onDragEnd = {
+                                        if (mode == 1) {
+                                            player.seekTo(scrubPos)
+                                        }
+                                        mode = 0
+                                        scrubbing = false
+                                        vvKind = 0
+                                    },
+                                    onDragCancel = {
+                                        mode = 0
+                                        scrubbing = false
+                                        vvKind = 0
+                                    },
+                                ) { change, amt ->
+                                    change.consume()
+                                    if (mode == 0) {
+                                        ax += amt.x
+                                        ay += amt.y
+                                        if (abs(ax) > 30f || abs(ay) > 30f) {
+                                            mode = if (abs(ax) > abs(ay)) {
+                                                1
+                                            } else if (change.position.x < size.width * 0.5f) {
+                                                2
+                                            } else {
+                                                3
+                                            }
+                                            if (mode == 1) {
+                                                scrubbing = true
+                                                scrubPos = player.currentPosition
+                                            }
+                                        }
+                                    } else {
+                                        when (mode) {
+                                            1 -> {
+                                                val msPerPx = 90_000f / size.width
+                                                scrubForward = amt.x >= 0
+                                                scrubPos = (scrubPos + (amt.x * msPerPx).toLong())
+                                                    .coerceAtLeast(0L)
+                                            }
+
+                                            2 -> {
+                                                brightness =
+                                                    (brightness - amt.y / (size.height * 0.8f))
+                                                        .coerceIn(0.02f, 1f)
+                                                vvKind = 1
+                                                vvValue = brightness
+                                                activity?.window?.let { w ->
+                                                    w.attributes = w.attributes
+                                                        .also { it.screenBrightness = brightness }
+                                                }
+                                            }
+
+                                            3 -> {
+                                                val max =
+                                                    audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                                                        .coerceAtLeast(1)
+                                                volume = (volume - amt.y / (size.height * 0.8f))
+                                                    .coerceIn(0f, 1f)
+                                                audio.setStreamVolume(
+                                                    AudioManager.STREAM_MUSIC,
+                                                    (volume * max).roundToInt(),
+                                                    0,
+                                                )
+                                                vvKind = 2
+                                                vvValue = volume
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                    )
+
+                    // 缓冲指示
+                    if (isBuffering) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = Color.White)
+                        }
+                    }
+
+                    // 暂停时中央播放按钮 (bilibili 同款)
+                    if (!isPlaying && !isBuffering) {
+                        Box(
+                            Modifier
+                                .align(Alignment.Center)
+                                .size(64.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.4f))
+                                .clickable { player.play() },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Filled.PlayArrow,
+                                contentDescription = "播放",
+                                modifier = Modifier.size(42.dp),
+                                tint = Color.White,
+                            )
+                        }
+                    }
+
+                    // 双击快进/快退反馈
+                    if (seekFeedback != 0) {
+                        Row(
+                            Modifier
+                                .align(if (seekFeedback > 0) Alignment.CenterEnd else Alignment.CenterStart)
+                                .padding(horizontal = 44.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (seekFeedback < 0) {
+                                Icon(
+                                    Icons.Filled.KeyboardArrowLeft,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(30.dp),
+                                )
+                            }
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text("10秒", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                                Text(
+                                    if (seekFeedback > 0) "快进" else "快退",
+                                    color = Color.White.copy(alpha = 0.75f),
+                                    fontSize = 11.sp,
+                                )
+                            }
+                            if (seekFeedback > 0) {
+                                Icon(
+                                    Icons.Filled.KeyboardArrowRight,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(30.dp),
+                                )
+                            }
+                        }
+                    }
+
+                    // 横滑快进预览
+                    if (scrubbing) {
+                        Column(
+                            Modifier.align(Alignment.Center),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text(
+                                "${fmtTime(scrubPos)} / ${fmtTime(durationMs)}",
+                                color = Color.White,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                if (scrubForward) "快进中" else "快退中",
+                                color = Color.White.copy(alpha = 0.75f),
+                                fontSize = 12.sp,
+                            )
+                        }
+                    }
+
+                    // 亮度/音量指示
+                    if (vvKind != 0) {
+                        Column(
+                            Modifier.align(Alignment.Center),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text(
+                                if (vvKind == 1) "亮度" else "音量",
+                                color = Color.White,
+                                fontSize = 12.sp,
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Box(
+                                Modifier
+                                    .width(120.dp)
+                                    .height(4.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(Color.White.copy(alpha = 0.3f)),
+                            ) {
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth(vvValue.coerceIn(0f, 1f))
+                                        .height(4.dp)
+                                        .background(Color.White),
+                                )
+                            }
+                        }
+                    }
+
+                    // 顶部渐变遮罩 + 标题栏
+                    AnimatedVisibility(
+                        visible = controlsVisible,
+                        modifier = Modifier.align(Alignment.TopCenter),
+                        enter = fadeIn(tween(150)),
+                        exit = fadeOut(tween(200)),
+                    ) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(Color.Black.copy(alpha = 0.55f), Color.Transparent),
+                                    ),
+                                ),
+                        ) {
+                            PlayerTopBar(s, onBackOut)
+                        }
+                    }
+
+                    // 底部渐变遮罩: 时间 + 进度条 + 选集/倍速/全屏
+                    AnimatedVisibility(
+                        visible = controlsVisible,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .then(if (landscape) Modifier.navigationBarsPadding() else Modifier),
+                        enter = fadeIn(tween(150)),
+                        exit = fadeOut(tween(200)),
+                    ) {
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.6f)),
+                                    ),
+                                ),
+                        ) {
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    fmtTime(if (scrubbing) scrubPos else positionMs),
+                                    color = Color.White,
+                                    fontSize = 11.sp,
+                                )
+                                BiliSlider(
+                                    positionMs = positionMs,
+                                    durationMs = durationMs,
+                                    bufferedMs = bufferedMs,
+                                    onSeek = { player.seekTo(it) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(horizontal = 8.dp),
+                                )
+                                Text(fmtTime(durationMs), color = Color.White, fontSize = 11.sp)
+                            }
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(end = 8.dp, bottom = 2.dp),
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (landscape) {
+                                    BarTextBtn("选集") { showEpSheet = true }
+                                }
+                                BarTextBtn("倍速") { showSpeedSheet = true }
+                                BarTextBtn(if (landscape) "退出全屏" else "全屏", onClick = toggleFullscreen)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -290,6 +662,277 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                 }
                 EpisodePanel(vm, s)
             }
+        }
+    }
+
+    // ---- 倍速弹层 ----
+    if (showSpeedSheet) {
+        SpeedSheet(
+            current = speed,
+            onSelect = {
+                speed = it
+                showSpeedSheet = false
+            },
+            onDismiss = { showSpeedSheet = false },
+        )
+    }
+
+    // ---- 横屏选集弹层 ----
+    if (showEpSheet && landscape) {
+        EpisodeSheet(
+            vm = vm,
+            s = s,
+            sources = detail.detail?.sources.orEmpty(),
+            onDismiss = { showEpSheet = false },
+        )
+    }
+}
+
+// ---- 子组件 ----
+
+/** 顶部栏: 返回 + 标题 + 集数 */
+@Composable
+private fun PlayerTopBar(s: AppViewModel.Session, onBack: () -> Unit, modifier: Modifier = Modifier) {
+    Row(
+        modifier
+            .fillMaxWidth()
+            .statusBarsPadding()
+            .padding(top = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(onClick = onBack) {
+            Icon(Icons.Filled.ArrowBack, contentDescription = "返回", tint = Color.White)
+        }
+        Column(Modifier.weight(1f)) {
+            Text(
+                s.vodName,
+                color = Color.White,
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            val epName = s.episodes.getOrNull(s.index)?.name
+            if (!epName.isNullOrBlank()) {
+                Text(
+                    epName,
+                    color = Color.White.copy(alpha = 0.7f),
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                )
+            }
+        }
+        Text(
+            "${s.index + 1}/${s.episodes.size}",
+            color = Color.White.copy(alpha = 0.85f),
+            style = MaterialTheme.typography.labelMedium,
+            modifier = Modifier.padding(end = 16.dp),
+        )
+    }
+}
+
+/** 底栏文字按钮 (bilibili: 选集/倍速/全屏) */
+@Composable
+private fun BarTextBtn(text: String, onClick: () -> Unit) {
+    TextButton(
+        onClick = onClick,
+        modifier = Modifier.height(32.dp),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+    ) {
+        Text(text, color = Color.White, fontSize = 13.sp)
+    }
+}
+
+/** bilibili 风格进度条: 细轨道(拖动加粗) + 缓冲段 + 粉色播放段 + 时间气泡 */
+@Composable
+private fun BiliSlider(
+    positionMs: Long,
+    durationMs: Long,
+    bufferedMs: Long,
+    onSeek: (Long) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var dragging by remember { mutableStateOf(false) }
+    var dragPos by remember { mutableStateOf(0L) }
+    val dur = durationMs.coerceAtLeast(1L)
+    val pos = (if (dragging) dragPos else positionMs).coerceIn(0L, dur)
+    val f = (pos.toFloat() / dur).coerceIn(0f, 1f)
+    val bf = (bufferedMs.toFloat() / dur).coerceIn(0f, 1f)
+
+    BoxWithConstraints(modifier.height(28.dp)) {
+        val w = maxWidth
+        val h = if (dragging) 3.dp else 2.dp
+        Box(
+            Modifier
+                .matchParentSize()
+                .pointerInput(Unit) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { off ->
+                            dragging = true
+                            dragPos = (off.x / size.width * dur).toLong().coerceIn(0L, dur)
+                        },
+                        onDragEnd = {
+                            dragging = false
+                            onSeek(dragPos)
+                        },
+                        onDragCancel = {
+                            dragging = false
+                            onSeek(dragPos)
+                        },
+                    ) { change, _ ->
+                        change.consume()
+                        dragPos = (change.position.x / size.width * dur).toLong().coerceIn(0L, dur)
+                    }
+                }
+                .pointerInput(Unit) {
+                    detectTapGestures { off ->
+                        onSeek((off.x / size.width * dur).toLong().coerceIn(0L, dur))
+                    }
+                },
+        ) {
+            Box(
+                Modifier
+                    .align(Alignment.CenterStart)
+                    .fillMaxWidth()
+                    .height(h)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(Color.White.copy(alpha = 0.30f)),
+            )
+            Box(
+                Modifier
+                    .align(Alignment.CenterStart)
+                    .width(w * bf)
+                    .height(h)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(Color.White.copy(alpha = 0.50f)),
+            )
+            Box(
+                Modifier
+                    .align(Alignment.CenterStart)
+                    .width(w * f)
+                    .height(h)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(BiliPink),
+            )
+            Box(
+                Modifier
+                    .align(Alignment.CenterStart)
+                    .offset(x = w * f - if (dragging) 7.dp else 5.dp)
+                    .size(if (dragging) 14.dp else 10.dp)
+                    .clip(CircleShape)
+                    .background(if (dragging) Color.White else BiliPink),
+            )
+            if (dragging) {
+                Text(
+                    fmtTime(dragPos),
+                    color = Color.White,
+                    fontSize = 11.sp,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .offset(x = (w * f - 22.dp).coerceAtLeast(0.dp))
+                        .background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(4.dp))
+                        .padding(horizontal = 5.dp, vertical = 2.dp),
+                )
+            }
+        }
+    }
+}
+
+/** 倍速弹层 (bilibili 底部弹层) */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SpeedSheet(current: Float, onSelect: (Float) -> Unit, onDismiss: () -> Unit) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(Modifier.padding(bottom = 24.dp)) {
+            Text(
+                "播放倍速",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+            listOf(
+                listOf(0.5f, 0.75f, 1.0f),
+                listOf(1.25f, 1.5f, 2.0f),
+            ).forEach { rowSpeeds ->
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    rowSpeeds.forEach { sp ->
+                        FilterChip(
+                            selected = current == sp,
+                            onClick = { onSelect(sp) },
+                            label = { Text("${sp}x") },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 横屏选集弹层: 线路 + 4 列选集网格 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun EpisodeSheet(
+    vm: AppViewModel,
+    s: AppViewModel.Session,
+    sources: List<com.zysher.ztv.data.PlaySource>,
+    onDismiss: () -> Unit,
+) {
+    val gridState = rememberLazyGridState()
+    LaunchedEffect(Unit) { runCatching { gridState.scrollToItem(s.index) } }
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(Modifier.heightIn(max = 460.dp)) {
+            if (sources.size > 1) {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(sources.size) { i ->
+                        FilterChip(
+                            selected = i == s.sourceIndex,
+                            onClick = { vm.switchSource(i) },
+                            label = { Text(sources[i].name.ifBlank { "线路${i + 1}" }) },
+                        )
+                    }
+                }
+            }
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "选集",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    "${s.episodes.size} 集",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(4),
+                state = gridState,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(340.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                itemsIndexed(s.episodes) { i, ep ->
+                    EpisodeCell(vm, s, i, ep)
+                }
+            }
+            Spacer(Modifier.height(20.dp))
         }
     }
 }
@@ -339,37 +982,51 @@ private fun EpisodePanel(vm: AppViewModel, s: AppViewModel.Session) {
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             itemsIndexed(s.episodes) { i, ep ->
-                val current = i == s.index
-                val resolving = current && s.state is AppViewModel.PlayState.Resolving
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(
-                            when {
-                                resolving -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-                                current -> MaterialTheme.colorScheme.primary
-                                else -> MaterialTheme.colorScheme.surfaceContainer
-                            },
-                        )
-                        .clickable { vm.playEpisodeAt(i) }
-                        .padding(vertical = 9.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        ep.name.ifBlank { "第${i + 1}集" },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (current) MaterialTheme.colorScheme.onPrimary
-                        else MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+                EpisodeCell(vm, s, i, ep)
             }
         }
     }
 }
 
+/** 单个选集卡片 */
+@Composable
+private fun EpisodeCell(vm: AppViewModel, s: AppViewModel.Session, i: Int, ep: Episode) {
+    val current = i == s.index
+    val resolving = current && s.state is AppViewModel.PlayState.Resolving
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(
+                when {
+                    resolving -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                    current -> MaterialTheme.colorScheme.primary
+                    else -> MaterialTheme.colorScheme.surfaceContainer
+                },
+            )
+            .clickable { vm.playEpisodeAt(i) }
+            .padding(vertical = 9.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            ep.name.ifBlank { "第${i + 1}集" },
+            style = MaterialTheme.typography.labelMedium,
+            color = if (current) MaterialTheme.colorScheme.onPrimary
+            else MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
 // ---- 工具 ----
+
+private fun fmtTime(ms: Long): String {
+    val t = ms / 1000
+    val h = t / 3600
+    val m = (t % 3600) / 60
+    val sec = t % 60
+    return if (h > 0) "%d:%02d:%02d".format(h, m, sec) else "%02d:%02d".format(m, sec)
+}
 
 private fun setSystemBarsHidden(activity: Activity?, hide: Boolean) {
     activity ?: return

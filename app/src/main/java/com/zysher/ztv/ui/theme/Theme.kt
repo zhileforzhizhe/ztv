@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 
 /**
  * ZTV 主题引擎 — 参照 FlClash genColorScheme:
@@ -41,10 +42,23 @@ fun ZtvTheme(
         MaterialTheme(
             colorScheme = colorScheme,
             typography = Typography(),
+            shapes = ZtvShapes,
             content = content,
         )
     }
 }
+
+/**
+ * FlClash (prism_ui) 圆角令牌:
+ * 按钮/Chip → 12, 输入框 → 10, 对话框 → 28 (AppCorner 系列)
+ */
+val ZtvShapes = androidx.compose.material3.Shapes(
+    extraSmall = androidx.compose.foundation.shape.RoundedCornerShape(10.dp),
+    small = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+    medium = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+    large = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
+    extraLarge = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
+)
 
 @Composable
 fun buildColorScheme(prefs: ThemePrefs, dark: Boolean): ColorScheme {
@@ -100,21 +114,22 @@ fun seedScheme(seedArgb: Long, dark: Boolean, pureBlack: Boolean, style: ColorSt
             onPrimaryContainer = hsvColor(h, s.coerceAtMost(0.9f), 0.12f),
             secondary = hsvColor(h, (s * 0.45f).coerceIn(0f, 1f), 0.55f),
             onSecondary = Color.White,
-            secondaryContainer = hsvColor(h, (s * 0.3f).coerceIn(0f, 1f), 0.88f),
+            secondaryContainer = hsvColor(h, (s * 0.25f).coerceIn(0f, 1f), 0.93f),
             onSecondaryContainer = hsvColor(h, (s * 0.6f).coerceIn(0f, 1f), 0.16f),
             tertiary = hsvColor((h + 40f) % 360f, (s * 0.6f).coerceIn(0f, 1f), 0.55f),
-            background = Color(0xFFF8F9FB),
-            onBackground = Color(0xFF191C20),
-            surface = Color(0xFFF8F9FB),
-            onSurface = Color(0xFF191C20),
-            surfaceVariant = Color(0xFFE7EAEF),
-            onSurfaceVariant = Color(0xFF43474E),
-            surfaceContainer = Color(0xFFF0F1F4),
-            surfaceContainerLow = Color(0xFFF4F5F8),
-            surfaceContainerHigh = Color(0xFFEAEBEE),
-            surfaceContainerHighest = Color(0xFFE4E5E8),
+            // FlClash 白色调: 近白页面底 + 纯白卡片/表面
+            background = Color(0xFFF7F8FA),
+            onBackground = Color(0xFF17181C),
+            surface = Color(0xFFFFFFFF),
+            onSurface = Color(0xFF17181C),
+            surfaceVariant = Color(0xFFE9EBF0),
+            onSurfaceVariant = Color(0xFF5C6068),
+            surfaceContainer = Color(0xFFFFFFFF),
+            surfaceContainerLow = Color(0xFFFBFCFD),
+            surfaceContainerHigh = Color(0xFFF4F5F7),
+            surfaceContainerHighest = Color(0xFFEDEEF0),
             outline = Color(0xFF74777F),
-            outlineVariant = Color(0xFFC4C6CF),
+            outlineVariant = Color(0xFFE3E5E9),
         )
     } else {
         val dark = if (pureBlack) listOf(

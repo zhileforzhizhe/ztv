@@ -40,6 +40,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -94,10 +95,31 @@ fun FlDock(
                     spotColor = Color.Black.copy(alpha = if (isLight) 0.13f else 0.40f),
                 )
                 .clip(shape)
-                // 玻璃底 (无 RenderEffect 真模糊, 半透明近似)
-                .background(scheme.surface.copy(alpha = if (isLight) 0.94f else 0.92f))
+                // 玻璃底: 垂直渐变模拟厚度 (真 RenderEffect 模糊曾在该设备崩溃, 用分层透明替代)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            scheme.surface.copy(alpha = if (isLight) 0.96f else 0.94f),
+                            scheme.surface.copy(alpha = if (isLight) 0.86f else 0.88f),
+                        ),
+                    ),
+                )
                 .border(0.75.dp, scheme.onSurface.copy(alpha = 0.07f), shape),
         ) {
+            // 顶部玻璃高光 (specular highlight)
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(30.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.White.copy(alpha = if (isLight) 0.22f else 0.07f),
+                                Color.Transparent,
+                            ),
+                        ),
+                    ),
+            )
             // 透镜药丸 (barPadding 4)
             Box(
                 Modifier

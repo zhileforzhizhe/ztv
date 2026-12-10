@@ -13,6 +13,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -23,9 +24,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.zysher.ztv.AppViewModel
 import com.zysher.ztv.ui.theme.ThemeMode
 
-/** 设置 — FlClash ToolsView 复刻: 分组卡列表 (圆角26 / 行52 / 小节头13sp) */
+/**
+ * 设置 — FlClash 工具页 (ToolsView) 复刻, 作为 Dock 第 5 个 tab:
+ * 界面 (外观/液态玻璃底栏) / 数据 / 关于
+ */
 @Composable
-fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit, onOpenAppearance: () -> Unit) {
+fun SettingsScreen(vm: AppViewModel, onOpenAppearance: () -> Unit) {
     val context = LocalContext.current
     val search by vm.search.collectAsStateWithLifecycle()
     val theme by vm.themePrefs.collectAsStateWithLifecycle()
@@ -40,21 +44,37 @@ fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit, onOpenAppearance: () ->
             .background(MaterialTheme.colorScheme.background)
             .verticalScroll(rememberScrollState()),
     ) {
-        FlPageHeader("设置", onBack = onBack)
+        FlTitleBar("设置")
 
-        // ---- 外观 ----
-        FlSectionHeader("外观", first = true)
+        // ---- 界面 ----
+        FlSectionHeader("界面", first = true)
         FlGroupCard {
             FlItemRow(
                 icon = Icons.Filled.Star,
                 title = "外观与主题",
-                value = when (theme.mode) {
-                    ThemeMode.SYSTEM -> "跟随系统"
-                    ThemeMode.LIGHT -> "浅色"
-                    ThemeMode.DARK -> "深色"
-                } + if (theme.pureBlack) " · 纯黑" else "",
+                value = (
+                    when (theme.mode) {
+                        ThemeMode.SYSTEM -> "跟随系统"
+                        ThemeMode.LIGHT -> "浅色"
+                        ThemeMode.DARK -> "深色"
+                    }
+                    ) + if (theme.pureBlack) " · 纯黑" else "",
                 chevron = true,
+                divider = true,
                 onClick = onOpenAppearance,
+            )
+            FlItemRow(
+                title = "液态玻璃底栏",
+                subtitle = "FlClash 同款悬浮 Dock（关闭则用标准底栏）",
+                onClick = { vm.updateTheme { it.copy(floatingDock = !theme.floatingDock) } },
+                trailing = {
+                    Switch(
+                        checked = theme.floatingDock,
+                        onCheckedChange = { v ->
+                            vm.updateTheme { it.copy(floatingDock = v) }
+                        },
+                    )
+                },
             )
         }
 
@@ -96,6 +116,7 @@ fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit, onOpenAppearance: () ->
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 32.dp, vertical = 20.dp),
         )
-        Spacer(Modifier.height(32.dp))
+        // 底部留出浮动 Dock 空间
+        Spacer(Modifier.height(116.dp))
     }
 }
