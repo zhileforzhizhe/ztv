@@ -13,6 +13,7 @@ import com.zysher.ztv.data.VideoItem
 import com.zysher.ztv.ui.theme.ColorStyle
 import com.zysher.ztv.ui.theme.ThemePrefs
 import com.zysher.ztv.ui.theme.ThemeMode
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -427,9 +428,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     init {
+        // 首页优先渲染; 分类/榜单错峰加载, 不与首帧争资源 (低配设备冷启动响应)
         refreshHome()
-        loadNav()
-        loadRankList()
+        viewModelScope.launch {
+            delay(500)
+            loadNav()
+            loadRankList()
+        }
         _search.update { it.copy(history = loadHistory()) }
     }
 }

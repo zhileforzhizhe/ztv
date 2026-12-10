@@ -6,21 +6,18 @@ import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
@@ -43,6 +40,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -56,8 +56,10 @@ import com.zysher.ztv.ui.PlayerScreen
 import com.zysher.ztv.ui.RankScreen
 import com.zysher.ztv.ui.SearchScreen
 import com.zysher.ztv.ui.SettingsScreen
+import com.zysher.ztv.ui.captureGlassBlur
 import com.zysher.ztv.ui.theme.ZtvTheme
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -84,97 +86,118 @@ fun AppRoot() {
     }
 }
 
-/** 预测性返回手势进度驱动的整页右滑 (FlClash/官方样例同款: 手势→动画续接) */
-private fun Modifier.predictiveSlide(backProgress: Float): Modifier = graphicsLayer {
-    translationX = backProgress * size.width
-}
-
 @Composable
 fun ZtvApp(vm: AppViewModel) {
     val session by vm.session.collectAsStateWithLifecycle()
     val theme by vm.themePrefs.collectAsStateWithLifecycle()
+    val rootView = LocalView.current
+    val density = LocalDensity.current
 
     var tab by rememberSaveable { mutableStateOf(0) }
-    var showAppearance by remember { mutableStateOf(false) }
 
-    // 预测性返回手势进度 (0..1)
-    var backProgress by remember { mutableStateOf(0f) }
-    // 手势取消后的弹回动画触发器
-    var springBack by remember { mutableStateOf(0) }
-    // 是否经手势提交关闭 (关闭瞬间不再重放退出动画, 避免跳变)
-    var viaGestureAppearance by remember { mutableStateOf(false) }
-    var viaGesturePlayer by remember { mutableStateOf(false) }
+    // ---- 外观覆盖层: 手动 Animatable 位移 (不用 AnimatedVisibility — 预测性返回全程确定性, 无闪帧) ----
+    var showAppearance by remember { mutableStateOf(false) } // 逻辑开关
+    var appearanceOn by remember { mutableStateOf(false) } // 已开(含手势期)
+    var appearanceShown by remember { mutableStateOf(false) } // 组合中
+    val appearanceX = remember { Animatable(0f) }
+    var appearanceSpring by remember { mutableStateOf(0) }
 
-    // 保留退出动画期间的最后一个会话, 避免收尾动画黑屏
+    // ---- 播放器覆盖层 ----
+    var playerOn by remember { mutableStateOf(false) }
+    var playerShown by remember { mutableStateOf(false) }
+    val playerX = remember { Animatable(0f) }
+    var playerSpring by remember { mutableStateOf(0) }
     var lastSession by remember { mutableStateOf<AppViewModel.Session?>(null) }
-    LaunchedEffect(session) {
-        if (session != null) {
-            lastSession = session
-            viaGesturePlayer = false
-        }
-    }
 
-    // 手势取消 → 弹回原位 (独立协程, 手势处理器可能已终止)
-    LaunchedEffect(springBack) {
-        if (springBack > 0) {
-            animate(
-                backProgress, 0f,
-                animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 800f),
-            ) { v, _ -> backProgress = v }
-        }
-    }
+    var dockBlur by remember { mutableStateOf<ImageBitmap?>(null) }
 
-    val tabs = listOf(
-        FlDockItem("首页", Icons.Filled.Home),
-        FlDockItem("分类", Icons.Filled.List),
-        FlDockItem("搜索", Icons.Filled.Search),
-        FlDockItem("榜单", Icons.Filled.Star),
-        FlDockItem("设置", Icons.Filled.Settings),
-    )
-
-    // 点开视频 → 直接播放 (线路/集数在播放器内切换)
-    val openVod: (VideoItem) -> Unit = { v -> vm.playDirect(v.id) }
-
-    // ---- 预测性返回 (外观覆盖层): 手势进度驱动, 提交续接滑出, 取消弹回 ----
-    PredictiveBackHandler(enabled = showAppearance) { flow ->
-        try {
-            flow.collect { p -> backProgress = p.progress }
-            // 提交: 从当前进度续接滑出, 再移除 (无跳变)
-            animate(
-                backProgress, 1f,
-                animationSpec = tween(180, easing = FastOutSlowInEasing),
-            ) { v, _ -> backProgress = v }
-            viaGestureAppearance = true
-            showAppearance = false
-            backProgress = 0f
-        } catch (e: CancellationException) {
-            springBack++
-        }
-    }
-
-    // ---- 预测性返回 (播放器) ----
-    PredictiveBackHandler(enabled = session != null) { flow ->
-        try {
-            flow.collect { p -> backProgress = p.progress }
-            animate(
-                backProgress, 1f,
-                animationSpec = tween(180, easing = FastOutSlowInEasing),
-            ) { v, _ -> backProgress = v }
-            viaGesturePlayer = true
-            vm.closeSession()
-            backProgress = 0f
-        } catch (e: CancellationException) {
-            springBack++
-        }
-    }
-
-    val overlaysOpen = session != null || showAppearance
-
-    Box(
+    BoxWithConstraints(
         Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
     ) {
+        val wPx = with(density) { maxWidth.toPx() }
+
+        // ---- 外观开合: 打开右滑入; 关闭永远从当前位置续接滑出 (手势提交时无跳变) ----
+        LaunchedEffect(showAppearance) {
+            if (showAppearance) {
+                if (!appearanceOn) {
+                    appearanceOn = true
+                    appearanceShown = true
+                    appearanceX.snapTo(wPx)
+                    appearanceX.animateTo(0f, tween(300, easing = FastOutSlowInEasing))
+                }
+            } else if (appearanceOn) {
+                appearanceOn = false
+                appearanceX.animateTo(wPx, tween(220, easing = FastOutSlowInEasing))
+                appearanceShown = false
+            }
+        }
+
+        // ---- 播放器开合 (换集不重播动画) ----
+        LaunchedEffect(session) {
+            if (session != null) {
+                lastSession = session
+                if (!playerOn) {
+                    playerOn = true
+                    playerShown = true
+                    playerX.snapTo(wPx)
+                    playerX.animateTo(0f, tween(300, easing = FastOutSlowInEasing))
+                }
+            } else if (playerOn) {
+                playerOn = false
+                playerX.animateTo(wPx, tween(220, easing = FastOutSlowInEasing))
+                playerShown = false
+            }
+        }
+
+        val tabs = listOf(
+            FlDockItem("首页", Icons.Filled.Home),
+            FlDockItem("分类", Icons.Filled.List),
+            FlDockItem("搜索", Icons.Filled.Search),
+            FlDockItem("榜单", Icons.Filled.Star),
+            FlDockItem("设置", Icons.Filled.Settings),
+        )
+
+        // 点开视频 → 直接播放 (线路/集数在播放器内切换)
+        val openVod: (VideoItem) -> Unit = { v -> vm.playDirect(v.id) }
+
+        // ---- 预测性返回 (外观): 手势进度实时驱动, 提交续接滑出, 取消弹回 ----
+        PredictiveBackHandler(enabled = appearanceOn) { flow ->
+            try {
+                flow.collect { p -> appearanceX.snapTo(p.progress * wPx) }
+                showAppearance = false
+            } catch (e: CancellationException) {
+                appearanceSpring++
+            }
+        }
+        LaunchedEffect(appearanceSpring) {
+            if (appearanceSpring > 0 && appearanceOn) {
+                appearanceX.animateTo(
+                    0f,
+                    spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 700f),
+                )
+            }
+        }
+
+        // ---- 预测性返回 (播放器) ----
+        PredictiveBackHandler(enabled = playerOn) { flow ->
+            try {
+                flow.collect { p -> playerX.snapTo(p.progress * wPx) }
+                vm.closeSession()
+            } catch (e: CancellationException) {
+                playerSpring++
+            }
+        }
+        LaunchedEffect(playerSpring) {
+            if (playerSpring > 0 && playerOn) {
+                playerX.animateTo(
+                    0f,
+                    spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 700f),
+                )
+            }
+        }
+
         // ---- keep-alive 页面栈: 到过的 tab 常驻组合 (FlClash IndexedStack 同款),
         //      切换零重组/零加载, 隐藏页 alpha=0 并移出屏幕(不参与绘制与命中测试),
         //      首次进入淡入, 滚动位置全程保留 ----
@@ -183,12 +206,12 @@ fun ZtvApp(vm: AppViewModel) {
 
         visited.sorted().forEach { t ->
             val selected = t == tab
-            // Animatable 保证首次组合也从 0 淡入 (animateFloatAsState 首帧直达目标值)
+            // Animatable 保证首次组合也从 0 淡入
             val pageAlpha = remember(t) { Animatable(0f) }
             LaunchedEffect(selected) {
                 pageAlpha.animateTo(
                     if (selected) 1f else 0f,
-                    animationSpec = tween(220, easing = FastOutSlowInEasing),
+                    animationSpec = tween(150, easing = FastOutSlowInEasing),
                 )
             }
             Box(
@@ -196,7 +219,7 @@ fun ZtvApp(vm: AppViewModel) {
                     .fillMaxSize()
                     .graphicsLayer {
                         alpha = pageAlpha.value
-                        // 隐藏页移出屏幕: 彻底排除命中测试, 不挡可见层/Dock 的触摸
+                        // 隐藏页移出屏幕: 彻底排除命中测试
                         translationY = if (selected) 0f else size.height * 4f
                     },
             ) {
@@ -207,35 +230,44 @@ fun ZtvApp(vm: AppViewModel) {
                     3 -> RankScreen(vm, openVod)
                     else -> SettingsScreen(
                         vm,
-                        onOpenAppearance = {
-                            viaGestureAppearance = false
-                            showAppearance = true
-                        },
+                        onOpenAppearance = { showAppearance = true },
                     )
                 }
             }
         }
 
-        // ---- 底部导航: 液态玻璃悬浮 Dock (FlClash NavigationDock) / 标准底栏, 设置内可切换 ----
+        // ---- 液态玻璃模糊快照: 周期截取 Dock 背后内容 (CPU, 无 RenderEffect 崩溃路径) ----
+        LaunchedEffect(Unit) {
+            delay(450)
+            while (true) {
+                if (theme.floatingDock && !appearanceOn && !playerOn) {
+                    dockBlur = captureGlassBlur(rootView, density.density)
+                }
+                delay(700)
+            }
+        }
+
+        // ---- 底部导航: 液态玻璃悬浮 Dock / 标准底栏, 设置内可切换 ----
         if (theme.floatingDock) {
             AnimatedVisibility(
-                visible = !overlaysOpen,
+                visible = !appearanceOn && !playerOn,
                 modifier = Modifier.align(Alignment.BottomCenter),
-                enter = slideInVertically(tween(280)) { it } + fadeIn(tween(280)),
-                exit = slideOutVertically(tween(220)) { it } + fadeOut(tween(220)),
+                enter = slideInVertically(tween(260)) { it } + fadeIn(tween(260)),
+                exit = slideOutVertically(tween(200)) { it } + fadeOut(tween(200)),
             ) {
                 FlDock(
                     items = tabs,
                     selected = tab,
                     onSelect = { tab = it },
+                    blur = dockBlur,
                 )
             }
         } else {
             AnimatedVisibility(
-                visible = !overlaysOpen,
+                visible = !appearanceOn && !playerOn,
                 modifier = Modifier.align(Alignment.BottomCenter),
-                enter = slideInVertically(tween(280)) { it } + fadeIn(tween(280)),
-                exit = slideOutVertically(tween(220)) { it } + fadeOut(tween(220)),
+                enter = slideInVertically(tween(260)) { it } + fadeIn(tween(260)),
+                exit = slideOutVertically(tween(200)) { it } + fadeOut(tween(200)),
             ) {
                 NavigationBar(
                     containerColor = MaterialTheme.colorScheme.surfaceContainer,
@@ -253,41 +285,25 @@ fun ZtvApp(vm: AppViewModel) {
             }
         }
 
-        // ---- 外观 (右滑入, 预测性返回手势滑出) ----
-        AnimatedVisibility(
-            visible = showAppearance,
-            enter = slideInHorizontally(tween(320)) { it } + fadeIn(tween(320)),
-            exit = if (viaGestureAppearance) {
-                ExitTransition.None
-            } else {
-                slideOutHorizontally(tween(260)) { it } + fadeOut(tween(260))
-            },
-        ) {
+        // ---- 外观覆盖层 ----
+        if (appearanceShown) {
             Box(
                 Modifier
                     .fillMaxSize()
-                    .predictiveSlide(backProgress),
+                    .graphicsLayer { translationX = appearanceX.value },
             ) {
                 AppearanceScreen(vm, onBack = { showAppearance = false })
             }
         }
 
-        // ---- 播放器 (点开即播, 右滑入) ----
-        AnimatedVisibility(
-            visible = session != null,
-            enter = slideInHorizontally(tween(320)) { it } + fadeIn(tween(320)),
-            exit = if (viaGesturePlayer) {
-                ExitTransition.None
-            } else {
-                slideOutHorizontally(tween(260)) { it } + fadeOut(tween(260))
-            },
-        ) {
+        // ---- 播放器覆盖层 ----
+        if (playerShown) {
             Box(
                 Modifier
                     .fillMaxSize()
-                    .predictiveSlide(backProgress),
+                    .graphicsLayer { translationX = playerX.value },
             ) {
-                PlayerScreen(vm, lastSession, onClose = vm::closeSession)
+                PlayerScreen(vm, lastSession, onClose = { vm.closeSession() })
             }
         }
     }

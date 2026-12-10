@@ -2,6 +2,7 @@ package com.zysher.ztv.ui
 
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -42,11 +43,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.graphics.Bitmap
+import android.view.View
 
 /**
  * FlClash (prism_ui) 设计系统复刻 — 版式令牌全部取自其源码:
@@ -66,6 +72,8 @@ fun FlDock(
     selected: Int,
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    /** 真实内容模糊快照 (CPU 生成, 无 RenderEffect); null 时回退半透明底 */
+    blur: ImageBitmap? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val isLight = scheme.background.luminance() > 0.5f
@@ -79,7 +87,7 @@ fun FlDock(
         // 滑动透镜: FlClash _Lens — light: secondary tone90 α0.85, dark: 沉底深色
         val lensX by animateDpAsState(
             targetValue = cellW * selected + 4.dp,
-            animationSpec = spring(dampingRatio = 0.72f, stiffness = 480f),
+            animationSpec = spring(dampingRatio = 0.8f, stiffness = 700f),
             label = "lensX",
         )
         Box(
@@ -95,17 +103,36 @@ fun FlDock(
                     spotColor = Color.Black.copy(alpha = if (isLight) 0.13f else 0.40f),
                 )
                 .clip(shape)
-                // 玻璃底: 垂直渐变模拟厚度 (真 RenderEffect 模糊曾在该设备崩溃, 用分层透明替代)
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            scheme.surface.copy(alpha = if (isLight) 0.96f else 0.94f),
-                            scheme.surface.copy(alpha = if (isLight) 0.86f else 0.88f),
-                        ),
-                    ),
-                )
                 .border(0.75.dp, scheme.onSurface.copy(alpha = 0.07f), shape),
         ) {
+            // ---- 玻璃底: 真实模糊快照 (CPU) / 半透明兜底 ----
+            if (blur != null) {
+                Image(
+                    bitmap = blur,
+                    contentDescription = null,
+                    contentScale = ContentScale.FillBounds,
+                    modifier = Modifier.matchParentSize(),
+                )
+                // 玻璃色调层: 让模糊透出主题色 (FlClash lens tint 同思路)
+                Box(
+                    Modifier
+                        .matchParentSize()
+                        .background(scheme.surface.copy(alpha = if (isLight) 0.40f else 0.28f)),
+                )
+            } else {
+                Box(
+                    Modifier
+                        .matchParentSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    scheme.surface.copy(alpha = if (isLight) 0.96f else 0.94f),
+                                    scheme.surface.copy(alpha = if (isLight) 0.86f else 0.88f),
+                                ),
+                            ),
+                        ),
+                )
+            }
             // 顶部玻璃高光 (specular highlight)
             Box(
                 Modifier
@@ -327,4 +354,90 @@ fun FlItemRow(
             )
         }
     }
+}
+
+// ---- 液态玻璃模糊快照 (CPU 实现, 无 RenderEffect/GPU 模糊路径) ----
+
+/**
+ * 截取 Dock 背后内容 → 1/8 缩小(双线性) → 盒式模糊 → 高斯观感的模糊底。
+ * 条带取 Dock 正上方紧邻区域(避开 Dock 自身与阴影自拍摄)。
+ * 纯 CPU 位图运算, 不触碰硬件渲染管线 — 该设备 RenderEffect 模糊曾致原生崩溃 (v1.2.2)。
+ */
+fun captureGlassBlur(view: View, density: Float): ImageBitmap? {
+    return try {
+        if (view.width <= 0 || view.height <= 0) return null
+        val left = (16f * density).toInt()
+        val w = view.width - left * 2
+        if (w <= 16) return null
+        val bandH = (62f * density).toInt().coerceAtLeast(8)
+        // Dock 药丸 top = H - 83dp; 条带: 其上方 62dp, 留 16dp 避开阴影
+        val top = (view.height - (21f + 62f) * density - bandH - 16f * density).toInt()
+        if (top < 0) return null
+        val full = Bitmap.createBitmap(w, bandH, Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(full)
+        canvas.translate(-left.toFloat(), -top.toFloat())
+        view.draw(canvas)
+        // 缩小 8 倍: 双线性插值本身即低通滤波
+        val sw = (w / 8).coerceAtLeast(2)
+        val sh = (bandH / 8).coerceAtLeast(2)
+        val small = Bitmap.createScaledBitmap(full, sw, sh, true)
+        full.recycle()
+        // 半径 2 盒式模糊, 抹平缩小后的色块
+        val pix = IntArray(sw * sh)
+        small.getPixels(pix, 0, sw, 0, 0, sw, sh)
+        val blurred = boxBlur(pix, sw, sh, 2)
+        small.setPixels(blurred, 0, sw, 0, 0, sw, sh)
+        small.asImageBitmap()
+    } catch (_: Throwable) {
+        null
+    }
+}
+
+/** 单通道盒式模糊 (水平+垂直各一趟, 滑动窗口 O(1)/像素) */
+private fun boxBlur(src: IntArray, w: Int, h: Int, r: Int): IntArray {
+    val tmp = IntArray(src.size)
+    val out = IntArray(src.size)
+    val div = r * 2 + 1
+    for (y in 0 until h) {
+        val row = y * w
+        var sr = 0
+        var sg = 0
+        var sb = 0
+        for (i in 0..r * 2) {
+            val p = src[row + (i - r).coerceIn(0, w - 1)]
+            sr += (p shr 16) and 0xFF
+            sg += (p shr 8) and 0xFF
+            sb += p and 0xFF
+        }
+        for (x in 0 until w) {
+            tmp[row + x] =
+                (0xFF shl 24) or ((sr / div) shl 16) or ((sg / div) shl 8) or (sb / div)
+            val add = src[row + (x + r + 1).coerceIn(0, w - 1)]
+            val sub = src[row + (x - r).coerceIn(0, w - 1)]
+            sr += ((add shr 16) and 0xFF) - ((sub shr 16) and 0xFF)
+            sg += ((add shr 8) and 0xFF) - ((sub shr 8) and 0xFF)
+            sb += (add and 0xFF) - (sub and 0xFF)
+        }
+    }
+    for (x in 0 until w) {
+        var sr = 0
+        var sg = 0
+        var sb = 0
+        for (i in 0..r * 2) {
+            val p = tmp[(i - r).coerceIn(0, h - 1) * w + x]
+            sr += (p shr 16) and 0xFF
+            sg += (p shr 8) and 0xFF
+            sb += p and 0xFF
+        }
+        for (y in 0 until h) {
+            out[y * w + x] =
+                (0xFF shl 24) or ((sr / div) shl 16) or ((sg / div) shl 8) or (sb / div)
+            val add = tmp[(y + r + 1).coerceIn(0, h - 1) * w + x]
+            val sub = tmp[(y - r).coerceIn(0, h - 1) * w + x]
+            sr += ((add shr 16) and 0xFF) - ((sub shr 16) and 0xFF)
+            sg += ((add shr 8) and 0xFF) - ((sub shr 8) and 0xFF)
+            sb += (add and 0xFF) - (sub and 0xFF)
+        }
+    }
+    return out
 }

@@ -117,19 +117,19 @@ fun seedScheme(seedArgb: Long, dark: Boolean, pureBlack: Boolean, style: ColorSt
             secondaryContainer = hsvColor(h, (s * 0.25f).coerceIn(0f, 1f), 0.93f),
             onSecondaryContainer = hsvColor(h, (s * 0.6f).coerceIn(0f, 1f), 0.16f),
             tertiary = hsvColor((h + 40f) % 360f, (s * 0.6f).coerceIn(0f, 1f), 0.55f),
-            // FlClash 白色调: 近白页面底 + 纯白卡片/表面
-            background = Color(0xFFF7F8FA),
-            onBackground = Color(0xFF17181C),
-            surface = Color(0xFFFFFFFF),
-            onSurface = Color(0xFF17181C),
-            surfaceVariant = Color(0xFFE9EBF0),
-            onSurfaceVariant = Color(0xFF5C6068),
-            surfaceContainer = Color(0xFFFFFFFF),
-            surfaceContainerLow = Color(0xFFFBFCFD),
-            surfaceContainerHigh = Color(0xFFF4F5F7),
-            surfaceContainerHighest = Color(0xFFEDEEF0),
-            outline = Color(0xFF74777F),
-            outlineVariant = Color(0xFFE3E5E9),
+            // FlClash 白色调 (prism SurfaceLevel): page=surfaceContainer 淡灰 / 卡片=surfaceBright 近白
+            background = hsvColor(h, 0.16f, 0.958f),
+            onBackground = hsvColor(h, s.coerceAtMost(0.5f), 0.12f),
+            surface = hsvColor(h, 0.05f, 0.995f),
+            onSurface = hsvColor(h, s.coerceAtMost(0.5f), 0.12f),
+            surfaceVariant = hsvColor(h, 0.10f, 0.905f),
+            onSurfaceVariant = hsvColor(h, (s * 0.35f).coerceIn(0f, 1f), 0.40f),
+            surfaceContainer = hsvColor(h, 0.05f, 0.995f),
+            surfaceContainerLow = hsvColor(h, 0.09f, 0.985f),
+            surfaceContainerHigh = hsvColor(h, 0.12f, 0.955f),
+            surfaceContainerHighest = hsvColor(h, 0.14f, 0.935f),
+            outline = hsvColor(h, (s * 0.3f).coerceIn(0f, 1f), 0.45f),
+            outlineVariant = hsvColor(h, 0.10f, 0.885f),
         )
     } else {
         val dark = if (pureBlack) listOf(
