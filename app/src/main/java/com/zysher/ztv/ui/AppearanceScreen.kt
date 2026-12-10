@@ -43,6 +43,7 @@ import com.zysher.ztv.ui.theme.ThemeMode
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.utils.MiuixPopupUtils.Companion.MiuixPopupHost
 import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.preference.SwitchPreference
@@ -68,7 +69,8 @@ fun AppearanceScreen(vm: AppViewModel, onBack: () -> Unit) {
                 },
             )
         },
-        popupHost = { },
+        // popupHost 用默认 MiuixPopupHost — GlassDropdownPreference 下拉弹层依赖它渲染
+        popupHost = { MiuixPopupHost() },
     ) { innerPadding ->
         LazyColumn(
             Modifier
