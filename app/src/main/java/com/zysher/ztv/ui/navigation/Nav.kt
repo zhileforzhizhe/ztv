@@ -28,6 +28,10 @@ sealed interface Route : NavKey {
     /** 下载管理（设置页入口，查看历史下载） */
     @Serializable
     data object Downloads : Route
+
+    /** 播放历史（设置页入口，断点续播入口） */
+    @Serializable
+    data object History : Route
 }
 
 /**

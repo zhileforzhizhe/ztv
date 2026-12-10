@@ -7,6 +7,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,6 +45,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -52,13 +54,27 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.zysher.ztv.data.VideoItem
 
-/** 海报卡片（网格内自适应宽度） */
+/** 海报卡片（网格内自适应宽度）——按压 0.96 缩放，松手弹回（连贯手感） */
 @Composable
 fun PosterCard(item: VideoItem, modifier: Modifier = Modifier, onClick: (VideoItem) -> Unit) {
+    val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (pressed) 0.96f else 1f,
+        animationSpec = androidx.compose.animation.core.spring(
+            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
+            stiffness = 900f,
+        ),
+        label = "posterScale",
+    )
     Column(
         modifier = modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .clip(RoundedCornerShape(12.dp))
-            .clickable { onClick(item) },
+            .clickable(interactionSource = interaction, indication = null) { onClick(item) },
     ) {
         Box(
             Modifier
@@ -95,6 +111,8 @@ fun PosterCard(item: VideoItem, modifier: Modifier = Modifier, onClick: (VideoIt
         Spacer(Modifier.height(5.dp))
         Text(
             item.name,
+            // 直读 miuix 色板（与顶栏/底栏同源），显式色防任何桥接/默认值问题
+            color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onBackground,
             style = MaterialTheme.typography.bodySmall,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -140,21 +158,147 @@ fun VideoGrid(
     }
 }
 
-/** 首页推荐分区 */
+/** 首页推荐分区（标题主色竖条 + 横滑海报） */
 @Composable
 fun SectionRow(title: String, items: List<VideoItem>, onClick: (VideoItem) -> Unit) {
     Column {
-        Text(
-            title,
-            style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-        )
+        Row(
+            Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier
+                    .size(width = 4.dp, height = 16.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(MaterialTheme.colorScheme.primary),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                title,
+                color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onBackground,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+            )
+        }
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             items(items.size) { i ->
-                PosterCard(items[i], Modifier.width(106.dp), onClick)
+                PosterCard(items[i], Modifier.width(110.dp), onClick)
+            }
+        }
+    }
+}
+
+/** 「继续观看」横滑卡（奈飞式断点续播入口：海报 + 底部进度条 + 集数角标） */
+@Composable
+fun ContinueWatchingRow(
+    entries: List<com.zysher.ztv.history.WatchHistory.Entry>,
+    onResume: (com.zysher.ztv.history.WatchHistory.Entry) -> Unit,
+) {
+    Column {
+        Row(
+            Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier
+                    .size(width = 4.dp, height = 16.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(MaterialTheme.colorScheme.primary),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                "继续观看",
+                color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onBackground,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+            )
+        }
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            items(entries.size, key = { entries[it].vodId }) { i ->
+                val e = entries[i]
+                Column(
+                    Modifier
+                        .width(110.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { onResume(e) },
+                ) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(0.7f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant),
+                    ) {
+                        coil.compose.AsyncImage(
+                            model = e.pic,
+                            contentDescription = e.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        // 集数角标（左上）
+                        Box(
+                            Modifier
+                                .align(Alignment.TopStart)
+                                .padding(5.dp)
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(Color.Black.copy(alpha = 0.55f))
+                                .padding(horizontal = 5.dp, vertical = 2.dp),
+                        ) {
+                            Text(
+                                e.epName.ifBlank { "第${e.epIndex + 1}集" },
+                                color = Color.White,
+                                fontSize = 9.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        // 续播播放钮（中央）
+                        Box(
+                            Modifier
+                                .align(Alignment.Center)
+                                .size(30.dp)
+                                .clip(RoundedCornerShape(15.dp))
+                                .background(Color.Black.copy(alpha = 0.45f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text("▶", color = Color.White, fontSize = 12.sp)
+                        }
+                        // 底部断点进度条
+                        if (e.durationMs > 0) {
+                            Box(
+                                Modifier
+                                    .align(Alignment.BottomStart)
+                                    .fillMaxWidth()
+                                    .height(3.dp)
+                                    .background(Color.Black.copy(alpha = 0.35f)),
+                            ) {
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth(
+                                            (e.positionMs.toFloat() / e.durationMs).coerceIn(0.03f, 1f),
+                                        )
+                                        .fillMaxSize()
+                                        .background(Color.White),
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(5.dp))
+                    Text(
+                        e.title,
+                        color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onBackground,
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 2.dp),
+                    )
+                }
             }
         }
     }

@@ -23,6 +23,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -216,10 +218,80 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
             player.release()
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             setSystemBarsHidden(activity, false)
+            // 恢复系统亮度：播放器内手动调的亮度不能泄漏到其他页面
+            activity?.window?.attributes = activity?.window?.attributes?.apply {
+                screenBrightness = android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+            }
         }
     }
 
     LaunchedEffect(landscape) { setSystemBarsHidden(activity, landscape) }
+
+    // ---- 播放历史: 断点续播 + 进度保存 ----
+    val vodId = detail.detail?.id ?: 0L
+    var sourceRestored by remember { mutableStateOf(false) }
+    var positionRestored by remember { mutableStateOf(false) }
+
+    fun saveProgress() {
+        val st = s.state
+        if (vodId == 0L || durationMs <= 0 || st !is AppViewModel.PlayState.Ready) return
+        // 刚起播不记；快看完不记（重看从头）
+        if (positionMs < 10_000 || durationMs - positionMs < 20_000) return
+        com.zysher.ztv.history.WatchHistory.put(
+            com.zysher.ztv.history.WatchHistory.Entry(
+                vodId = vodId,
+                title = s.vodName,
+                pic = detail.detail?.pic.orEmpty(),
+                sourceIndex = s.sourceIndex,
+                epIndex = s.index,
+                epName = s.episodes.getOrNull(s.index)?.name.orEmpty(),
+                positionMs = positionMs,
+                durationMs = durationMs,
+                ts = System.currentTimeMillis(),
+            ),
+        )
+    }
+
+    // 进入时恢复上次的源/集（只一次）
+    LaunchedEffect(vodId) {
+        if (vodId == 0L || sourceRestored) return@LaunchedEffect
+        sourceRestored = true
+        val h = com.zysher.ztv.history.WatchHistory.get(vodId) ?: return@LaunchedEffect
+        if (h.sourceIndex != s.sourceIndex || h.epIndex != s.index) {
+            vm.playEpisode(h.sourceIndex, h.epIndex)
+        }
+    }
+
+    // 源集对齐且 Ready 后跳到上次位置（只在匹配历史集时消耗，防第 0 集先 Ready 吃掉标记）
+    LaunchedEffect(s.state, s.sourceIndex, s.index) {
+        val st = s.state
+        if (st is AppViewModel.PlayState.Ready && !positionRestored) {
+            val h = com.zysher.ztv.history.WatchHistory.get(vodId)
+            if (h != null && h.sourceIndex == s.sourceIndex && h.epIndex == s.index) {
+                positionRestored = true
+                if (h.positionMs > 10_000 &&
+                    (durationMs <= 0 || h.positionMs < durationMs - 15_000)
+                ) {
+                    player.seekTo(h.positionMs)
+                }
+            }
+        }
+    }
+
+    // 定期保存进度（每 5s）
+    LaunchedEffect(vodId, s.sourceIndex, s.index) {
+        if (vodId != 0L) {
+            while (true) {
+                delay(5000)
+                saveProgress()
+            }
+        }
+    }
+
+    // 退出播放器时保存
+    DisposableEffect(vodId) {
+        onDispose { saveProgress() }
+    }
 
     // 播完自动下一集
     LaunchedEffect(ended) {
@@ -763,23 +835,27 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
             ) {
                 // 视频信息卡: 片名 + 元信息 + 简介可展开
                 item(key = "info") {
-                    VodInfoCard(detail.detail, s, infoExpanded) { infoExpanded = !infoExpanded }
+                    Box(Modifier.animateItem(fadeInSpec = tween(350))) {
+                        VodInfoCard(detail.detail, s, infoExpanded) { infoExpanded = !infoExpanded }
+                    }
                 }
 
                 // 线路
                 val sources = detail.detail?.sources.orEmpty()
                 if (sources.size > 1) {
                     item(key = "sources") {
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            items(sources.size) { i ->
-                                FilterChip(
-                                    selected = i == s.sourceIndex,
-                                    onClick = { vm.switchSource(i) },
-                                    label = { Text(sources[i].name.ifBlank { "线路${i + 1}" }) },
-                                )
+                        Box(Modifier.animateItem(fadeInSpec = tween(350, delayMillis = 60))) {
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                items(sources.size) { i ->
+                                    FilterChip(
+                                        selected = i == s.sourceIndex,
+                                        onClick = { vm.switchSource(i) },
+                                        label = { Text(sources[i].name.ifBlank { "线路${i + 1}" }) },
+                                    )
+                                }
                             }
                         }
                     }
@@ -787,23 +863,25 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
 
                 // 选集标题
                 item(key = "eptitle") {
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            "选集",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            "${s.episodes.size} 集",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                    Box(Modifier.animateItem(fadeInSpec = tween(350, delayMillis = 120))) {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                "选集",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                "${s.episodes.size} 集",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
 
@@ -815,6 +893,7 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                     Row(
                         Modifier
                             .fillMaxWidth()
+                            .animateItem(fadeInSpec = tween(350, delayMillis = 160 + (rowIdx % 3) * 40))
                             .padding(horizontal = 12.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
@@ -1111,51 +1190,88 @@ private fun VodInfoCard(
     expanded: Boolean,
     onToggle: () -> Unit,
 ) {
-    Column(
-        Modifier
+    top.yukonga.miuix.kmp.basic.Card(
+        modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 10.dp),
     ) {
-        Text(
-            d?.name ?: s.vodName,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-        )
-        val meta = listOfNotNull(
-            d?.remarks?.takeIf { it.isNotBlank() },
-            d?.year?.takeIf { it.isNotBlank() },
-            d?.area?.takeIf { it.isNotBlank() },
-            d?.lang?.takeIf { it.isNotBlank() },
-            d?.klass?.takeIf { it.isNotBlank() },
-        ).joinToString(" · ")
-        if (meta.isNotEmpty()) {
-            Spacer(Modifier.height(4.dp))
-            Text(
-                meta,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        val blurb = d?.blurb?.takeIf { it.isNotBlank() }
-            ?: d?.content?.takeIf { it.isNotBlank() }
-        if (!blurb.isNullOrEmpty()) {
-            Spacer(Modifier.height(6.dp))
-            Text(
-                blurb,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = if (expanded) 14 else 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.clickable(onClick = onToggle),
-            )
-            Text(
-                if (expanded) "收起" else "展开",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier
-                    .padding(top = 2.dp)
-                    .clickable(onClick = onToggle),
-            )
+        Row(Modifier.padding(12.dp)) {
+            // 海报缩略
+            Box(
+                Modifier
+                    .size(width = 74.dp, height = 100.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+            ) {
+                if (!d?.pic.isNullOrBlank()) {
+                    coil.compose.AsyncImage(
+                        model = d?.pic,
+                        contentDescription = null,
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    d?.name ?: s.vodName,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val meta = listOfNotNull(
+                    d?.year?.takeIf { it.isNotBlank() },
+                    d?.area?.takeIf { it.isNotBlank() },
+                    d?.remarks?.takeIf { it.isNotBlank() },
+                ).joinToString(" · ")
+                if (meta.isNotEmpty()) {
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        meta,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (!d?.actor.isNullOrBlank()) {
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        "主演: ${d?.actor}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                val blurb = d?.blurb?.takeIf { it.isNotBlank() }
+                    ?: d?.content?.takeIf { it.isNotBlank() }
+                if (!blurb.isNullOrEmpty()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        blurb,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = if (expanded) 20 else 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .clickable(onClick = onToggle)
+                            .animateContentSize(
+                                animationSpec = tween(300, easing = CubicBezierEasing(0.33f, 1f, 0.68f, 1f)),
+                            ),
+                    )
+                    Text(
+                        if (expanded) "收起" else "展开",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .padding(top = 2.dp)
+                            .clickable(onClick = onToggle),
+                    )
+                }
+            }
         }
     }
 }
@@ -1165,7 +1281,7 @@ private fun VodInfoCard(
 private fun EpisodeCell(vm: AppViewModel, s: AppViewModel.Session, i: Int, ep: Episode) {
     val current = i == s.index
     val resolving = current && s.state is AppViewModel.PlayState.Resolving
-    Box(
+    Row(
         Modifier
             .clip(RoundedCornerShape(10.dp))
             .background(
@@ -1176,12 +1292,23 @@ private fun EpisodeCell(vm: AppViewModel, s: AppViewModel.Session, i: Int, ep: E
                 },
             )
             .clickable { vm.playEpisodeAt(i) }
-            .padding(vertical = 9.dp),
-        contentAlignment = Alignment.Center,
+            .padding(horizontal = 8.dp, vertical = 9.dp),
+        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (current) {
+            Icon(
+                Icons.Filled.PlayArrow,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onPrimary,
+                modifier = Modifier.size(13.dp),
+            )
+            Spacer(Modifier.width(3.dp))
+        }
         Text(
             ep.name.ifBlank { "第${i + 1}集" },
             style = MaterialTheme.typography.labelMedium,
+            fontWeight = if (current) FontWeight.Bold else FontWeight.Normal,
             color = if (current) MaterialTheme.colorScheme.onPrimary
             else MaterialTheme.colorScheme.onSurface,
             maxLines = 1,

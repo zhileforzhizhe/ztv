@@ -76,15 +76,18 @@ object ZtvPrefs {
     private val themeColorSpec = StringPref("themeColorSpec", "SPEC_2025")
 
     // ---- 效果开关 ----
-    // 性能默认值：模糊默认关（低端设备每帧全屏模糊采样是全局卡顿主源），
-    // 想要玻璃质感去 主题设置 手动打开；悬浮底栏形状本身保留（无模糊开销）
-    private val enableBlur = BoolPref("enableBlur", false)
+    // 液态玻璃默认开启（用户明确要求）；模糊采样在高负载页面的代价由
+    // 硬件加速纹理缓存兜底，如个别设备卡顿可手动关闭
+    private val enableBlur = BoolPref("enableBlur", true)
     private val enableFloatingBottomBar = BoolPref("enableFloatingBottomBar", true)
-    private val enableFloatingBottomBarBlur = BoolPref("enableFloatingBottomBarBlur", false)
+    private val enableFloatingBottomBarBlur = BoolPref("enableFloatingBottomBarBlur", true)
     private val enableNavigationBadge = BoolPref("enableNavigationBadge", true)
     private val enablePredictiveBack = BoolPref("enablePredictiveBack", true)
     private val enableSwipeDismiss = BoolPref("enableSwipeDismiss", true)
     private val pagerInterceptionMode = IntPref("pagerInterceptionMode", 1)
+
+    /** m3u8 分片下载并发线程数（1-8） */
+    private val downloadThreads = IntPref("downloadThreads", 3)
     private val pageScale = FloatPref("pageScale", 1.0f)
     private val selectedMainPage = IntPref("selectedMainPage", 0)
 
@@ -100,6 +103,7 @@ object ZtvPrefs {
     val enablePredictiveBackFlow: StateFlow<Boolean> get() = enablePredictiveBack.flow
     val enableSwipeDismissFlow: StateFlow<Boolean> get() = enableSwipeDismiss.flow
     val pagerInterceptionModeFlow: StateFlow<Int> get() = pagerInterceptionMode.flow
+    val downloadThreadsFlow: StateFlow<Int> get() = downloadThreads.flow
     val pageScaleFlow: StateFlow<Float> get() = pageScale.flow
     val selectedMainPageFlow: StateFlow<Int> get() = selectedMainPage.flow
 
@@ -132,6 +136,7 @@ object ZtvPrefs {
         enablePredictiveBack.load()
         enableSwipeDismiss.load()
         pagerInterceptionMode.load()
+        downloadThreads.load()
         pageScale.load()
         selectedMainPage.load()
     }
@@ -163,6 +168,7 @@ object ZtvPrefs {
     fun setEnablePredictiveBack(v: Boolean) = enablePredictiveBack.set(v)
     fun setEnableSwipeDismiss(v: Boolean) = enableSwipeDismiss.set(v)
     fun setPagerInterceptionMode(v: Int) = pagerInterceptionMode.set(v)
+    fun setDownloadThreads(v: Int) = downloadThreads.set(v.coerceIn(1, 8))
     fun setPageScale(v: Float) = pageScale.set(v)
     fun setSelectedMainPage(v: Int) = selectedMainPage.set(v)
 

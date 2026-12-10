@@ -128,6 +128,9 @@ fun MiuixKernelSUTheme(
             }
             CompositionLocalProvider(
                 LocalContentColor provides MiuixTheme.colorScheme.onBackground,
+                // M3 环境内容色同源提供：所有未显式指定颜色的 M3 Text/组件
+                // 深色模式下不再落到默认黑（暗色片名黑的系统性根治）
+                androidx.compose.material3.LocalContentColor provides MiuixTheme.colorScheme.onBackground,
             ) {
                 // M3 桥接：所有存量 M3 组件跟随 miuix 主题色板（修紫色/深色文字黑）
                 MaterialTheme(colorScheme = miuixToM3(darkTheme)) {

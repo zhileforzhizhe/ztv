@@ -211,14 +211,51 @@ class DownloadService : Service() {
                 out.write(segs.initKey?.let { decrypt(bytes, it, rec.headers) } ?: bytes)
                 out.flush()
             }
-            for ((i, seg) in segs.segments.withIndex()) {
-                if (isCancelled(rec.id)) throw IOException("已取消")
-                val bytes = fetchWithRetry(seg.url, rec.headers)
-                val plain = seg.key?.let { decrypt(bytes, it, rec.headers) } ?: bytes
-                out.write(plain)
-                out.flush()
-                DownloadStore.update(rec.id) { it.copy(total = segs.segments.size.toLong(), done = (i + 1).toLong()) }
-                DownloadStore.records.value.find { it.id == rec.id }?.let { notifyProgress(it) }
+
+            val list = segs.segments
+            val threads = com.zysher.ztv.ZtvPrefs.downloadThreadsFlow.value.coerceIn(1, 8)
+            if (threads <= 1) {
+                // 单线程：串行逐段
+                for ((i, seg) in list.withIndex()) {
+                    if (isCancelled(rec.id)) throw IOException("已取消")
+                    val bytes = fetchWithRetry(seg.url, rec.headers)
+                    val plain = seg.key?.let { decrypt(bytes, it, rec.headers) } ?: bytes
+                    out.write(plain)
+                    out.flush()
+                    DownloadStore.update(rec.id) { it.copy(total = list.size.toLong(), done = (i + 1).toLong()) }
+                    DownloadStore.records.value.find { it.id == rec.id }?.let { notifyProgress(it) }
+                }
+            } else {
+                // 多线程：按线程数分批并发抓取分片，按序解密落盘
+                // （解密与写盘固定在服务线程上，keyCache 无并发问题；分片顺序由批次保证）
+                val pool = java.util.concurrent.Executors.newFixedThreadPool(threads)
+                try {
+                    var i = 0
+                    while (i < list.size) {
+                        if (isCancelled(rec.id)) throw IOException("已取消")
+                        val batch = list.subList(i, minOf(i + threads, list.size))
+                        val futures = batch.map { seg ->
+                            pool.submit<ByteArray> { fetchWithRetry(seg.url, rec.headers) }
+                        }
+                        for ((bi, f) in futures.withIndex()) {
+                            val bytes = try {
+                                f.get()
+                            } catch (e: java.util.concurrent.ExecutionException) {
+                                throw (e.cause as? Exception) ?: e
+                            }
+                            val seg = batch[bi]
+                            val plain = seg.key?.let { decrypt(bytes, it, rec.headers) } ?: bytes
+                            out.write(plain)
+                            out.flush()
+                            val doneN = i + bi + 1
+                            DownloadStore.update(rec.id) { it.copy(total = list.size.toLong(), done = doneN.toLong()) }
+                        }
+                        DownloadStore.records.value.find { it.id == rec.id }?.let { notifyProgress(it) }
+                        i += batch.size
+                    }
+                } finally {
+                    pool.shutdown()
+                }
             }
             finishPending(uri)
             return uri.toString()

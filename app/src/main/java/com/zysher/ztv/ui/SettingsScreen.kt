@@ -71,6 +71,9 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
         else -> "共 ${downloads.size} 条记录"
     }
 
+    val history by com.zysher.ztv.history.WatchHistory.entries.collectAsState()
+    val threads by ZtvPrefs.downloadThreadsFlow.collectAsState()
+
     Scaffold(
         topBar = {
             BlurredBar(backdrop) {
@@ -104,7 +107,26 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
                     )
                 }
 
-                // ---- 数据 ----
+                // ---- 播放 ----
+                Card(
+                    modifier = Modifier
+                        .padding(top = 12.dp)
+                        .fillMaxWidth(),
+                ) {
+                    ArrowPreference(
+                        title = "播放历史",
+                        summary = if (history.isEmpty()) "暂无记录"
+                        else "${history.size} 部 · 支持断点续播",
+                        onClick = { navigator.push(Route.History) },
+                    )
+                    ArrowPreference(
+                        title = "清除搜索历史",
+                        summary = "${search.history.size} 条记录",
+                        onClick = vm::clearHistory,
+                    )
+                }
+
+                // ---- 下载 ----
                 Card(
                     modifier = Modifier
                         .padding(top = 12.dp)
@@ -116,9 +138,9 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
                         onClick = { navigator.push(Route.Downloads) },
                     )
                     ArrowPreference(
-                        title = "清除搜索历史",
-                        summary = "${search.history.size} 条记录",
-                        onClick = vm::clearHistory,
+                        title = "下载线程数",
+                        summary = "同时下载 $threads 个分片 · 点击调整（1-8）",
+                        onClick = { ZtvPrefs.setDownloadThreads(threads % 8 + 1) },
                     )
                 }
 

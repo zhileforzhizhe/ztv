@@ -7,6 +7,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -31,6 +32,9 @@ fun HomeScreen(
     bottomInnerPadding: Dp = 0.dp,
 ) {
     val home by vm.home.collectAsStateWithLifecycle()
+    // 「继续观看」历史（提升到 Composable 上下文，LazyListScope 里不能调 Composable）
+    val history by com.zysher.ztv.history.WatchHistory.entries.collectAsState()
+    val navigator = com.zysher.ztv.ui.navigation.LocalNavigator.current
     val scrollBehavior = MiuixScrollBehavior()
     val enableBlur = LocalEnableBlur.current
     val backdrop = rememberBlurBackdrop(enableBlur)
@@ -68,10 +72,24 @@ fun HomeScreen(
                         .fillMaxSize()
                         .nestedScroll(scrollBehavior.nestedScrollConnection),
                     contentPadding = innerPadding,
-                ) {
-                    if (home.sections.isEmpty()) {
-                        item { EmptyBox("暂无推荐内容") }
+            ) {
+                // 「继续观看」断点续播区（有历史才显示，奈飞式首屏）
+                if (history.isNotEmpty()) {
+                    item(key = "continue") {
+                        ContinueWatchingRow(
+                            entries = history.take(12),
+                            onResume = { e ->
+                                vm.playDirect(e.vodId)
+                                navigator.push(
+                                    com.zysher.ztv.ui.navigation.Route.Player(e.vodId),
+                                )
+                            },
+                        )
                     }
+                }
+                if (home.sections.isEmpty()) {
+                    item { EmptyBox("暂无推荐内容") }
+                }
                     for (s in home.sections) {
                         item(key = "sec_${s.id}_${s.name}") {
                             SectionRow(s.name, s.vlist, onOpenDetail)

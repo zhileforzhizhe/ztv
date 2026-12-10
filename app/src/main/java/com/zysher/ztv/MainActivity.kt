@@ -39,6 +39,7 @@ import com.materialkolor.dynamiccolor.ColorSpec
 import com.zysher.ztv.download.DownloadStore
 import com.zysher.ztv.ui.ColorPaletteScreen
 import com.zysher.ztv.ui.DownloadsScreen
+import com.zysher.ztv.ui.HistoryScreen
 import com.zysher.ztv.ui.PlayerScreen
 import com.zysher.ztv.ui.SplashScreen
 import com.zysher.ztv.ui.navigation.LocalNavigator
@@ -72,6 +73,7 @@ class MainActivity : ComponentActivity() {
         ZtvPrefs.init(this)
         ZtvPrefs.loadAll()
         DownloadStore.init(this)
+        com.zysher.ztv.history.WatchHistory.init(this)
         // 上次未完成的下载自动续传（进程被杀时 RUNNING 已在 init 中归位 QUEUED）
         if (DownloadStore.hasQueued()) {
             com.zysher.ztv.download.DownloadService.start(this)
@@ -255,6 +257,9 @@ private fun App(snapshot: ZtvPrefs.Snapshot) {
                         }
                         entry<Route.Downloads>(swipeDismiss = swipeDismiss) {
                             DownloadsScreen(onBack = { navigator.pop() })
+                        }
+                        entry<Route.History>(swipeDismiss = swipeDismiss) {
+                            HistoryScreen(vm, onBack = { navigator.pop() })
                         }
                     }
                 }
