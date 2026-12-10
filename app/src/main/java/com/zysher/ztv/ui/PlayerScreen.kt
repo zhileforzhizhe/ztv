@@ -4,12 +4,16 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.media.AudioManager
 import android.os.Build
+import android.widget.Toast
 import android.view.View
 import android.view.ViewGroup
 import androidx.activity.compose.PredictiveBackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -72,15 +76,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -90,6 +97,8 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import com.zysher.ztv.AppViewModel
 import com.zysher.ztv.data.Episode
+import com.zysher.ztv.download.DownloadService
+import com.zysher.ztv.download.DownloadStore
 import com.zysher.ztv.ui.player.DOUBLE_TAP_BACKWARD_MS
 import com.zysher.ztv.ui.player.DOUBLE_TAP_FORWARD_MS
 import com.zysher.ztv.ui.player.DoubleTapZone
@@ -151,6 +160,12 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
     var vvValue by remember { mutableStateOf(0.5f) }
     var showSpeedSheet by remember { mutableStateOf(false) }
     var showEpSheet by remember { mutableStateOf(false) }
+
+    // 下载/复制：本集真实直链在 PlayState.Ready
+    val clipboard = LocalClipboardManager.current
+    val notifPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { }
 
     val audio = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
     var brightness by remember {
@@ -644,6 +659,45 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                             ) {
                                 if (landscape) {
                                     BarTextBtn("选集") { showEpSheet = true }
+                                }
+                                BarTextBtn("下载") {
+                                    val st = s.state
+                                    if (st is AppViewModel.PlayState.Ready) {
+                                        // Android 13+ 请求通知权限（下载进度可见）
+                                        if (Build.VERSION.SDK_INT >= 33 &&
+                                            ContextCompat.checkSelfPermission(
+                                                context,
+                                                android.Manifest.permission.POST_NOTIFICATIONS,
+                                            ) != PackageManager.PERMISSION_GRANTED
+                                        ) {
+                                            notifPermLauncher.launch(
+                                                android.Manifest.permission.POST_NOTIFICATIONS,
+                                            )
+                                        }
+                                        val ok = DownloadStore.enqueue(
+                                            title = s.vodName,
+                                            sub = "第${s.index + 1}集",
+                                            url = st.url,
+                                            headers = st.headers,
+                                        )
+                                        if (ok) {
+                                            DownloadService.start(context)
+                                            Toast.makeText(context, "已加入下载", Toast.LENGTH_SHORT).show()
+                                        } else {
+                                            Toast.makeText(context, "已在下载列表中", Toast.LENGTH_SHORT).show()
+                                        }
+                                    } else {
+                                        Toast.makeText(context, "链接解析中，请稍候", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                                BarTextBtn("复制") {
+                                    val st = s.state
+                                    if (st is AppViewModel.PlayState.Ready) {
+                                        clipboard.setText(AnnotatedString(st.url))
+                                        Toast.makeText(context, "已复制本集真实链接", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        Toast.makeText(context, "链接解析中，请稍候", Toast.LENGTH_SHORT).show()
+                                    }
                                 }
                                 BarTextBtn("倍速") { showSpeedSheet = true }
                                 BarTextBtn(if (landscape) "退出全屏" else "全屏", onClick = toggleFullscreen)

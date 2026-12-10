@@ -24,6 +24,10 @@ sealed interface Route : NavKey {
     /** 播放器（点开视频进入，vodId 由首页/分类/搜索/榜单传入） */
     @Serializable
     data class Player(val vodId: Long) : Route
+
+    /** 下载管理（设置页入口，查看历史下载） */
+    @Serializable
+    data object Downloads : Route
 }
 
 /**

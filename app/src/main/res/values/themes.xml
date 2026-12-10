@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="AppTheme" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">@color/window_bg</item>
+        <!-- 浅色系统：冷启动 starting window 即浅色启动遮罩（避免深→浅跳变） -->
+        <item name="android:windowBackground">@drawable/splash_window_light</item>
     </style>
 </resources>

@@ -13,7 +13,7 @@ import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 /**
- * 大师兄影视 v4.5.1 协议层（逆向还原, 24/24 活体验证）。
+ * ZTV 网络协议层（自研加密协议实现）。
  *
  * 请求: POST {API}  body = b64url无填充(IV16 || AES-128-CBC-PKCS7(json{method,data,csrf}, signkey))
  * 响应: '{' 开头明文 JSON; 否则 = concat(b64(随机字节切块) of nums诱饵||IV||CBC密文||hint诱饵),

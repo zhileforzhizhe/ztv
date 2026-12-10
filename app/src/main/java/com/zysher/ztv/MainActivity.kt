@@ -6,6 +6,10 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,6 +23,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -27,10 +32,15 @@ import androidx.compose.ui.unit.Density
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import coil.Coil
+import coil.ImageLoader
 import com.materialkolor.PaletteStyle
 import com.materialkolor.dynamiccolor.ColorSpec
+import com.zysher.ztv.download.DownloadStore
 import com.zysher.ztv.ui.ColorPaletteScreen
+import com.zysher.ztv.ui.DownloadsScreen
 import com.zysher.ztv.ui.PlayerScreen
+import com.zysher.ztv.ui.SplashScreen
 import com.zysher.ztv.ui.navigation.LocalNavigator
 import com.zysher.ztv.ui.navigation.Route
 import com.zysher.ztv.ui.navigation.rememberNavigator
@@ -61,6 +71,19 @@ class MainActivity : ComponentActivity() {
         // UI 偏好同步加载（SharedPreferences，冷启动同步读快照：首帧主题即正确）
         ZtvPrefs.init(this)
         ZtvPrefs.loadAll()
+        DownloadStore.init(this)
+        // 上次未完成的下载自动续传（进程被杀时 RUNNING 已在 init 中归位 QUEUED）
+        if (DownloadStore.hasQueued()) {
+            com.zysher.ztv.download.DownloadService.start(this)
+        }
+        // 全局图片加载器：crossfade 消除海报加载完成时的瞬跳（感知卡顿），
+        // RGB_565 让无透明通道的海报纹理内存减半（低端机转场/滚动更顺）
+        Coil.setImageLoader(
+            ImageLoader.Builder(this)
+                .crossfade(true)
+                .allowRgb565(true)
+                .build(),
+        )
         val snapshot = ZtvPrefs.snapshot()
 
         // 首帧 Compose 渲染前把窗口背景刷成与主题同基调，消除冷启动灰黑闪变
@@ -168,7 +191,29 @@ private fun App(snapshot: ZtvPrefs.Snapshot) {
                 }
             }
 
+            // Compose 接管后把窗口背景换成纯色遮罩底色——starting window 的
+            // splash_window（背景+logo 矢量）一直垫在窗口背景里，遮罩淡出时会被
+            // 底层矢量「补上」。换成纯色后 logo 只存在于 Compose 遮罩层，必然随
+            // AnimatedVisibility 渐隐。等两帧确保遮罩首帧已上屏再换。
+            LaunchedEffect(darkMode) {
+                withFrameNanos { }
+                withFrameNanos { }
+                (context as? Activity)?.window?.setBackgroundDrawable(
+                    android.graphics.drawable.ColorDrawable(
+                        if (darkMode) 0xFF18181C.toInt() else 0xFFF2F2F6.toInt(),
+                    ),
+                )
+            }
+
+            // 启动遮罩：最短展示 450ms 后慢速淡出（600ms EaseOutCubic）
+            var state by remember { mutableStateOf<AppState>(AppState.Splash) }
+            LaunchedEffect(Unit) {
+                kotlinx.coroutines.delay(450)
+                state = AppState.Main
+            }
+
             Box(Modifier.fillMaxSize()) {
+                if (state == AppState.Main) {
                 val swipeDismiss = if (enableSwipeDismiss) {
                     if (androidx.compose.ui.platform.LocalLayoutDirection.current ==
                         androidx.compose.ui.unit.LayoutDirection.Rtl
@@ -208,7 +253,23 @@ private fun App(snapshot: ZtvPrefs.Snapshot) {
                         entry<Route.Player>(swipeDismiss = swipeDismiss) { key ->
                             PlayerRoute(vm, key.vodId, onClose = { navigator.pop() })
                         }
+                        entry<Route.Downloads>(swipeDismiss = swipeDismiss) {
+                            DownloadsScreen(onBack = { navigator.pop() })
+                        }
                     }
+                }
+                }
+                // 启动遮罩覆盖层：state 离开 Splash 时以 600ms EaseOutCubic 慢速淡出
+                AnimatedVisibility(
+                    visible = state == AppState.Splash,
+                    exit = fadeOut(
+                        animationSpec = tween(
+                            durationMillis = 600,
+                            easing = CubicBezierEasing(0.33f, 1f, 0.68f, 1f),
+                        ),
+                    ),
+                ) {
+                    SplashScreen(dark = darkMode)
                 }
             }
         }
@@ -222,7 +283,16 @@ private fun PlayerRoute(vm: AppViewModel, vodId: Long, onClose: () -> Unit) {
     LaunchedEffect(vodId) {
         if (vm.session.value == null) vm.playDirect(vodId)
     }
-    if (session != null) {
+    // 首组合错帧：session 就绪后先渲染一帧加载页，下一帧再组合播放器，
+    // 避免播放器首组合（千行 Composable + ExoPlayer 构建）和导航转场挤同一帧造成掉帧
+    var composed by remember { mutableStateOf(false) }
+    LaunchedEffect(session != null) {
+        if (session != null && !composed) {
+            withFrameNanos { }
+            composed = true
+        }
+    }
+    if (session != null && composed) {
         PlayerScreen(vm, session, onClose)
     } else {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

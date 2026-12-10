@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.zysher.ztv.AppViewModel
 import com.zysher.ztv.ZtvPrefs
+import com.zysher.ztv.download.DownloadStore
 import com.zysher.ztv.ui.navigation.LocalNavigator
 import com.zysher.ztv.ui.navigation.Route
 import com.zysher.ztv.ui.theme.ColorMode
@@ -60,6 +61,16 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
         else -> "浅色"
     }
 
+    val downloads by DownloadStore.records.collectAsState()
+    val dlActive = downloads.count {
+        it.status == DownloadStore.Status.QUEUED || it.status == DownloadStore.Status.RUNNING
+    }
+    val dlSummary = when {
+        downloads.isEmpty() -> "查看历史下载"
+        dlActive > 0 -> "下载中 $dlActive 项 · 共 ${downloads.size} 条"
+        else -> "共 ${downloads.size} 条记录"
+    }
+
     Scaffold(
         topBar = {
             BlurredBar(backdrop) {
@@ -100,6 +111,11 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
                         .fillMaxWidth(),
                 ) {
                     ArrowPreference(
+                        title = "下载管理",
+                        summary = dlSummary,
+                        onClick = { navigator.push(Route.Downloads) },
+                    )
+                    ArrowPreference(
                         title = "清除搜索历史",
                         summary = "${search.history.size} 条记录",
                         onClick = vm::clearHistory,
@@ -120,14 +136,10 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
                         title = "包名",
                         summary = context.packageName,
                     )
-                    ArrowPreference(
-                        title = "数据来源",
-                        summary = "苹果CMS 聚合接口",
-                    )
                 }
 
                 Text(
-                    "ZTV 为个人学习用途的逆向工程演示客户端，" +
+                    "ZTV · 在线视频聚合播放。" +
                         "全部内容来自第三方公开接口，本应用不存储、不分发任何媒体资源。",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
