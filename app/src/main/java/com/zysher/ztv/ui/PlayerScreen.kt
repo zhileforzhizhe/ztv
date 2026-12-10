@@ -147,8 +147,14 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
     val view = LocalView.current
     val session by vm.session.collectAsStateWithLifecycle()
     val detail by vm.detail.collectAsStateWithLifecycle()
-    val s = session ?: initial ?: return
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+
+    val s = session ?: initial
+    if (s == null) {
+        // 详情/会话加载中: 不转圈, 直接进页面骨架——入场动画天然遮住加载
+        PlayerSkeleton(onClose)
+        return
+    }
 
     val player = remember { ExoPlayer.Builder(context).build() }
 
@@ -267,10 +273,13 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
         )
     }
 
-    // 源集对齐且 Ready 后跳到上次位置（只在匹配历史集时消耗，防第 0 集先 Ready 吃掉标记）
-    LaunchedEffect(s.state, s.sourceIndex, s.index) {
+    // 源集对齐且 Ready 后跳到上次位置（只在匹配历史集时消耗，防第 0 集先 Ready 吃掉标记）。
+    // 必须等 durationMs > 0 再 seek: seek 与媒体装载两个 effect 同帧重启时,
+    // 装载的 setMediaSource(resetPosition=true) 会把先执行的 seekTo 清回 0 —— 
+    // 这就是 v3.5.0 进度不恢复的根因。durationMs>0 意味着 prepared, 此后 seek 不会被冲掉。
+    LaunchedEffect(s.state, s.sourceIndex, s.index, durationMs > 0) {
         val st = s.state
-        if (st is AppViewModel.PlayState.Ready && !positionRestored) {
+        if (st is AppViewModel.PlayState.Ready && !positionRestored && durationMs > 0) {
             val vid = detail.detail?.id ?: 0L
             val h = com.zysher.ztv.history.WatchHistory.get(vid)
             if (h != null && h.sourceIndex == s.sourceIndex && h.epIndex == s.index) {
@@ -429,547 +438,531 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                     },
                 ),
         ) {
-            when (val st = s.state) {
-                is AppViewModel.PlayState.Resolving -> {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            CircularProgressIndicator(color = Color.White)
-                            Spacer(Modifier.height(10.dp))
-                            Text(
-                                "正在解析播放地址…",
-                                color = Color.White.copy(alpha = 0.8f),
-                                style = MaterialTheme.typography.bodySmall,
-                            )
+            val st = s.state
+
+            // ---- bilibili-pure 手势层 (View 级, 参照 bilibili-pure-apk) ----
+            // GestureDetector(单击/双击/长按) + ScaleGestureDetector(双指缩放) +
+            // 手写轴锁定状态机(横滑 seek / 边缘竖滑亮度音量)。
+            // 不用 Compose 多个 pointerInput 叠罗汉——多层手势检测器之间的指针分发
+            // 存在微妙冲突 (v3.4.0 触控失效的教训)。
+            AndroidView(
+                factory = { ctx ->
+                    PlayerView(ctx).apply {
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                        )
+                        useController = false
+                        setShutterBackgroundColor(android.graphics.Color.BLACK)
+                        this.player = player
+
+                        // 双指缩放画面 (1x-4x), 缩回 1x 自动复位; 换集时画面区重建自动回 1x
+                        var zoomScale = 1f
+                        var zoomOffX = 0f
+                        var zoomOffY = 0f
+                        fun applyZoom() {
+                            scaleX = zoomScale
+                            scaleY = zoomScale
+                            translationX = zoomOffX
+                            translationY = zoomOffY
                         }
-                    }
-                    PlayerTopBar(s, onBackOut, Modifier.align(Alignment.TopCenter))
-                }
 
-                is AppViewModel.PlayState.Failed -> {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("解析失败", color = Color.White, style = MaterialTheme.typography.titleMedium)
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                st.msg,
-                                color = Color.White.copy(alpha = 0.7f),
-                                style = MaterialTheme.typography.bodySmall,
-                                maxLines = 3,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 24.dp),
-                            )
-                            Spacer(Modifier.height(14.dp))
-                            Row {
-                                OutlinedButton(onClick = vm::retryResolve) { Text("重试") }
-                                if (s.index > 0) {
-                                    Spacer(Modifier.width(10.dp))
-                                    TextButton(onClick = { vm.playAdjacent(-1) }) { Text("上一集") }
-                                }
-                                if (s.index < s.episodes.size - 1) {
-                                    Spacer(Modifier.width(10.dp))
-                                    TextButton(onClick = { vm.playAdjacent(1) }) { Text("下一集") }
-                                }
-                            }
-                        }
-                    }
-                    PlayerTopBar(s, onBackOut, Modifier.align(Alignment.TopCenter))
-                }
+                        var touchStartX = 0f
+                        var touchStartY = 0f
+                        var isOnLeftEdge = false
+                        var isOnRightEdge = false
+                        var isVerticalSwipe = false
+                        var isHorizontalSeek = false
+                        var axisLocked = false
+                        var multiTouch = false
+                        var seekStartPositionMs = 0L
+                        val touchSlop =
+                            android.view.ViewConfiguration.get(ctx).scaledTouchSlop.toFloat()
 
-                is AppViewModel.PlayState.Ready -> {
-                    // ---- bilibili-pure 手势层 (View 级, 参照 bilibili-pure-apk) ----
-                    // GestureDetector(单击/双击/长按) + ScaleGestureDetector(双指缩放) +
-                    // 手写轴锁定状态机(横滑 seek / 边缘竖滑亮度音量)。
-                    // 不用 Compose 多个 pointerInput 叠罗汉——多层手势检测器之间的指针分发
-                    // 存在微妙冲突 (v3.4.0 触控失效的教训)。
-                    AndroidView(
-                        factory = { ctx ->
-                            PlayerView(ctx).apply {
-                                layoutParams = ViewGroup.LayoutParams(
-                                    ViewGroup.LayoutParams.MATCH_PARENT,
-                                    ViewGroup.LayoutParams.MATCH_PARENT,
-                                )
-                                useController = false
-                                setShutterBackgroundColor(android.graphics.Color.BLACK)
-                                this.player = player
-
-                                // 双指缩放画面 (1x-4x), 缩回 1x 自动复位; 换集时画面区重建自动回 1x
-                                var zoomScale = 1f
-                                var zoomOffX = 0f
-                                var zoomOffY = 0f
-                                fun applyZoom() {
-                                    scaleX = zoomScale
-                                    scaleY = zoomScale
-                                    translationX = zoomOffX
-                                    translationY = zoomOffY
+                        val gestureDetector = android.view.GestureDetector(
+                            ctx,
+                            object : android.view.GestureDetector.SimpleOnGestureListener() {
+                                // 单击切换控制层。用 onSingleTapConfirmed 而非 onTapUp:
+                                // 双击快进时不会顺手把控制层闪出来 (bilibili-pure 同款)
+                                override fun onSingleTapConfirmed(e: android.view.MotionEvent): Boolean {
+                                    controlsVisible = !controlsVisible
+                                    return true
                                 }
 
-                                var touchStartX = 0f
-                                var touchStartY = 0f
-                                var isOnLeftEdge = false
-                                var isOnRightEdge = false
-                                var isVerticalSwipe = false
-                                var isHorizontalSeek = false
-                                var axisLocked = false
-                                var multiTouch = false
-                                var seekStartPositionMs = 0L
-                                val touchSlop =
-                                    android.view.ViewConfiguration.get(ctx).scaledTouchSlop.toFloat()
-
-                                val gestureDetector = android.view.GestureDetector(
-                                    ctx,
-                                    object : android.view.GestureDetector.SimpleOnGestureListener() {
-                                        // 单击切换控制层。用 onSingleTapConfirmed 而非 onTapUp:
-                                        // 双击快进时不会顺手把控制层闪出来 (bilibili-pure 同款)
-                                        override fun onSingleTapConfirmed(e: android.view.MotionEvent): Boolean {
-                                            controlsVisible = !controlsVisible
-                                            return true
-                                        }
-
-                                        // 长按 2x 倍速畅看 (SpeedController.startOverride 同款) + 触觉反馈
-                                        override fun onLongPress(e: android.view.MotionEvent) {
-                                            performHapticFeedback(
-                                                android.view.HapticFeedbackConstants.LONG_PRESS,
-                                            )
-                                            if (!speedBoost) {
-                                                speedBoost = true
-                                                player.setPlaybackSpeed(2f)
-                                            }
-                                        }
-
-                                        // 双击分区: 左 30% 快退 10s / 右 30% 快进 15s / 中央 播放暂停
-                                        override fun onDoubleTap(e: android.view.MotionEvent): Boolean {
-                                            when (doubleTapZone(e.x, width)) {
-                                                DoubleTapZone.BACKWARD -> {
-                                                    player.seekTo(
-                                                        doubleTapTargetMs(
-                                                            player.currentPosition,
-                                                            DoubleTapZone.BACKWARD,
-                                                            player.duration,
-                                                        ),
-                                                    )
-                                                    seekFeedbackSec = (DOUBLE_TAP_BACKWARD_MS / 1000).toInt()
-                                                    seekFeedback = -1
-                                                }
-
-                                                DoubleTapZone.FORWARD -> {
-                                                    player.seekTo(
-                                                        doubleTapTargetMs(
-                                                            player.currentPosition,
-                                                            DoubleTapZone.FORWARD,
-                                                            player.duration,
-                                                        ),
-                                                    )
-                                                    seekFeedbackSec = (DOUBLE_TAP_FORWARD_MS / 1000).toInt()
-                                                    seekFeedback = 1
-                                                }
-
-                                                DoubleTapZone.PAUSE -> {
-                                                    if (player.isPlaying) player.pause() else player.play()
-                                                }
-                                            }
-                                            return true
-                                        }
-                                    },
-                                )
-
-                                val scaleDetector = android.view.ScaleGestureDetector(
-                                    ctx,
-                                    object : android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
-                                        override fun onScale(detector: android.view.ScaleGestureDetector): Boolean {
-                                            zoomScale = (zoomScale * detector.scaleFactor).coerceIn(1f, 4f)
-                                            if (zoomScale <= 1.001f) {
-                                                zoomOffX = 0f
-                                                zoomOffY = 0f
-                                            }
-                                            applyZoom()
-                                            return true
-                                        }
-                                    },
-                                )
-
-                                var lastFocusX = 0f
-                                var lastFocusY = 0f
-                                var hasFocus = false
-
-                                setOnTouchListener { _, ev ->
-                                    gestureDetector.onTouchEvent(ev)
-                                    scaleDetector.onTouchEvent(ev)
-                                    when (ev.actionMasked) {
-                                        android.view.MotionEvent.ACTION_DOWN -> {
-                                            multiTouch = false
-                                            hasFocus = false
-                                            touchStartX = ev.x
-                                            touchStartY = ev.y
-                                            val w = width
-                                            isOnLeftEdge = w > 0 && ev.x < w * EDGE_ZONE_RATIO
-                                            isOnRightEdge = w > 0 && ev.x > w * (1f - EDGE_ZONE_RATIO)
-                                            isVerticalSwipe = isOnLeftEdge || isOnRightEdge
-                                            isHorizontalSeek = false
-                                            axisLocked = false
-                                        }
-
-                                        android.view.MotionEvent.ACTION_POINTER_DOWN -> {
-                                            multiTouch = true
-                                            isHorizontalSeek = false
-                                            scrubbing = false
-                                            vvKind = 0
-                                        }
-
-                                        android.view.MotionEvent.ACTION_MOVE -> {
-                                            if (multiTouch) {
-                                                // 双指平移画面 (缩放 >1x 时, 跟随双指中点)
-                                                if (ev.pointerCount >= 2 && zoomScale > 1f) {
-                                                    val fx = (ev.getX(0) + ev.getX(1)) / 2f
-                                                    val fy = (ev.getY(0) + ev.getY(1)) / 2f
-                                                    if (hasFocus) {
-                                                        val maxX = (zoomScale - 1f) * width / 2f
-                                                        val maxY = (zoomScale - 1f) * height / 2f
-                                                        zoomOffX = (zoomOffX + fx - lastFocusX).coerceIn(-maxX, maxX)
-                                                        zoomOffY = (zoomOffY + fy - lastFocusY).coerceIn(-maxY, maxY)
-                                                        applyZoom()
-                                                    }
-                                                    lastFocusX = fx
-                                                    lastFocusY = fy
-                                                    hasFocus = true
-                                                }
-                                            } else {
-                                                // 倍速畅看中忽略拖动 (bilibili-pure 同款)
-                                                if (speedBoost) return@setOnTouchListener true
-                                                val dx = ev.x - touchStartX
-                                                val dy = ev.y - touchStartY
-                                                if (!axisLocked &&
-                                                    (abs(dx) > touchSlop || abs(dy) > touchSlop)
-                                                ) {
-                                                    axisLocked = true
-                                                    if (abs(dx) > abs(dy)) {
-                                                        isHorizontalSeek = true
-                                                        seekStartPositionMs = player.currentPosition
-                                                        scrubbing = true
-                                                        scrubPos = seekStartPositionMs
-                                                        controlsVisible = false
-                                                    }
-                                                }
-                                                if (isHorizontalSeek) {
-                                                    // 整屏宽 = 90s (FULL_WIDTH_SEEK_MS)
-                                                    val w = width
-                                                    val deltaMs =
-                                                        if (w > 0) (dx / w * FULL_WIDTH_SEEK_MS).toLong() else 0L
-                                                    val target =
-                                                        clampSeekMs(seekStartPositionMs + deltaMs, durationMs)
-                                                    scrubForward = target >= scrubPos
-                                                    scrubPos = target
-                                                } else if (isVerticalSwipe && axisLocked) {
-                                                    // 仅左右 30% 边缘竖滑有效 (bilibili-pure EDGE_ZONE_RATIO)
-                                                    if (isOnLeftEdge) {
-                                                        brightness =
-                                                            (brightness - dy / (height * 0.8f)).coerceIn(0.02f, 1f)
-                                                        vvKind = 1
-                                                        vvValue = brightness
-                                                        (ctx as? android.app.Activity)?.window?.let { w ->
-                                                            w.attributes = w.attributes
-                                                                .also { it.screenBrightness = brightness }
-                                                        }
-                                                    } else {
-                                                        val max =
-                                                            audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-                                                                .coerceAtLeast(1)
-                                                        volume = (volume - dy / (height * 0.8f)).coerceIn(0f, 1f)
-                                                        audio.setStreamVolume(
-                                                            AudioManager.STREAM_MUSIC,
-                                                            (volume * max).roundToInt(),
-                                                            0,
-                                                        )
-                                                        vvKind = 2
-                                                        vvValue = volume
-                                                    }
-                                                }
-                                            }
-                                        }
-
-                                        android.view.MotionEvent.ACTION_UP,
-                                        android.view.MotionEvent.ACTION_CANCEL,
-                                        -> {
-                                            if (ev.actionMasked == android.view.MotionEvent.ACTION_UP) {
-                                                if (isHorizontalSeek) player.seekTo(scrubPos)
-                                                // 松手恢复原速 (SpeedController.stopOverride 同款)
-                                                if (speedBoost) {
-                                                    speedBoost = false
-                                                    player.setPlaybackSpeed(speed)
-                                                }
-                                            }
-                                            scrubbing = false
-                                            vvKind = 0
-                                            axisLocked = false
-                                            isHorizontalSeek = false
-                                            multiTouch = false
-                                            hasFocus = false
-                                        }
+                                // 长按 2x 倍速畅看 (SpeedController.startOverride 同款) + 触觉反馈
+                                override fun onLongPress(e: android.view.MotionEvent) {
+                                    performHapticFeedback(
+                                        android.view.HapticFeedbackConstants.LONG_PRESS,
+                                    )
+                                    if (!speedBoost) {
+                                        speedBoost = true
+                                        player.setPlaybackSpeed(2f)
                                     }
-                                    true
                                 }
-                            }
-                        },
-                        modifier = Modifier.fillMaxSize(),
-                    )
 
-                    // 缓冲指示
-                    if (isBuffering) {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(color = Color.White)
-                        }
-                    }
+                                // 双击分区: 左 30% 快退 10s / 右 30% 快进 15s / 中央 播放暂停
+                                override fun onDoubleTap(e: android.view.MotionEvent): Boolean {
+                                    when (doubleTapZone(e.x, width)) {
+                                        DoubleTapZone.BACKWARD -> {
+                                            player.seekTo(
+                                                doubleTapTargetMs(
+                                                    player.currentPosition,
+                                                    DoubleTapZone.BACKWARD,
+                                                    player.duration,
+                                                ),
+                                            )
+                                            seekFeedbackSec = (DOUBLE_TAP_BACKWARD_MS / 1000).toInt()
+                                            seekFeedback = -1
+                                        }
 
-                    // 暂停时中央播放按钮 (bilibili 同款)
-                    if (!isPlaying && !isBuffering) {
-                        Box(
-                            Modifier
-                                .align(Alignment.Center)
-                                .size(64.dp)
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.4f))
-                                .clickable { player.play() },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                Icons.Filled.PlayArrow,
-                                contentDescription = "播放",
-                                modifier = Modifier.size(42.dp),
-                                tint = Color.White,
-                            )
-                        }
-                    }
+                                        DoubleTapZone.FORWARD -> {
+                                            player.seekTo(
+                                                doubleTapTargetMs(
+                                                    player.currentPosition,
+                                                    DoubleTapZone.FORWARD,
+                                                    player.duration,
+                                                ),
+                                            )
+                                            seekFeedbackSec = (DOUBLE_TAP_FORWARD_MS / 1000).toInt()
+                                            seekFeedback = 1
+                                        }
 
-                    // 长按 2x 倍速畅看提示 (bilibili-pure SpeedController 同款)
-                    if (speedBoost) {
-                        Box(
-                            Modifier
-                                .align(Alignment.Center)
-                                .clip(RoundedCornerShape(20.dp))
-                                .background(Color.Black.copy(alpha = 0.55f))
-                                .padding(horizontal = 16.dp, vertical = 8.dp),
-                        ) {
-                            Text("2.0x 倍速畅看中", color = Color.White, fontSize = 13.sp)
-                        }
-                    }
-
-                    // 双击快进/快退反馈
-                    if (seekFeedback != 0) {
-                        Row(
-                            Modifier
-                                .align(if (seekFeedback > 0) Alignment.CenterEnd else Alignment.CenterStart)
-                                .padding(horizontal = 44.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            if (seekFeedback < 0) {
-                                Icon(
-                                    Icons.Filled.KeyboardArrowLeft,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(30.dp),
-                                )
-                            }
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text("${seekFeedbackSec}秒", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                                Text(
-                                    if (seekFeedback > 0) "快进" else "快退",
-                                    color = Color.White.copy(alpha = 0.75f),
-                                    fontSize = 11.sp,
-                                )
-                            }
-                            if (seekFeedback > 0) {
-                                Icon(
-                                    Icons.Filled.KeyboardArrowRight,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(30.dp),
-                                )
-                            }
-                        }
-                    }
-
-                    // 横滑快进预览
-                    if (scrubbing) {
-                        Column(
-                            Modifier.align(Alignment.Center),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            Text(
-                                "${fmtTime(scrubPos)} / ${fmtTime(durationMs)}",
-                                color = Color.White,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            Text(
-                                if (scrubForward) "快进中" else "快退中",
-                                color = Color.White.copy(alpha = 0.75f),
-                                fontSize = 12.sp,
-                            )
-                        }
-                    }
-
-                    // 亮度/音量指示
-                    if (vvKind != 0) {
-                        Column(
-                            Modifier.align(Alignment.Center),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            Text(
-                                if (vvKind == 1) "亮度" else "音量",
-                                color = Color.White,
-                                fontSize = 12.sp,
-                            )
-                            Spacer(Modifier.height(6.dp))
-                            Box(
-                                Modifier
-                                    .width(120.dp)
-                                    .height(4.dp)
-                                    .clip(RoundedCornerShape(2.dp))
-                                    .background(Color.White.copy(alpha = 0.3f)),
-                            ) {
-                                Box(
-                                    Modifier
-                                        .fillMaxWidth(vvValue.coerceIn(0f, 1f))
-                                        .height(4.dp)
-                                        .background(Color.White),
-                                )
-                            }
-                        }
-                    }
-
-                    // 顶部渐变遮罩 + 标题栏
-                    androidx.compose.animation.AnimatedVisibility(
-                        visible = controlsVisible,
-                        modifier = Modifier.align(Alignment.TopCenter),
-                        enter = fadeIn(tween(150)),
-                        exit = fadeOut(tween(200)),
-                    ) {
-                        Box(
-                            Modifier
-                                .fillMaxWidth()
-                                .background(
-                                    Brush.verticalGradient(
-                                        listOf(Color.Black.copy(alpha = 0.55f), Color.Transparent),
-                                    ),
-                                ),
-                        ) {
-                            PlayerTopBar(s, onBackOut)
-                        }
-                    }
-
-                    // 底部渐变遮罩 (bilibili 布局): 上行 ⏯/时间/功能按钮/全屏图标, 下行进度条贴底
-                    androidx.compose.animation.AnimatedVisibility(
-                        visible = controlsVisible,
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .then(if (fullscreen) Modifier.navigationBarsPadding() else Modifier),
-                        enter = fadeIn(tween(150)),
-                        exit = fadeOut(tween(200)),
-                    ) {
-                        Column(
-                            Modifier
-                                .fillMaxWidth()
-                                .background(
-                                    Brush.verticalGradient(
-                                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.6f)),
-                                    ),
-                                ),
-                        ) {
-                            // 上行: 播放暂停 + 时间 | 弹性 | 倍速/选集/下载/复制 + 全屏图标
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 6.dp, end = 8.dp, top = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                // 播放/暂停 (bilibili 同款)
-                                Icon(
-                                    if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                                    contentDescription = if (isPlaying) "暂停" else "播放",
-                                    tint = Color.White,
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .clickable {
+                                        DoubleTapZone.PAUSE -> {
                                             if (player.isPlaying) player.pause() else player.play()
                                         }
-                                        .size(34.dp)
-                                        .padding(5.dp),
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    "${'$'}{fmtTime(if (scrubbing) scrubPos else positionMs)} / ${'$'}{fmtTime(durationMs)}",
-                                    color = Color.White,
-                                    fontSize = 11.sp,
-                                    modifier = Modifier.padding(vertical = 4.dp),
-                                )
-                                Spacer(Modifier.weight(1f))
-                                BarTextBtn("倍速") { showSpeedSheet = true }
-                                if (fullscreen) {
-                                    BarTextBtn("选集") { showEpSheet = true }
+                                    }
+                                    return true
                                 }
-                                BarTextBtn("下载") {
-                                    val st = s.state
-                                    if (st is AppViewModel.PlayState.Ready) {
-                                        // Android 13+ 请求通知权限（下载进度可见）
-                                        if (Build.VERSION.SDK_INT >= 33 &&
-                                            ContextCompat.checkSelfPermission(
-                                                context,
-                                                android.Manifest.permission.POST_NOTIFICATIONS,
-                                            ) != PackageManager.PERMISSION_GRANTED
+                            },
+                        )
+
+                        val scaleDetector = android.view.ScaleGestureDetector(
+                            ctx,
+                            object : android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                                override fun onScale(detector: android.view.ScaleGestureDetector): Boolean {
+                                    zoomScale = (zoomScale * detector.scaleFactor).coerceIn(1f, 4f)
+                                    if (zoomScale <= 1.001f) {
+                                        zoomOffX = 0f
+                                        zoomOffY = 0f
+                                    }
+                                    applyZoom()
+                                    return true
+                                }
+                            },
+                        )
+
+                        var lastFocusX = 0f
+                        var lastFocusY = 0f
+                        var hasFocus = false
+
+                        setOnTouchListener { _, ev ->
+                            gestureDetector.onTouchEvent(ev)
+                            scaleDetector.onTouchEvent(ev)
+                            when (ev.actionMasked) {
+                                android.view.MotionEvent.ACTION_DOWN -> {
+                                    multiTouch = false
+                                    hasFocus = false
+                                    touchStartX = ev.x
+                                    touchStartY = ev.y
+                                    val w = width
+                                    isOnLeftEdge = w > 0 && ev.x < w * EDGE_ZONE_RATIO
+                                    isOnRightEdge = w > 0 && ev.x > w * (1f - EDGE_ZONE_RATIO)
+                                    isVerticalSwipe = isOnLeftEdge || isOnRightEdge
+                                    isHorizontalSeek = false
+                                    axisLocked = false
+                                }
+
+                                android.view.MotionEvent.ACTION_POINTER_DOWN -> {
+                                    multiTouch = true
+                                    isHorizontalSeek = false
+                                    scrubbing = false
+                                    vvKind = 0
+                                }
+
+                                android.view.MotionEvent.ACTION_MOVE -> {
+                                    if (multiTouch) {
+                                        // 双指平移画面 (缩放 >1x 时, 跟随双指中点)
+                                        if (ev.pointerCount >= 2 && zoomScale > 1f) {
+                                            val fx = (ev.getX(0) + ev.getX(1)) / 2f
+                                            val fy = (ev.getY(0) + ev.getY(1)) / 2f
+                                            if (hasFocus) {
+                                                val maxX = (zoomScale - 1f) * width / 2f
+                                                val maxY = (zoomScale - 1f) * height / 2f
+                                                zoomOffX = (zoomOffX + fx - lastFocusX).coerceIn(-maxX, maxX)
+                                                zoomOffY = (zoomOffY + fy - lastFocusY).coerceIn(-maxY, maxY)
+                                                applyZoom()
+                                            }
+                                            lastFocusX = fx
+                                            lastFocusY = fy
+                                            hasFocus = true
+                                        }
+                                    } else {
+                                        // 倍速畅看中忽略拖动 (bilibili-pure 同款)
+                                        if (speedBoost) return@setOnTouchListener true
+                                        val dx = ev.x - touchStartX
+                                        val dy = ev.y - touchStartY
+                                        if (!axisLocked &&
+                                            (abs(dx) > touchSlop || abs(dy) > touchSlop)
                                         ) {
-                                            notifPermLauncher.launch(
-                                                android.Manifest.permission.POST_NOTIFICATIONS,
-                                            )
+                                            axisLocked = true
+                                            if (abs(dx) > abs(dy)) {
+                                                isHorizontalSeek = true
+                                                seekStartPositionMs = player.currentPosition
+                                                scrubbing = true
+                                                scrubPos = seekStartPositionMs
+                                                controlsVisible = false
+                                            }
                                         }
-                                        val ok = DownloadStore.enqueue(
-                                            title = s.vodName,
-                                            sub = "第${'$'}{s.index + 1}集",
-                                            url = st.url,
-                                            headers = st.headers,
-                                        )
-                                        if (ok) {
-                                            DownloadService.start(context)
-                                            Toast.makeText(context, "已加入下载", Toast.LENGTH_SHORT).show()
-                                        } else {
-                                            Toast.makeText(context, "已在下载列表中", Toast.LENGTH_SHORT).show()
+                                        if (isHorizontalSeek) {
+                                            // 整屏宽 = 90s (FULL_WIDTH_SEEK_MS)
+                                            val w = width
+                                            val deltaMs =
+                                                if (w > 0) (dx / w * FULL_WIDTH_SEEK_MS).toLong() else 0L
+                                            val target =
+                                                clampSeekMs(seekStartPositionMs + deltaMs, durationMs)
+                                            scrubForward = target >= scrubPos
+                                            scrubPos = target
+                                        } else if (isVerticalSwipe && axisLocked) {
+                                            // 仅左右 30% 边缘竖滑有效 (bilibili-pure EDGE_ZONE_RATIO)
+                                            if (isOnLeftEdge) {
+                                                brightness =
+                                                    (brightness - dy / (height * 0.8f)).coerceIn(0.02f, 1f)
+                                                vvKind = 1
+                                                vvValue = brightness
+                                                (ctx as? android.app.Activity)?.window?.let { w ->
+                                                    w.attributes = w.attributes
+                                                        .also { it.screenBrightness = brightness }
+                                                }
+                                            } else {
+                                                val max =
+                                                    audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                                                        .coerceAtLeast(1)
+                                                volume = (volume - dy / (height * 0.8f)).coerceIn(0f, 1f)
+                                                audio.setStreamVolume(
+                                                    AudioManager.STREAM_MUSIC,
+                                                    (volume * max).roundToInt(),
+                                                    0,
+                                                )
+                                                vvKind = 2
+                                                vvValue = volume
+                                            }
                                         }
-                                    } else {
-                                        Toast.makeText(context, "链接解析中，请稍候", Toast.LENGTH_SHORT).show()
                                     }
                                 }
-                                BarTextBtn("复制") {
-                                    val st = s.state
-                                    if (st is AppViewModel.PlayState.Ready) {
-                                        clipboard.setText(AnnotatedString(st.url))
-                                        Toast.makeText(context, "已复制本集真实链接", Toast.LENGTH_SHORT).show()
-                                    } else {
-                                        Toast.makeText(context, "链接解析中，请稍候", Toast.LENGTH_SHORT).show()
+
+                                android.view.MotionEvent.ACTION_UP,
+                                android.view.MotionEvent.ACTION_CANCEL,
+                                -> {
+                                    if (ev.actionMasked == android.view.MotionEvent.ACTION_UP) {
+                                        if (isHorizontalSeek) player.seekTo(scrubPos)
+                                        // 松手恢复原速 (SpeedController.stopOverride 同款)
+                                        if (speedBoost) {
+                                            speedBoost = false
+                                            player.setPlaybackSpeed(speed)
+                                        }
                                     }
+                                    scrubbing = false
+                                    vvKind = 0
+                                    axisLocked = false
+                                    isHorizontalSeek = false
+                                    multiTouch = false
+                                    hasFocus = false
                                 }
-                                // 全屏切换图标 (bilibili 同款)
-                                Icon(
-                                    if (fullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
-                                    contentDescription = if (fullscreen) "退出全屏" else "全屏",
-                                    tint = Color.White,
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .clickable(onClick = toggleFullscreen)
-                                        .size(34.dp)
-                                        .padding(5.dp),
-                                )
                             }
-                            // 下行: 进度条贴底 (bilibili 同款)
-                            BiliSlider(
-                                positionMs = positionMs,
-                                durationMs = durationMs,
-                                bufferedMs = bufferedMs,
-                                onSeek = { player.seekTo(it) },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 10.dp),
-                            )
-                            Spacer(Modifier.height(2.dp))
+                            true
                         }
                     }
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
+
+            // 解析失败覆盖层 (画面/手势层常驻 → 任何状态下单击/手势都有效)
+            if (st is AppViewModel.PlayState.Failed) {
+
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("解析失败", color = Color.White, style = MaterialTheme.typography.titleMedium)
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            st.msg,
+                            color = Color.White.copy(alpha = 0.7f),
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 24.dp),
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        Row {
+                            OutlinedButton(onClick = vm::retryResolve) { Text("重试") }
+                            if (s.index > 0) {
+                                Spacer(Modifier.width(10.dp))
+                                TextButton(onClick = { vm.playAdjacent(-1) }) { Text("上一集") }
+                            }
+                            if (s.index < s.episodes.size - 1) {
+                                Spacer(Modifier.width(10.dp))
+                                TextButton(onClick = { vm.playAdjacent(1) }) { Text("下一集") }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 缓冲指示
+            if (st is AppViewModel.PlayState.Ready && isBuffering) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = Color.White)
+                }
+            }
+
+            // 暂停时中央播放按钮 (bilibili 同款)
+            if (st is AppViewModel.PlayState.Ready && !isPlaying && !isBuffering) {
+                Box(
+                    Modifier
+                        .align(Alignment.Center)
+                        .size(64.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.4f))
+                        .clickable { player.play() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Filled.PlayArrow,
+                        contentDescription = "播放",
+                        modifier = Modifier.size(42.dp),
+                        tint = Color.White,
+                    )
+                }
+            }
+
+            // 长按 2x 倍速畅看提示 (bilibili-pure SpeedController 同款)
+            if (speedBoost) {
+                Box(
+                    Modifier
+                        .align(Alignment.Center)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Color.Black.copy(alpha = 0.55f))
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                ) {
+                    Text("2.0x 倍速畅看中", color = Color.White, fontSize = 13.sp)
+                }
+            }
+
+            // 双击快进/快退反馈
+            if (seekFeedback != 0) {
+                Row(
+                    Modifier
+                        .align(if (seekFeedback > 0) Alignment.CenterEnd else Alignment.CenterStart)
+                        .padding(horizontal = 44.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (seekFeedback < 0) {
+                        Icon(
+                            Icons.Filled.KeyboardArrowLeft,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(30.dp),
+                        )
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("${seekFeedbackSec}秒", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            if (seekFeedback > 0) "快进" else "快退",
+                            color = Color.White.copy(alpha = 0.75f),
+                            fontSize = 11.sp,
+                        )
+                    }
+                    if (seekFeedback > 0) {
+                        Icon(
+                            Icons.Filled.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(30.dp),
+                        )
+                    }
+                }
+            }
+
+            // 横滑快进预览
+            if (scrubbing) {
+                Column(
+                    Modifier.align(Alignment.Center),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        "${fmtTime(scrubPos)} / ${fmtTime(durationMs)}",
+                        color = Color.White,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        if (scrubForward) "快进中" else "快退中",
+                        color = Color.White.copy(alpha = 0.75f),
+                        fontSize = 12.sp,
+                    )
+                }
+            }
+
+            // 亮度/音量指示
+            if (vvKind != 0) {
+                Column(
+                    Modifier.align(Alignment.Center),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        if (vvKind == 1) "亮度" else "音量",
+                        color = Color.White,
+                        fontSize = 12.sp,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Box(
+                        Modifier
+                            .width(120.dp)
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(Color.White.copy(alpha = 0.3f)),
+                    ) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth(vvValue.coerceIn(0f, 1f))
+                                .height(4.dp)
+                                .background(Color.White),
+                        )
+                    }
+                }
+            }
+
+            // 顶部渐变遮罩 + 标题栏
+            androidx.compose.animation.AnimatedVisibility(
+                visible = controlsVisible,
+                modifier = Modifier.align(Alignment.TopCenter),
+                enter = fadeIn(tween(150)),
+                exit = fadeOut(tween(200)),
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.Black.copy(alpha = 0.55f), Color.Transparent),
+                            ),
+                        ),
+                ) {
+                    PlayerTopBar(s, onBackOut)
+                }
+            }
+
+            // 底部渐变遮罩 (bilibili 布局): 上行 ⏯/时间/功能按钮/全屏图标, 下行进度条贴底
+            androidx.compose.animation.AnimatedVisibility(
+                visible = controlsVisible,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .then(if (fullscreen) Modifier.navigationBarsPadding() else Modifier),
+                enter = fadeIn(tween(150)),
+                exit = fadeOut(tween(200)),
+            ) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.6f)),
+                            ),
+                        ),
+                ) {
+                    // 上行: 播放暂停 + 时间 | 弹性 | 倍速/选集/下载/复制 + 全屏图标
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(start = 6.dp, end = 8.dp, top = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        // 播放/暂停 (bilibili 同款)
+                        Icon(
+                            if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                            contentDescription = if (isPlaying) "暂停" else "播放",
+                            tint = Color.White,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable {
+                                    if (player.isPlaying) player.pause() else player.play()
+                                }
+                                .size(34.dp)
+                                .padding(5.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            "${fmtTime(if (scrubbing) scrubPos else positionMs)} / ${fmtTime(durationMs)}",
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(vertical = 4.dp),
+                        )
+                        Spacer(Modifier.weight(1f))
+                        BarTextBtn("倍速") { showSpeedSheet = true }
+                        if (fullscreen) {
+                            BarTextBtn("选集") { showEpSheet = true }
+                        }
+                        BarTextBtn("下载") {
+                            val st = s.state
+                            if (st is AppViewModel.PlayState.Ready) {
+                                // Android 13+ 请求通知权限（下载进度可见）
+                                if (Build.VERSION.SDK_INT >= 33 &&
+                                    ContextCompat.checkSelfPermission(
+                                        context,
+                                        android.Manifest.permission.POST_NOTIFICATIONS,
+                                    ) != PackageManager.PERMISSION_GRANTED
+                                ) {
+                                    notifPermLauncher.launch(
+                                        android.Manifest.permission.POST_NOTIFICATIONS,
+                                    )
+                                }
+                                val ok = DownloadStore.enqueue(
+                                    title = s.vodName,
+                                    sub = "第${s.index + 1}集",
+                                    url = st.url,
+                                    headers = st.headers,
+                                )
+                                if (ok) {
+                                    DownloadService.start(context)
+                                    Toast.makeText(context, "已加入下载", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    Toast.makeText(context, "已在下载列表中", Toast.LENGTH_SHORT).show()
+                                }
+                            } else {
+                                Toast.makeText(context, "链接解析中，请稍候", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                        BarTextBtn("复制") {
+                            val st = s.state
+                            if (st is AppViewModel.PlayState.Ready) {
+                                clipboard.setText(AnnotatedString(st.url))
+                                Toast.makeText(context, "已复制本集真实链接", Toast.LENGTH_SHORT).show()
+                            } else {
+                                Toast.makeText(context, "链接解析中，请稍候", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                        // 全屏切换图标 (bilibili 同款)
+                        Icon(
+                            if (fullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
+                            contentDescription = if (fullscreen) "退出全屏" else "全屏",
+                            tint = Color.White,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable(onClick = toggleFullscreen)
+                                .size(34.dp)
+                                .padding(5.dp),
+                        )
+                    }
+                    // 下行: 进度条贴底 (bilibili 同款)
+                    BiliSlider(
+                        positionMs = positionMs,
+                        durationMs = durationMs,
+                        bufferedMs = bufferedMs,
+                        onSeek = { player.seekTo(it) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp),
+                    )
+                    Spacer(Modifier.height(2.dp))
                 }
             }
         }
@@ -1107,6 +1100,35 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
 }
 
 // ---- 子组件 ----
+
+/** 详情/会话加载中的页面骨架: 不转圈, 直接呈现页面结构(黑画面区+返回), 就绪后无缝接管 */
+@Composable
+private fun PlayerSkeleton(onBack: () -> Unit) {
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        // 黑色画面区(含状态栏高度, 与正式播放器同构), 横屏则全屏黑
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .then(
+                    if (landscape) {
+                        Modifier.fillMaxSize().background(Color.Black)
+                    } else {
+                        // background 在 statusBarsPadding 之前 → 黑色延伸到状态栏底下
+                        Modifier.background(Color.Black).statusBarsPadding().aspectRatio(16f / 9f)
+                    },
+                ),
+        )
+        IconButton(
+            onClick = onBack,
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .statusBarsPadding(),
+        ) {
+            Icon(Icons.Filled.ArrowBack, contentDescription = "返回", tint = Color.White)
+        }
+    }
+}
 
 /** 顶部栏: 返回 + 标题 + 集数 */
 @Composable

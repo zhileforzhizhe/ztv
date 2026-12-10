@@ -13,7 +13,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -297,20 +296,7 @@ private fun PlayerRoute(vm: AppViewModel, vodId: Long, onClose: () -> Unit) {
     androidx.compose.runtime.DisposableEffect(Unit) {
         onDispose { vm.closeSession() }
     }
-    // 首组合错帧：session 就绪后先渲染一帧加载页，下一帧再组合播放器，
-    // 避免播放器首组合（千行 Composable + ExoPlayer 构建）和导航转场挤同一帧造成掉帧
-    var composed by remember { mutableStateOf(false) }
-    LaunchedEffect(session != null) {
-        if (session != null && !composed) {
-            withFrameNanos { }
-            composed = true
-        }
-    }
-    if (session != null && composed) {
-        PlayerScreen(vm, session, onClose)
-    } else {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator()
-        }
-    }
+    // 不转圈直接进页面: session 未就绪时 PlayerScreen 自渲染页面骨架
+    // (黑画面区+返回), 会话就绪后无缝接管——入场动画天然遮住加载(用户设计理念)
+    PlayerScreen(vm, session, onClose)
 }

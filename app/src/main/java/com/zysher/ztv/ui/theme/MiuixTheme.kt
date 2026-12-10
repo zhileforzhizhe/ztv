@@ -98,7 +98,9 @@ fun MiuixKernelSUTheme(
             if (darkTheme) dynamicDarkColorScheme(context).primary
             else dynamicLightColorScheme(context).primary
 
-        else -> null
+        // 非莫奈、未自选颜色: 熊猫配色(纯黑白灰, 无彩色倾向)——
+        // 浅色模式黑键色/深色模式白键色, 所有按钮黑白化
+        else -> if (darkTheme) Color.White else Color.Black
     }
 
     val controller = ThemeController(
