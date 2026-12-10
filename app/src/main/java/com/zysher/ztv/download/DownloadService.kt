@@ -40,6 +40,12 @@ class DownloadService : Service() {
         private const val NOTIF_ID = 1001
         private const val SEGMENT_RETRY = 2
 
+        /** 字节数 → MB 计量（≥1GB 用 GB），通知栏不显示 B/KB 小单位 */
+        fun fmtMb(b: Long): String = when {
+            b >= 1L shl 30 -> String.format("%.2f GB", b / 1073741824.0)
+            else -> String.format("%.1f MB", b / 1048576.0)
+        }
+
         @Volatile
         private var running = false
 
@@ -514,7 +520,7 @@ class DownloadService : Service() {
         sub?.let { b.setContentText(it) }
         if (total > 0) {
             b.setProgress(100, ((done * 100) / total).toInt().coerceIn(0, 100), false)
-            b.setContentText("${done}/${total} · ${done * 100 / total}%")
+            b.setContentText("${fmtMb(done)} / ${fmtMb(total)} · ${done * 100 / total}%")
         } else {
             b.setProgress(0, 0, true)
         }

@@ -297,15 +297,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** 直接播放: 加载详情后自动播第一个源第一集 (点开视频即播) */
     fun playDirect(id: Long) {
         viewModelScope.launch {
+            // 播放历史续播: 起播源/集直接取上次观看记录（B 站/奈飞行为：任何入口都续播）
+            val h = com.zysher.ztv.history.WatchHistory.get(id)
+            val startSrc = h?.sourceIndex ?: 0
+            val startEp = h?.epIndex ?: 0
             if (_detail.value.vodId == id && _detail.value.detail != null) {
-                startSessionFromDetail(0, 0)
+                startSessionFromDetail(startSrc, startEp)
                 return@launch
             }
             _detail.value = DetailUi(vodId = id, loading = true)
             try {
                 val d = Repository.videoDetail(id)
-                _detail.update { it.copy(loading = false, detail = d, selectedSource = 0) }
-                startSessionFromDetail(0, 0)
+                _detail.update { it.copy(loading = false, detail = d, selectedSource = startSrc) }
+                startSessionFromDetail(startSrc, startEp)
             } catch (e: Exception) {
                 _detail.update { it.copy(loading = false, error = e.message ?: "加载失败") }
             }
@@ -314,9 +318,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun startSessionFromDetail(sourceIndex: Int, epIndex: Int) {
         val d = _detail.value.detail ?: return
-        val src = d.sources.getOrNull(sourceIndex) ?: return
-        if (epIndex !in src.episodes.indices) return
-        _session.value = Session(d.name, src, sourceIndex, src.episodes, epIndex, PlayState.Resolving)
+        // 兜底: 历史记录的源/集可能越界（源站内容变化），越界时回退第 0 集
+        val si = if (sourceIndex in d.sources.indices) sourceIndex else 0
+        val src = d.sources.getOrNull(si) ?: return
+        val ei = if (epIndex in src.episodes.indices) epIndex else 0
+        _session.value = Session(d.name, src, si, src.episodes, ei, PlayState.Resolving)
         resolveCurrent()
     }
 

@@ -183,13 +183,19 @@ fun DownloadsScreen(onBack: () -> Unit) {
     }
 }
 
+/** 字节数 → 人类可读（以 MB 为主单位：≥1GB 用 GB，其余一律 MB，不显示 B/KB 小单位） */
+private fun formatBytes(b: Long): String = when {
+    b >= 1L shl 30 -> String.format("%.2f GB", b / 1073741824.0)
+    else -> String.format("%.1f MB", b / 1048576.0)
+}
+
 private fun statusText(rec: DownloadStore.Record): String = when (rec.status) {
     DownloadStore.Status.QUEUED -> "排队中"
     DownloadStore.Status.RUNNING ->
-        if (rec.total > 0) "下载中 ${rec.done}/${rec.total}（${rec.done * 100 / rec.total}%）"
+        if (rec.total > 0) "下载中 ${formatBytes(rec.done)} / ${formatBytes(rec.total)}（${rec.done * 100 / rec.total}%）"
         else "下载中"
 
-    DownloadStore.Status.DONE -> "已完成 · Downloads/ZTV"
+    DownloadStore.Status.DONE -> "已完成 · ${formatBytes(rec.total)} · Downloads/ZTV"
     DownloadStore.Status.FAILED -> "失败：${rec.error ?: "未知错误"}"
 }
 

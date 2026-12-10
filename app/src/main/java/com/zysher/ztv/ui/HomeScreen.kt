@@ -86,7 +86,7 @@ fun HomeScreen(
                         ContinueWatchingRow(
                             entries = history.take(12),
                             onResume = { e ->
-                                vm.playDirect(e.vodId)
+                                // playDirect 统一由 Route.Player 的 PlayerRoute 调用（防双调用竞态）
                                 navigator.push(
                                     com.zysher.ztv.ui.navigation.Route.Player(e.vodId),
                                 )

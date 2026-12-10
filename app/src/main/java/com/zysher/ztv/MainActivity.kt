@@ -239,7 +239,8 @@ private fun App(snapshot: ZtvPrefs.Snapshot) {
                             MainScreen(
                                 vm = vm,
                                 onOpenVideo = { v ->
-                                    vm.playDirect(v.id)
+                                    // playDirect 统一由 Route.Player 的 PlayerRoute 调用
+                                    // （这里再调会和它赛跑，恢复的续播集数被 startSession(0,0) 冲掉）
                                     navigator.push(Route.Player(v.id))
                                 },
                                 initialPage = selectedMainPage,
@@ -285,8 +286,16 @@ private fun App(snapshot: ZtvPrefs.Snapshot) {
 @Composable
 private fun PlayerRoute(vm: AppViewModel, vodId: Long, onClose: () -> Unit) {
     val session by vm.session.collectAsStateWithLifecycle()
+    // 唯一的 playDirect 调用点：所有入口（首页/继续观看/历史页/详情）都只 push 路由，
+    // 由这里统一加载。playDirect 内部自带播放历史续播（起播源/集 = 上次观看）。
     LaunchedEffect(vodId) {
-        if (vm.session.value == null) vm.playDirect(vodId)
+        vm.playDirect(vodId)
+    }
+    // 退出播放器时清 session：下次进任何视频都从 loading 干净启动，
+    // 不闪上一个视频的残影。（Compose dispose 子先父后，
+    // PlayerScreen 的 saveProgress onDispose 先于此处执行，保存不受影响）
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { vm.closeSession() }
     }
     // 首组合错帧：session 就绪后先渲染一帧加载页，下一帧再组合播放器，
     // 避免播放器首组合（千行 Composable + ExoPlayer 构建）和导航转场挤同一帧造成掉帧
