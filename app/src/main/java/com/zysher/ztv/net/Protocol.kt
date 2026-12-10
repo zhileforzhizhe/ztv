@@ -26,9 +26,39 @@ object Protocol {
     private const val BT = "1796658348939"
     private const val SALT = "^~!@#[-"
     private const val PKG = "com.ld.mcy.dk1"
-    private const val API_BASE = "http://app2.dsx.ac"
-    private const val API = "$API_BASE/ndsx.php/v7/logs"
-    private const val BOOT = "$API_BASE/ndsx.php/v7/actuator_info"
+    // ---- API 线路（原版 App 内置三条, v5.0.1 起同步容灾: 主线路被墙/故障自动轮转）----
+    private val API_BASES = arrayOf(
+        "http://app2.dsx.ac",        // 主线路
+        "http://app.arkplansuk.com", // 备线 1（EdgeOne 前置, 裸 GET 403 属正常, 协议路径通）
+        "http://app.zgwanyuan.com",  // 备线 2（Cloudflare 前置, 同上）
+    )
+
+    // 会话内粘住可用线路; 持久化到偏好——冷启动直接从上次活线开始(免吃主线路超时),
+    // 活线故障时 withFailover 自动轮转全部线路, 主线路恢复后也会被轮回来
+    @Volatile
+    private var activeBase: Int = com.zysher.ztv.ZtvPrefs.getActiveApiBase()
+        set(v) {
+            field = v.coerceIn(0, API_BASES.size - 1)
+            com.zysher.ztv.ZtvPrefs.setActiveApiBase(field)
+        }
+
+    /** 多线路容灾: 从当前线路起依次尝试全部线路, 任一成功即粘住并返回 */
+    private fun <T> withFailover(path: String, block: (url: String) -> T): T {
+        var last: Exception? = null
+        for (i in API_BASES.indices) {
+            val idx = (activeBase + i) % API_BASES.size
+            try {
+                val r = block(API_BASES[idx] + path)
+                activeBase = idx
+                return r
+            } catch (e: java.io.IOException) {
+                last = e // 连接重置/超时 → 线路不通, 切下一条
+            } catch (e: org.json.JSONException) {
+                last = e // WAF 拦截页等非协议响应 → 也切
+            }
+        }
+        throw last ?: java.io.IOException("全部 API 线路不可用")
+    }
 
     // App 内置 RSA-1024 私钥（解解析接口响应; /Ao 引导同钥）
     private val N_HEX =
@@ -307,22 +337,22 @@ object Protocol {
     // ---- 对外 API ----
 
     /** 引导检查, 返回 "ok" 即通 */
-    fun boot(): String {
-        val conn = openConn(BOOT, "GET")
+    fun boot(): String = withFailover("/ndsx.php/v7/actuator_info") { url ->
+        val conn = openConn(url, "GET")
         HEADERS.forEach { (k, v) -> if (k != "content-type") conn.setRequestProperty(k, v) }
-        return String(readBody(conn), Charsets.UTF_8)
+        String(readBody(conn), Charsets.UTF_8)
     }
 
     /** POST logs 通道并解密响应 */
-    fun postLogs(method: String, data: Map<String, Any?> = emptyMap()): JSONObject {
-        val conn = openConn(API, "POST").apply {
-            setDoOutput(true)
-            HEADERS.forEach { (k, v) -> setRequestProperty(k, v) }
+    fun postLogs(method: String, data: Map<String, Any?> = emptyMap()): JSONObject =
+        withFailover("/ndsx.php/v7/logs") { url ->
+            val conn = openConn(url, "POST").apply {
+                setDoOutput(true)
+                HEADERS.forEach { (k, v) -> setRequestProperty(k, v) }
+            }
+            conn.outputStream.use { it.write(buildBody(method, data)) }
+            decryptLogs(readBody(conn))
         }
-        conn.outputStream.use { it.write(buildBody(method, data)) }
-        val body = readBody(conn)
-        return decryptLogs(body)
-    }
 
     /** GET 任意接口（解析接口等）, 返回原始 body */
     fun getRaw(url: String, extraHeaders: Map<String, String> = emptyMap()): ByteArray {

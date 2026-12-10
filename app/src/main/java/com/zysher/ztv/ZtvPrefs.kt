@@ -88,6 +88,8 @@ object ZtvPrefs {
 
     /** m3u8 分片下载并发线程数（1-64，设置页键盘输入） */
     private val downloadThreads = IntPref("downloadThreads", 16)
+    // API 线路(0主/1备1/2备2): 被墙自动轮转后记住活线, 冷启动直接用(v5.0.1)
+    private val activeApiBase = IntPref("activeApiBase", 0)
 
     /** 选集布局：false=方格（默认） true=列表（一行一集） */
     private val epListLayout = BoolPref("epListLayout", false)
@@ -151,6 +153,7 @@ object ZtvPrefs {
         enableSwipeDismiss.load()
         pagerInterceptionMode.load()
         downloadThreads.load()
+        activeApiBase.load()
         epListLayout.load()
         monetFlowSpeed.load()
         audioChannelMode.load()
@@ -188,6 +191,8 @@ object ZtvPrefs {
     fun setEnableSwipeDismiss(v: Boolean) = enableSwipeDismiss.set(v)
     fun setPagerInterceptionMode(v: Int) = pagerInterceptionMode.set(v)
     fun setDownloadThreads(v: Int) = downloadThreads.set(v.coerceIn(1, 64))
+    fun getActiveApiBase(): Int = activeApiBase.flow.value
+    fun setActiveApiBase(v: Int) = activeApiBase.set(v)
     fun setMonetFlowSpeed(v: Int) = monetFlowSpeed.set(v.coerceIn(0, 2))
     fun setAudioChannelMode(v: Int) = audioChannelMode.set(v.coerceIn(0, 2))
     fun setPlayerVolume(v: Float) = playerVolume.set(v.coerceIn(0f, 1f))
