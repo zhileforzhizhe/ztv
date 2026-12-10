@@ -13,7 +13,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -31,12 +30,12 @@ fun CategoryScreen(vm: AppViewModel, onOpenDetail: (VideoItem) -> Unit) {
     val nav = ui.nav.firstOrNull { it.typeId == ui.selectedType }
 
     Column(Modifier.fillMaxSize()) {
-        TopAppBar(title = { Text("分类") })
+        FlTitleBar("分类")
 
         // 分类切换
         LazyRow(
             contentPadding = PaddingValues(horizontal = 12.dp),
-            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             items(ui.nav.size) { i ->
                 val n = ui.nav[i]
@@ -96,7 +95,7 @@ private fun FilterRow(
         )
         LazyRow(
             contentPadding = PaddingValues(horizontal = 8.dp),
-            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             item {
                 FilterChip(
