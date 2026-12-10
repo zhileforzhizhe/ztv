@@ -43,6 +43,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -526,10 +527,20 @@ fun ShimmerGrid() {
     }
 }
 
-/** 奈飞式 Hero 轮播横幅: 精选片 4s 自动轮播, 可手动滑动打断, 右下指示点跟随 */
+/**
+ * 奈飞式 Hero 轮播横幅: 精选片 4s 自动轮播, 可手动滑动打断, 右下指示点跟随。
+ * onPageChanged: 当前页变化上报(首页整页莫奈背景跟随当前轮播封面取色)。
+ */
 @Composable
-fun HeroCarousel(items: List<VideoItem>, onOpenDetail: (VideoItem) -> Unit) {
+fun HeroCarousel(
+    items: List<VideoItem>,
+    onOpenDetail: (VideoItem) -> Unit,
+    onPageChanged: (Int) -> Unit = {},
+) {
     val pagerState = rememberPagerState { items.size }
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.currentPage }.collect { onPageChanged(it) }
+    }
     LaunchedEffect(items.size) {
         if (items.size < 2) return@LaunchedEffect
         while (true) {

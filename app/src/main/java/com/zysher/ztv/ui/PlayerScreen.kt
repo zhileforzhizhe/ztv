@@ -126,7 +126,6 @@ import com.zysher.ztv.download.DownloadService
 import com.zysher.ztv.download.DownloadStore
 import com.zysher.ztv.ui.player.FULL_WIDTH_SEEK_MS
 import com.zysher.ztv.ui.player.clampSeekMs
-import androidx.palette.graphics.Palette
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -359,33 +358,19 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
         }
     }
 
-    // 详情区莫奈取色: 封面 Palette 取主色 → 半透明染层(深色压暗浅色减淡), 详情区背景渐变用
+    // 详情区莫奈取色: 封面提取两色(vibrant 主色 + muted/派生 次色) →
+    // 两色渐变流动染层(深色压暗浅色减淡), 详情区背景渐变用
     val monetDark = isInDarkTheme()
     val monetPic = detail.detail?.pic
     LaunchedEffect(monetPic, monetDark) {
         monetColors = null
         if (monetPic.isNullOrBlank()) return@LaunchedEffect
-        val ctx = context
-        val bmp = withContext(Dispatchers.IO) {
-            runCatching {
-                val loader = coil.Coil.imageLoader(ctx)
-                val req = coil.request.ImageRequest.Builder(ctx)
-                    .data(monetPic)
-                    .allowHardware(false)
-                    .build()
-                (loader.execute(req).drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
-            }.getOrNull()
-        } ?: return@LaunchedEffect
-        val palette = withContext(Dispatchers.Default) {
-            Palette.from(bmp).maximumColorCount(32).generate()
-        }
-        val swatch = palette.vibrantSwatch ?: palette.lightVibrantSwatch
-            ?: palette.darkVibrantSwatch ?: palette.dominantSwatch
-        val base = Color(swatch?.rgb ?: return@LaunchedEffect)
+        val (a, b) = com.zysher.ztv.ui.util.Monet.twoColors(context, monetPic)
+            ?: return@LaunchedEffect
         monetColors = if (monetDark) {
-            listOf(base.copy(alpha = 0.40f), base.copy(alpha = 0.22f), Color.Transparent)
+            listOf(Color(a).copy(alpha = 0.38f), Color(b).copy(alpha = 0.20f))
         } else {
-            listOf(base.copy(alpha = 0.20f), base.copy(alpha = 0.10f), Color.Transparent)
+            listOf(Color(a).copy(alpha = 0.18f), Color(b).copy(alpha = 0.09f))
         }
     }
 
@@ -1508,13 +1493,13 @@ private fun MonetBackdrop(
     flowSpeed: Int = 1,
     content: @Composable () -> Unit,
 ) {
-    if (colors != null) {
+    if (!colors.isNullOrEmpty()) {
         // 取色完成过渡: 封面取色就绪后染层 800ms 渐入(默认底色 → 莫奈色渐变)
         val reveal = remember { Animatable(0f) }
         LaunchedEffect(Unit) {
             reveal.animateTo(1f, tween(800))
         }
-        // 飘动周期按速度档: 低 6s / 中 3.5s / 高 2.2s(比旧版 8s 明显更快, 默认中)
+        // 飘动周期按速度档: 低 6s / 中 3.5s / 高 2.2s(默认中)
         val periodMs = when (flowSpeed) {
             0 -> 6000
             2 -> 2200
@@ -1526,16 +1511,23 @@ private fun MonetBackdrop(
             animationSpec = infiniteRepeatable(tween(periodMs, easing = LinearEasing), RepeatMode.Reverse),
             label = "monetPhase",
         ).value
+        // 两色对角流动: 渐变两端颜色随 phase 互换(对角线方向), 背景可见地流动——
+        // 比旧版"整层 alpha 呼吸"明显得多
+        val a = colors.first()
+        val b = colors.getOrElse(1) { colors.first() }
+        val cTop = androidx.compose.ui.graphics.lerp(a, b, phase)
+        val cBottom = androidx.compose.ui.graphics.lerp(b, a, phase)
+        val rTop = cTop.copy(alpha = cTop.alpha * reveal.value)
+        val rBottom = cBottom.copy(alpha = cBottom.alpha * reveal.value)
         Box(
             modifier
                 .background(base)
                 .drawBehind {
-                    val boost = 0.7f + 0.3f * phase
                     drawRect(
-                        Brush.verticalGradient(
-                            colors.map { it.copy(alpha = it.alpha * boost * reveal.value) },
-                            startY = 0f,
-                            endY = size.height,
+                        Brush.linearGradient(
+                            listOf(rTop, rBottom),
+                            start = Offset(0f, 0f),
+                            end = Offset(size.width, size.height),
                         ),
                     )
                 },

@@ -1,5 +1,7 @@
 package com.zysher.ztv.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Spacer
@@ -7,9 +9,18 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -39,6 +50,45 @@ fun HomeScreen(
     val enableBlur = LocalEnableBlur.current
     val backdrop = rememberBlurBackdrop(enableBlur)
 
+    // ---- 整页莫奈背景: 跟随当前轮播封面取色(两色渐变), 换封面平滑过渡不硬切 ----
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val monetDark = com.zysher.ztv.ui.theme.isInDarkTheme()
+    // 轮播精选片(各分区首片去重取 5)——提升到组合根, 背景取色/轮播共用
+    val heroes = remember(home.sections) {
+        home.sections.mapNotNull { it.vlist.firstOrNull() }
+            .distinctBy { it.id }
+            .take(5)
+    }
+    var heroPage by remember { mutableIntStateOf(0) }
+    // 当前轮播封面的两色(arGB); null = 无(渐隐回透明)
+    var monetPair by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    // 已取色封面缓存(轮播循环回来不重算, 弱机友好)
+    val monetCache = remember { mutableMapOf<String, Pair<Int, Int>>() }
+    LaunchedEffect(heroes, heroPage, monetDark) {
+        val pic = heroes.getOrNull(heroPage)?.pic
+        if (pic.isNullOrBlank()) {
+            monetPair = null
+            return@LaunchedEffect
+        }
+        // 深浅色无关, 缓存按 url; 深浅只影响染层 alpha(绘制时定)
+        val cached = monetCache[pic]
+        monetPair = cached ?: com.zysher.ztv.ui.util.Monet.twoColors(context, pic)?.also {
+            monetCache[pic] = it
+        }
+    }
+    // 两色各自动画过渡: 换封面 900ms 平滑渐变到下一组颜色(不硬切)
+    val (pairA, pairB) = monetPair ?: (0 to 0)
+    val topColor by animateColorAsState(
+        if (monetPair != null) Color(pairA).copy(alpha = if (monetDark) 0.32f else 0.16f)
+        else Color.Transparent,
+        tween(900),
+    )
+    val bottomColor by animateColorAsState(
+        if (monetPair != null) Color(pairB).copy(alpha = if (monetDark) 0.16f else 0.08f)
+        else Color.Transparent,
+        tween(900),
+    )
+
     Scaffold(
         topBar = {
             BlurredBar(backdrop) {
@@ -55,7 +105,18 @@ fun HomeScreen(
         PullToRefreshBox(
             isRefreshing = home.refreshing,
             onRefresh = { vm.refreshHome(pull = true) },
-            modifier = Modifier.fillMaxSize(),
+            // 整页莫奈背景: 当前轮播封面两色对角渐变, 换封面 900ms 平滑过渡
+            modifier = Modifier
+                .fillMaxSize()
+                .drawBehind {
+                    drawRect(
+                        Brush.linearGradient(
+                            listOf(topColor, bottomColor),
+                            start = Offset(0f, 0f),
+                            end = Offset(size.width, size.height),
+                        ),
+                    )
+                },
         ) {
             when {
                 home.loading -> {
@@ -74,13 +135,9 @@ fun HomeScreen(
                     contentPadding = innerPadding,
             ) {
                 // 奈飞式 Hero 轮播横幅（首页第一屏大图: 各精选分区首片轮播, 4s 自动换页）
-                val heroes = home.sections
-                    .mapNotNull { it.vlist.firstOrNull() }
-                    .distinctBy { it.id }
-                    .take(5)
                 if (heroes.isNotEmpty()) {
                     item(key = "hero") {
-                        HeroCarousel(heroes, onOpenDetail)
+                        HeroCarousel(heroes, onOpenDetail, onPageChanged = { heroPage = it })
                     }
                 }
                 // 「继续观看」断点续播区（有历史才显示，奈飞式首屏）
