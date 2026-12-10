@@ -20,17 +20,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -46,10 +41,9 @@ import com.zysher.ztv.ui.theme.ThemePrefs
 import com.zysher.ztv.ui.theme.ThemeMode
 
 /**
- * 外观设置 — 参照 FlClash ThemeView:
- * 实时预览 / 外观模式 / 纯黑 / 主题色板(含动态取色) / 色彩风格 / 文字大小
+ * 外观设置 — FlClash ThemeView 复刻:
+ * 实时预览 / 外观模式(选项行+Check) / 纯黑 / 主题色板 / 色彩风格 / 文字大小
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AppearanceScreen(vm: AppViewModel, onBack: () -> Unit) {
     val prefs by vm.themePrefs.collectAsStateWithLifecycle()
@@ -60,54 +54,59 @@ fun AppearanceScreen(vm: AppViewModel, onBack: () -> Unit) {
             .background(MaterialTheme.colorScheme.background)
             .verticalScroll(rememberScrollState()),
     ) {
-        TopAppBar(
-            title = { Text("外观", fontWeight = FontWeight.Bold) },
-            navigationIcon = {
-                androidx.compose.material3.IconButton(onClick = onBack) {
-                    Icon(Icons.Filled.ArrowBack, contentDescription = "返回")
-                }
-            },
-        )
+        FlPageHeader("外观", onBack = onBack)
 
         // ---- 实时预览 (FlClash ThemeLivePreview) ----
         ThemePreviewCard(prefs)
-        SectionSpacing()
 
-        // ---- 外观模式 ----
-        SettingCard(title = "外观模式") {
-            SingleChoiceSegmentedButtonRow(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-            ) {
-                val modes = listOf(
-                    ThemeMode.SYSTEM to "跟随系统",
-                    ThemeMode.LIGHT to "浅色",
-                    ThemeMode.DARK to "深色",
+        // ---- 外观模式 (FlClash ListItem.options: 每行一选 + Check) ----
+        FlSectionHeader("外观模式")
+        FlGroupCard {
+            val modes = listOf(
+                ThemeMode.SYSTEM to "跟随系统",
+                ThemeMode.LIGHT to "浅色",
+                ThemeMode.DARK to "深色",
+            )
+            modes.forEachIndexed { i, (mode, label) ->
+                FlItemRow(
+                    title = label,
+                    divider = i < modes.size - 1,
+                    onClick = { vm.updateTheme { it.copy(mode = mode) } },
+                    trailing = {
+                        if (prefs.mode == mode) {
+                            Icon(
+                                Icons.Filled.Check,
+                                contentDescription = null,
+                                modifier = Modifier
+                                    .padding(start = 10.dp)
+                                    .size(20.dp),
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    },
                 )
-                modes.forEachIndexed { i, (mode, label) ->
-                    SegmentedButton(
-                        selected = prefs.mode == mode,
-                        onClick = { vm.updateTheme { it.copy(mode = mode) } },
-                        shape = SegmentedButtonDefaults.itemShape(i, modes.size),
-                        label = { Text(label) },
-                    )
-                }
             }
         }
-        SectionSpacing()
 
         // ---- 纯黑模式 ----
-        SwitchCard(
-            title = "纯黑模式",
-            desc = "深色下使用纯黑背景（AMOLED 省电）",
-            checked = prefs.pureBlack,
-            onChecked = { v -> vm.updateTheme { it.copy(pureBlack = v) } },
-        )
-        SectionSpacing()
+        FlSectionHeader("纯黑模式")
+        FlGroupCard {
+            FlItemRow(
+                title = "纯黑模式",
+                subtitle = "深色下使用纯黑背景（AMOLED 省电）",
+                onClick = { vm.updateTheme { it.copy(pureBlack = !prefs.pureBlack) } },
+                trailing = {
+                    Switch(
+                        checked = prefs.pureBlack,
+                        onCheckedChange = { v -> vm.updateTheme { it.copy(pureBlack = v) } },
+                    )
+                },
+            )
+        }
 
         // ---- 主题色 ----
-        SettingCard(title = "主题色") {
+        FlSectionHeader("主题色")
+        FlGroupCard {
             val pc = prefs.primaryColor
             Text(
                 if (pc == null) "跟随系统（Material You 动态取色）"
@@ -121,30 +120,35 @@ fun AppearanceScreen(vm: AppViewModel, onBack: () -> Unit) {
                 onSelect = { c -> vm.updateTheme { it.copy(primaryColor = c) } },
             )
         }
-        SectionSpacing()
 
         // ---- 色彩风格 ----
-        SettingCard(title = "色彩风格") {
-            SingleChoiceSegmentedButtonRow(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-            ) {
-                val styles = listOf(ColorStyle.VIVID to "鲜艳", ColorStyle.SOFT to "柔和")
-                styles.forEachIndexed { i, (style, label) ->
-                    SegmentedButton(
-                        selected = prefs.colorStyle == style,
-                        onClick = { vm.updateTheme { it.copy(colorStyle = style) } },
-                        shape = SegmentedButtonDefaults.itemShape(i, styles.size),
-                        label = { Text(label) },
-                    )
-                }
+        FlSectionHeader("色彩风格")
+        FlGroupCard {
+            val styles = listOf(ColorStyle.VIVID to "鲜艳", ColorStyle.SOFT to "柔和")
+            styles.forEachIndexed { i, (style, label) ->
+                FlItemRow(
+                    title = label,
+                    divider = i < styles.size - 1,
+                    onClick = { vm.updateTheme { it.copy(colorStyle = style) } },
+                    trailing = {
+                        if (prefs.colorStyle == style) {
+                            Icon(
+                                Icons.Filled.Check,
+                                contentDescription = null,
+                                modifier = Modifier
+                                    .padding(start = 10.dp)
+                                    .size(20.dp),
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    },
+                )
             }
         }
-        SectionSpacing()
 
         // ---- 文字大小 ----
-        SettingCard(title = "文字大小") {
+        FlSectionHeader("文字大小")
+        FlGroupCard {
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -172,7 +176,9 @@ fun AppearanceScreen(vm: AppViewModel, onBack: () -> Unit) {
                     ?: "标准"),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 10.dp),
+                modifier = Modifier
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 10.dp),
             )
         }
         Spacer(Modifier.height(32.dp))
@@ -186,7 +192,7 @@ private fun ThemePreviewCard(prefs: ThemePrefs) {
         Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(26.dp))
             .background(MaterialTheme.colorScheme.surfaceContainer)
             .padding(16.dp),
     ) {
@@ -198,13 +204,17 @@ private fun ThemePreviewCard(prefs: ThemePrefs) {
                     .background(MaterialTheme.colorScheme.primary),
                 contentAlignment = Alignment.Center,
             ) {
-                Text("Z", color = MaterialTheme.colorScheme.onPrimary,
-                    fontWeight = FontWeight.Bold)
+                Text(
+                    "Z", color = MaterialTheme.colorScheme.onPrimary,
+                    fontWeight = FontWeight.Bold,
+                )
             }
             Spacer(Modifier.width(10.dp))
             Column {
-                Text("ZTV", style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold)
+                Text(
+                    "ZTV", style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                )
                 Text(
                     when {
                         prefs.primaryColor == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
@@ -240,16 +250,17 @@ private fun ThemePreviewCard(prefs: ThemePrefs) {
                     .background(MaterialTheme.colorScheme.primary),
                 contentAlignment = Alignment.Center,
             ) {
-                Text("主要按钮", style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onPrimary)
+                Text(
+                    "主要按钮", style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onPrimary,
+                )
             }
             Box(
                 Modifier
                     .height(26.dp)
                     .weight(1f)
                     .clip(RoundedCornerShape(8.dp))
-                    .border(1.dp, MaterialTheme.colorScheme.outline,
-                        RoundedCornerShape(8.dp)),
+                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(8.dp)),
                 contentAlignment = Alignment.Center,
             ) {
                 Text("次要按钮", style = MaterialTheme.typography.labelSmall)
@@ -346,58 +357,9 @@ private fun Swatch(
             }
         }
         Spacer(Modifier.height(4.dp))
-        Text(label, style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
-// ---- 通用卡片 ----
-
-@Composable
-fun SettingCard(title: String, content: @Composable () -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         Text(
-            title,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(vertical = 8.dp),
+            label, style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(MaterialTheme.colorScheme.surfaceContainer),
-        ) {
-            content()
-        }
     }
-}
-
-@Composable
-fun SwitchCard(title: String, desc: String, checked: Boolean, onChecked: (Boolean) -> Unit) {
-    SettingCard(title = title) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .clickable { onChecked(!checked) }
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text(title)
-                Text(
-                    desc,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Switch(checked = checked, onCheckedChange = onChecked)
-        }
-    }
-}
-
-@Composable
-fun SectionSpacing() {
-    Spacer(Modifier.height(16.dp))
 }
