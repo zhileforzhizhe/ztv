@@ -76,9 +76,11 @@ object ZtvPrefs {
     private val themeColorSpec = StringPref("themeColorSpec", "SPEC_2025")
 
     // ---- 效果开关 ----
-    private val enableBlur = BoolPref("enableBlur", true)
+    // 性能默认值：模糊默认关（低端设备每帧全屏模糊采样是全局卡顿主源），
+    // 想要玻璃质感去 主题设置 手动打开；悬浮底栏形状本身保留（无模糊开销）
+    private val enableBlur = BoolPref("enableBlur", false)
     private val enableFloatingBottomBar = BoolPref("enableFloatingBottomBar", true)
-    private val enableFloatingBottomBarBlur = BoolPref("enableFloatingBottomBarBlur", true)
+    private val enableFloatingBottomBarBlur = BoolPref("enableFloatingBottomBarBlur", false)
     private val enableNavigationBadge = BoolPref("enableNavigationBadge", true)
     private val enablePredictiveBack = BoolPref("enablePredictiveBack", true)
     private val enableSwipeDismiss = BoolPref("enableSwipeDismiss", true)

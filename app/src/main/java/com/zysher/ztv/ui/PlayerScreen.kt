@@ -41,11 +41,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.itemsIndexed as itemsIndexedList
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -97,6 +99,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import com.zysher.ztv.AppViewModel
 import com.zysher.ztv.data.Episode
+import com.zysher.ztv.data.VodDetail
 import com.zysher.ztv.download.DownloadService
 import com.zysher.ztv.download.DownloadStore
 import com.zysher.ztv.ui.player.DOUBLE_TAP_BACKWARD_MS
@@ -160,6 +163,8 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
     var vvValue by remember { mutableStateOf(0.5f) }
     var showSpeedSheet by remember { mutableStateOf(false) }
     var showEpSheet by remember { mutableStateOf(false) }
+    var speedBoost by remember { mutableStateOf(false) } // 长按 3x 倍速畅看中 (B 站交互)
+    var infoExpanded by remember { mutableStateOf(false) } // 简介展开
 
     // 下载/复制：本集真实直链在 PlayState.Ready
     val clipboard = LocalClipboardManager.current
@@ -306,7 +311,16 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
         Box(
             Modifier
                 .fillMaxWidth()
-                .then(if (landscape) Modifier.fillMaxSize() else Modifier.aspectRatio(16f / 9f)),
+                .then(
+                    if (landscape) {
+                        Modifier.fillMaxSize()
+                    } else {
+                        // 竖屏: 画面从状态栏下开始（状态栏叠在上方黑区上，不再压住视频）
+                        Modifier
+                            .aspectRatio(16f / 9f)
+                            .statusBarsPadding()
+                    },
+                ),
         ) {
             when (val st = s.state) {
                 is AppViewModel.PlayState.Resolving -> {
@@ -370,7 +384,7 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                         modifier = Modifier.fillMaxSize(),
                     )
 
-                    // 手势层: 单击显隐 / 双击 ±10s / 拖动 (横滑快进, 左亮度右音量)
+                    // 手势层: 单击显隐 / 双击 ±10s / 长按 3x 倍速 / 拖动 (横滑快进, 左亮度右音量)
                     Box(
                         Modifier
                             .matchParentSize()
@@ -394,6 +408,24 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                                             }
                                             DoubleTapZone.PAUSE -> {
                                                 if (player.isPlaying) player.pause() else player.play()
+                                            }
+                                        }
+                                    },
+                                    onLongPress = {
+                                        // B 站长按 3x 倍速畅看，松开恢复
+                                        if (!speedBoost) {
+                                            speedBoost = true
+                                            player.setPlaybackSpeed(3f)
+                                        }
+                                    },
+                                    onPress = {
+                                        try {
+                                            tryAwaitRelease()
+                                        } finally {
+                                            // 手势取消/释放都要恢复原速，防 3x 卡死
+                                            if (speedBoost) {
+                                                speedBoost = false
+                                                player.setPlaybackSpeed(speed)
                                             }
                                         }
                                     },
@@ -503,6 +535,19 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                                 modifier = Modifier.size(42.dp),
                                 tint = Color.White,
                             )
+                        }
+                    }
+
+                    // 长按 3x 倍速畅看提示 (B 站交互)
+                    if (speedBoost) {
+                        Box(
+                            Modifier
+                                .align(Alignment.Center)
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(Color.Black.copy(alpha = 0.55f))
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                        ) {
+                            Text("3.0x 倍速畅看中", color = Color.White, fontSize = 13.sp)
                         }
                     }
 
@@ -708,30 +753,80 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
             }
         }
 
-        // ---- 竖屏: 线路 + 选集 ----
+        // ---- 竖屏: 详情信息卡 + 线路 + 选集（奈飞式播放详情页） ----
         if (!landscape) {
-            Column(
+            LazyColumn(
                 Modifier
                     .fillMaxWidth()
                     .weight(1f)
                     .background(MaterialTheme.colorScheme.background),
             ) {
+                // 视频信息卡: 片名 + 元信息 + 简介可展开
+                item(key = "info") {
+                    VodInfoCard(detail.detail, s, infoExpanded) { infoExpanded = !infoExpanded }
+                }
+
+                // 线路
                 val sources = detail.detail?.sources.orEmpty()
                 if (sources.size > 1) {
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        items(sources.size) { i ->
-                            FilterChip(
-                                selected = i == s.sourceIndex,
-                                onClick = { vm.switchSource(i) },
-                                label = { Text(sources[i].name.ifBlank { "线路${i + 1}" }) },
-                            )
+                    item(key = "sources") {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            items(sources.size) { i ->
+                                FilterChip(
+                                    selected = i == s.sourceIndex,
+                                    onClick = { vm.switchSource(i) },
+                                    label = { Text(sources[i].name.ifBlank { "线路${i + 1}" }) },
+                                )
+                            }
                         }
                     }
                 }
-                EpisodePanel(vm, s)
+
+                // 选集标题
+                item(key = "eptitle") {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "选集",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            "${s.episodes.size} 集",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                // 选集网格: 按行 chunked（行级回收，单集影片也紧凑无大片空白）
+                itemsIndexedList(
+                    s.episodes.chunked(4),
+                    key = { rowIdx, _ -> "eprow$rowIdx" },
+                ) { rowIdx, row ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        row.forEachIndexed { colIdx, ep ->
+                            Box(Modifier.weight(1f)) {
+                                EpisodeCell(vm, s, rowIdx * 4 + colIdx, ep)
+                            }
+                        }
+                        repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+                item(key = "bottom") { Spacer(Modifier.height(28.dp)) }
             }
         }
     }
@@ -1008,53 +1103,59 @@ private fun EpisodeSheet(
     }
 }
 
-/** 选集面板: 4 列小卡片, 当前集高亮, 自动滚到当前集 */
+/** 视频信息卡：片名 + 元信息 + 简介可展开（奈飞式详情头部） */
 @Composable
-private fun EpisodePanel(vm: AppViewModel, s: AppViewModel.Session) {
-    val gridState = rememberLazyGridState()
-    LaunchedEffect(s.index) {
-        runCatching { gridState.animateScrollToItem(s.index) }
-    }
+private fun VodInfoCard(
+    d: VodDetail?,
+    s: AppViewModel.Session,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+) {
     Column(
         Modifier
             .fillMaxWidth()
-            .padding(top = 2.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
     ) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+        Text(
+            d?.name ?: s.vodName,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+        )
+        val meta = listOfNotNull(
+            d?.remarks?.takeIf { it.isNotBlank() },
+            d?.year?.takeIf { it.isNotBlank() },
+            d?.area?.takeIf { it.isNotBlank() },
+            d?.lang?.takeIf { it.isNotBlank() },
+            d?.klass?.takeIf { it.isNotBlank() },
+        ).joinToString(" · ")
+        if (meta.isNotEmpty()) {
+            Spacer(Modifier.height(4.dp))
             Text(
-                "选集",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-            )
-            Spacer(Modifier.width(6.dp))
-            Text(
-                "${s.episodes.size} 集",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.weight(1f))
-            Text(
-                s.source.name.ifBlank { "线路${s.sourceIndex + 1}" },
+                meta,
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(4),
-            state = gridState,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            itemsIndexed(s.episodes) { i, ep ->
-                EpisodeCell(vm, s, i, ep)
-            }
+        val blurb = d?.blurb?.takeIf { it.isNotBlank() }
+            ?: d?.content?.takeIf { it.isNotBlank() }
+        if (!blurb.isNullOrEmpty()) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                blurb,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = if (expanded) 14 else 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.clickable(onClick = onToggle),
+            )
+            Text(
+                if (expanded) "收起" else "展开",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .padding(top = 2.dp)
+                    .clickable(onClick = onToggle),
+            )
         }
     }
 }

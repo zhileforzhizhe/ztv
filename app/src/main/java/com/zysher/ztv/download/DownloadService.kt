@@ -168,10 +168,20 @@ class DownloadService : Service() {
     // ---------- 下载核心 ----------
 
     private fun downloadRecord(rec: DownloadStore.Record): String {
-        return if (rec.url.substringBefore('?').endsWith(".m3u8", true)) {
+        // URL 判断不可靠（带 query）：显式 .m3u8 或 Content-Type 兜底嗅探
+        if (rec.url.substringBefore('#').substringBefore('?')
+                .contains(".m3u8", ignoreCase = true)
+        ) {
+            return downloadHls(rec)
+        }
+        // 直链：先开连接嗅探 Content-Type，实为 m3u8 则转 HLS（防伪装/无后缀）
+        val conn = open(rec.url, rec.headers)
+        val mime = conn.contentType ?: ""
+        return if (mime.contains("mpegurl", ignoreCase = true)) {
+            conn.disconnect()
             downloadHls(rec)
         } else {
-            downloadDirect(rec)
+            downloadDirect(rec, conn)
         }
     }
 
@@ -198,13 +208,13 @@ class DownloadService : Service() {
             if (segs.initUrl != null) {
                 val init = segs.initUrl!!
                 val bytes = fetchWithRetry(init, rec.headers)
-                out.write(segs.initKey?.let { decrypt(bytes, it) } ?: bytes)
+                out.write(segs.initKey?.let { decrypt(bytes, it, rec.headers) } ?: bytes)
                 out.flush()
             }
             for ((i, seg) in segs.segments.withIndex()) {
                 if (isCancelled(rec.id)) throw IOException("已取消")
                 val bytes = fetchWithRetry(seg.url, rec.headers)
-                val plain = seg.key?.let { decrypt(bytes, it) } ?: bytes
+                val plain = seg.key?.let { decrypt(bytes, it, rec.headers) } ?: bytes
                 out.write(plain)
                 out.flush()
                 DownloadStore.update(rec.id) { it.copy(total = segs.segments.size.toLong(), done = (i + 1).toLong()) }
@@ -221,9 +231,8 @@ class DownloadService : Service() {
         }
     }
 
-    /** 直链文件流式下载 */
-    private fun downloadDirect(rec: DownloadStore.Record): String {
-        val conn = open(rec.url, rec.headers)
+    /** 直链文件流式下载（连接已在 downloadRecord 打开并嗅探过类型） */
+    private fun downloadDirect(rec: DownloadStore.Record, conn: HttpURLConnection): String {
         val total = conn.contentLength.toLong().coerceAtLeast(0L)
         val mime = conn.contentType?.substringBefore(';')?.trim().takeIf { !it.isNullOrBlank() }
         val name = sanitize(rec.title + "_" + rec.sub)
@@ -355,10 +364,10 @@ class DownloadService : Service() {
         return Playlist(segments, initUrl, initKey, fmp4)
     }
 
-    /** AES-128-CBC 解密（NoPadding，分片按 16 字节块） */
-    private fun decrypt(data: ByteArray, key: AesKey): ByteArray {
+    /** AES-128-CBC 解密（NoPadding，分片按 16 字节块）；key 请求带上源站 headers（防盗链） */
+    private fun decrypt(data: ByteArray, key: AesKey, headers: Map<String, String>): ByteArray {
         val keyBytes = keyCache.getOrPut(key.keyUrl) {
-            fetch(key.keyUrl, emptyMap())
+            fetch(key.keyUrl, headers)
         }
         val ivBytes = ByteArray(16)
         val hex = (key.ivHex ?: "").padStart(32, '0').take(32)

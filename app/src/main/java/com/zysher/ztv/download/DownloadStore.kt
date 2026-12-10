@@ -106,13 +106,10 @@ object DownloadStore {
         return true
     }
 
-    /** 取队首的待处理记录（QUEUED / FAILED 重试），无则 null */
+    /** 取队首的排队记录（仅 QUEUED；FAILED 由用户在下载页手动「重试」归队，防失败死循环） */
     fun pollNext(): Record? {
         val list = _records.value
-        val next = list.lastOrNull { it.status == Status.QUEUED }
-            ?: list.lastOrNull { it.status == Status.FAILED }
-            ?: return null
-        return next
+        return list.lastOrNull { it.status == Status.QUEUED }
     }
 
     fun update(id: String, transform: (Record) -> Record) {

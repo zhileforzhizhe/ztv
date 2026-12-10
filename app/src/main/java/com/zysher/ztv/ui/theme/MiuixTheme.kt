@@ -2,8 +2,12 @@ package com.zysher.ztv.ui.theme
 
 import android.app.Activity
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -17,6 +21,52 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.ThemeColorSpec
 import top.yukonga.miuix.kmp.theme.ThemeController
 import top.yukonga.miuix.kmp.theme.ThemePaletteStyle
+
+/**
+ * miuix 色板 → M3 ColorScheme 桥接。
+ * ZTV 大量存量 M3 组件（FilterChip/Button/Text 颜色等），不桥接会用 M3
+ * baseline 紫且深色模式下文字变黑（M3 默认浅色方案）。
+ */
+@Composable
+private fun miuixToM3(dark: Boolean): ColorScheme {
+    val c = MiuixTheme.colorScheme
+    val base = if (dark) darkColorScheme() else lightColorScheme()
+    return base.copy(
+        primary = c.primary,
+        onPrimary = c.onPrimary,
+        primaryContainer = c.primaryContainer,
+        onPrimaryContainer = c.onPrimaryContainer,
+        secondary = c.secondary,
+        onSecondary = c.onSecondary,
+        secondaryContainer = c.secondaryContainer,
+        onSecondaryContainer = c.onSecondaryContainer,
+        tertiary = c.secondary,
+        tertiaryContainer = c.tertiaryContainer,
+        onTertiaryContainer = c.onTertiaryContainer,
+        background = c.background,
+        onBackground = c.onBackground,
+        surface = c.surface,
+        onSurface = c.onSurface,
+        surfaceVariant = c.surfaceVariant,
+        onSurfaceVariant = c.onBackgroundVariant,
+        surfaceContainer = c.surfaceContainer,
+        surfaceContainerHigh = c.surfaceContainerHigh,
+        surfaceContainerHighest = c.surfaceContainerHighest,
+        // onSurfaceContainer* 为 M3 派生属性（取 onSurface），桥接 onSurface 即可
+        surfaceContainerLow = c.surfaceContainer,
+        surfaceContainerLowest = c.surface,
+        surfaceDim = c.surface,
+        surfaceBright = c.surfaceContainerHigh,
+        surfaceTint = c.primary,
+        outline = c.outline,
+        outlineVariant = c.dividerLine,
+        error = c.error,
+        onError = c.onError,
+        errorContainer = c.errorContainer,
+        onErrorContainer = c.onErrorContainer,
+        scrim = c.windowDimming,
+    )
+}
 
 /** KernelSU MiuixKernelSUTheme 同款（去掉 WebUI 的 MonetColorsProvider） */
 @Composable
@@ -79,7 +129,10 @@ fun MiuixKernelSUTheme(
             CompositionLocalProvider(
                 LocalContentColor provides MiuixTheme.colorScheme.onBackground,
             ) {
-                content()
+                // M3 桥接：所有存量 M3 组件跟随 miuix 主题色板（修紫色/深色文字黑）
+                MaterialTheme(colorScheme = miuixToM3(darkTheme)) {
+                    content()
+                }
             }
         }
     )

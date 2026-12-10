@@ -76,17 +76,16 @@ fun PosterCard(item: VideoItem, modifier: Modifier = Modifier, onClick: (VideoIt
             if (item.remarks.isNotBlank()) {
                 Box(
                     Modifier
-                        .align(Alignment.BottomStart)
-                        .fillMaxWidth()
-                        .background(
-                            MaterialTheme.colorScheme.scrim.copy(alpha = 0.55f),
-                        )
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                        .align(Alignment.TopEnd)
+                        .padding(5.dp)
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(Color.Black.copy(alpha = 0.55f))
+                        .padding(horizontal = 5.dp, vertical = 2.dp),
                 ) {
                     Text(
                         item.remarks,
                         color = Color.White,
-                        fontSize = 10.sp,
+                        fontSize = 9.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
