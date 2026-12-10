@@ -23,11 +23,7 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -37,14 +33,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.zysher.ztv.data.VideoItem
 import com.zysher.ztv.ui.AppearanceScreen
 import com.zysher.ztv.ui.CategoryScreen
+import com.zysher.ztv.ui.FlDock
+import com.zysher.ztv.ui.FlDockItem
 import com.zysher.ztv.ui.HomeScreen
 import com.zysher.ztv.ui.PlayerScreen
 import com.zysher.ztv.ui.RankScreen
@@ -78,8 +74,6 @@ fun AppRoot() {
     }
 }
 
-private data class Tab(val label: String, val icon: @Composable () -> Unit)
-
 /** 预测性返回手势进度驱动的右滑 + 微缩修饰 */
 private fun Modifier.predictiveSlide(backProgress: Float): Modifier = graphicsLayer {
     translationX = backProgress * size.width * 0.65f
@@ -104,10 +98,10 @@ fun ZtvApp(vm: AppViewModel) {
     LaunchedEffect(session) { if (session != null) lastSession = session }
 
     val tabs = listOf(
-        Tab("首页") { Icon(Icons.Filled.Home, contentDescription = null) },
-        Tab("分类") { Icon(Icons.Filled.List, contentDescription = null) },
-        Tab("搜索") { Icon(Icons.Filled.Search, contentDescription = null) },
-        Tab("榜单") { Icon(Icons.Filled.Star, contentDescription = null) },
+        FlDockItem("首页", Icons.Filled.Home),
+        FlDockItem("分类", Icons.Filled.List),
+        FlDockItem("搜索", Icons.Filled.Search),
+        FlDockItem("榜单", Icons.Filled.Star),
     )
 
     // 点开视频 → 直接播放 (线路/集数在播放器内切换)
@@ -176,27 +170,19 @@ fun ZtvApp(vm: AppViewModel) {
             }
         }
 
-        // ---- 底部导航 (半透明悬浮, 内容从下方透出; 不用 RenderEffect 真模糊,
-        //      规避部分 ROM/GPU 原生渲染崩溃) ----
+        // ---- 浮动液态玻璃 Dock (FlClash NavigationDock 复刻: 药丸形 + 滑动透镜,
+        //      半透明近似玻璃, 不用 RenderEffect 真模糊规避部分 ROM/GPU 原生崩溃) ----
         AnimatedVisibility(
             visible = !overlaysOpen,
             modifier = Modifier.align(Alignment.BottomCenter),
             enter = slideInVertically(tween(280)) { it } + fadeIn(tween(280)),
             exit = slideOutVertically(tween(220)) { it } + fadeOut(tween(220)),
         ) {
-            NavigationBar(
-                containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-                tonalElevation = 0.dp,
-            ) {
-                tabs.forEachIndexed { i, t ->
-                    NavigationBarItem(
-                        selected = tab == i,
-                        onClick = { tab = i },
-                        icon = t.icon,
-                        label = { Text(t.label) },
-                    )
-                }
-            }
+            FlDock(
+                items = tabs,
+                selected = tab,
+                onSelect = { tab = it },
+            )
         }
 
         // ---- 设置 (右滑入, 预测性返回右滑出) ----
