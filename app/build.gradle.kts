@@ -5,7 +5,13 @@ plugins {
 
 android {
     namespace = "com.zysher.ztv"
-    compileSdk = 37
+    // miuix 0.9.5-rc05 AAR 以 android-37.2 编译, 需 minor API level (KSU 同款 DSL)
+    compileSdk {
+        version =
+            release(37) {
+                minorApiLevel = 2
+            }
+    }
 
     defaultConfig {
         applicationId = "com.zysher.ztv"
