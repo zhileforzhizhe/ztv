@@ -219,13 +219,16 @@ private fun FxRow(
 }
 
 /**
- * 读取 EQ 元数据：播放器实时会话优先，无播放器时临时挂全局混音
- * （session 0，需 MODIFY_AUDIO_SETTINGS 权限）读后立即释放。
+ * 读取 EQ 元数据（无播放器时的兜底）：临时 MediaPlayer 拿真实音频会话
+ * 挂 EQ 读取（v5.4.1——v5.4.0 挂全局混音 session 0，部分 OEM 设备即使
+ * 有 MODIFY_AUDIO_SETTINGS 权限也拒绝，直接抛异常导致面板误报
+ * 「当前设备不支持均衡器」；MediaPlayer 会话任何设备都行）。
  */
 private fun readEqMeta(): AudioFx.EqMeta? {
-    AudioFx.eqMeta?.let { return it }
+    AudioFx.eqMeta.value?.let { return it }
     return runCatching {
-        val eq = android.media.audiofx.Equalizer(0, 0)
+        val mp = android.media.MediaPlayer()
+        val eq = android.media.audiofx.Equalizer(0, mp.audioSessionId)
         val bands = eq.numberOfBands.toInt()
         val meta = if (bands <= 0) null else AudioFx.EqMeta(
             bands = bands,
@@ -234,28 +237,39 @@ private fun readEqMeta(): AudioFx.EqMeta? {
             freqs = (0 until bands).map { eq.getCenterFreq(it.toShort()).toInt() },
             presetNames = (0 until eq.numberOfPresets).map { eq.getPresetName(it.toShort()) },
         )
-        eq.release()
+        runCatching { eq.release() }
+        runCatching { mp.release() }
         meta
     }.getOrNull()
 }
 
 /**
- * 应用设备系统预设并回读电平：临时 EQ usePreset 后 getBandLevel 逐段
- * 回读（预设即一组段电平，跨会话等价），落盘后播放器 EQ 自动应用。
+ * 应用设备系统预设并回读电平（v5.4.1 同样走 MediaPlayer 会话）：
+ * usePreset 后 getBandLevel 逐段回读（预设即一组段电平，跨会话等价），
+ * 落盘后播放器 EQ 经 prefs 观察自动应用。
  */
 private fun presetLevels(presetIndex: Int, bands: Int): List<Int>? = runCatching {
-    val eq = android.media.audiofx.Equalizer(0, 0)
+    val mp = android.media.MediaPlayer()
+    val eq = android.media.audiofx.Equalizer(0, mp.audioSessionId)
     eq.usePreset(presetIndex.toShort())
     val levels = (0 until bands).map { eq.getBandLevel(it.toShort()).toInt() }
-    eq.release()
+    runCatching { eq.release() }
+    runCatching { mp.release() }
     levels
 }.getOrNull()
 
 @Composable
 private fun EqualizerBands() {
-    // 元数据：面板组合时读一次（eqOn 开关/弹层每次打开都会重组）
-    val meta = remember { readEqMeta() }
-    // 电平必须观察 Flow——选预设/重置后滑条要跟着走（v5.3.0 remember 一次性快照是 bug）
+    // 播放器实时元数据：响应式跟随 EQ 挂载/释放（v5.4.1——v5.4.0 remember
+    // 一次性快照，打开面板时 EQ 未挂载就永远显示「不支持」）
+    val liveMeta by AudioFx.eqMeta.collectAsState()
+    // 无播放器兜底：MediaPlayer 会话临时读取（组合后异步读一次）
+    var fallbackMeta by remember { androidx.compose.runtime.mutableStateOf<AudioFx.EqMeta?>(null) }
+    androidx.compose.runtime.LaunchedEffect(liveMeta) {
+        if (liveMeta == null) fallbackMeta = readEqMeta()
+    }
+    val meta = liveMeta ?: fallbackMeta
+    // 电平必须观察 Flow——选预设/重置后滑条要跟着走
     val levelsRaw by ZtvPrefs.eqBandLevelsFlow.collectAsState()
     val currentPreset by ZtvPrefs.eqPresetFlow.collectAsState()
     if (meta == null || meta.bands <= 0) {
