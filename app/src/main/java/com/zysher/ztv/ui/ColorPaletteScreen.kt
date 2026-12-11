@@ -73,6 +73,9 @@ import com.zysher.ztv.ui.theme.ColorMode
 import com.zysher.ztv.ui.theme.LocalEnableBlur
 import com.zysher.ztv.ui.theme.keyColorOptions
 import com.zysher.ztv.ui.util.BlurredBar
+import com.zysher.ztv.ui.util.monetActive
+import com.zysher.ztv.ui.util.monetBarTint
+import com.zysher.ztv.ui.util.monetGradient
 import com.zysher.ztv.ui.util.rememberBlurBackdrop
 import com.zysher.ztv.ui.util.setEnableOnBackInvokedCallback
 import kotlinx.coroutines.launch
@@ -109,7 +112,14 @@ fun ColorPaletteScreen(
     val enableBlurState = LocalEnableBlur.current
     val backdrop = rememberBlurBackdrop(enableBlurState)
     val blurActive = backdrop != null
-    val barColor = if (blurActive) Color.Transparent else colorScheme.surface
+    // v5.0.3: 全页莫奈渐变背景 + 顶栏跟随背景着色
+    val monetOn = monetActive()
+    val barTint = monetBarTint()
+    val barColor = when {
+        blurActive -> Color.Transparent
+        monetOn -> barTint
+        else -> colorScheme.surface
+    }
     val scope = rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current
 
@@ -145,7 +155,7 @@ fun ColorPaletteScreen(
 
     Scaffold(
         topBar = {
-            BlurredBar(backdrop) {
+            BlurredBar(backdrop, tint = if (monetOn) barTint else null) {
                 TopAppBar(
                     color = barColor,
                     title = "主题设置",
@@ -177,6 +187,7 @@ fun ColorPaletteScreen(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxHeight()
+                    .monetGradient()
                     .scrollEndHaptic()
                     .overScrollVertical()
                     .nestedScroll(scrollBehavior.nestedScrollConnection)

@@ -257,6 +257,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _search.update { it.copy(history = emptyList()) }
     }
 
+    /** 删除单条搜索历史（v5.0.3 搜索历史管理页） */
+    fun removeSearchHistory(q: String) {
+        val cur = loadHistory().toMutableList()
+        if (!cur.remove(q)) return
+        val arr = org.json.JSONArray()
+        cur.forEach { arr.put(it) }
+        prefs.edit().putString("history", arr.toString()).apply()
+        _search.update { it.copy(history = cur) }
+    }
+
     private fun loadHistory(): List<String> = runCatching {
         val arr = JSONArray(prefs.getString("history", "[]"))
         (0 until arr.length()).map { arr.getString(it) }

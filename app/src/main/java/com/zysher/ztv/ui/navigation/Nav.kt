@@ -36,6 +36,14 @@ sealed interface Route : NavKey {
     /** 声音设置（设置页入口，声道偏好/播放器音量/静音） */
     @Serializable
     data object Audio : Route
+
+    /** 应用信息（设置页「当前版本/包名」点入，扭曲波过渡进/出，v5.0.3） */
+    @Serializable
+    data object About : Route
+
+    /** 搜索历史管理（搜索页/设置页入口：单条删除 + 全部清空，v5.0.3） */
+    @Serializable
+    data object SearchHistory : Route
 }
 
 /**

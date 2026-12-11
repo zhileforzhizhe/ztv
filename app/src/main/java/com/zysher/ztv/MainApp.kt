@@ -96,9 +96,15 @@ fun MainScreen(
         drawContent()
     }
 
+    val context = androidx.compose.ui.platform.LocalContext.current
     val settledPage = pagerState.settledPage
     LaunchedEffect(settledPage) {
         onPageChanged(settledPage)
+        // v5.0.3: 滑离搜索页(第 2 页)时收起输入法——搜索框常驻组合焦点不释放,
+        // 不主动收起的话切到别的页/后台回来 IME 会莫名弹出
+        if (settledPage != 2) {
+            com.zysher.ztv.ui.util.ImeUtil.hide(context)
+        }
     }
 
     val currentPage = pagerState.currentPage

@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -18,6 +19,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -30,12 +32,19 @@ import androidx.compose.ui.unit.dp
 import com.zysher.ztv.AppViewModel
 import com.zysher.ztv.ZtvPrefs
 import com.zysher.ztv.download.DownloadStore
+import com.zysher.ztv.ui.fx.LocalWaveTransition
+import com.zysher.ztv.ui.fx.WavePalette
 import com.zysher.ztv.ui.navigation.LocalNavigator
 import com.zysher.ztv.ui.navigation.Route
 import com.zysher.ztv.ui.theme.ColorMode
 import com.zysher.ztv.ui.theme.LocalEnableBlur
+import com.zysher.ztv.ui.theme.isInDarkTheme
 import com.zysher.ztv.ui.util.BlurredBar
+import com.zysher.ztv.ui.util.monetActive
+import com.zysher.ztv.ui.util.monetBarTint
+import com.zysher.ztv.ui.util.monetGradient
 import com.zysher.ztv.ui.util.rememberBlurBackdrop
+import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
@@ -59,7 +68,30 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
     val scrollBehavior = MiuixScrollBehavior()
     val enableBlur = LocalEnableBlur.current
     val backdrop = rememberBlurBackdrop(enableBlur)
-    val barColor = if (backdrop != null) Color.Transparent else MiuixTheme.colorScheme.surface
+    // v5.0.3: 全页莫奈渐变背景 + 顶栏跟随背景着色
+    val monetOn = monetActive()
+    val barTint = monetBarTint()
+    val barColor = when {
+        backdrop != null -> Color.Transparent
+        monetOn -> barTint
+        else -> MiuixTheme.colorScheme.surface
+    }
+    // v5.0.3: 扭曲波过渡 —— 「当前版本/包名」点进应用信息页(dsh-go 同款波浪过场)
+    val wave = LocalWaveTransition.current
+    val waveScope = rememberCoroutineScope()
+    val waveDark = isInDarkTheme()
+    val wavePrimary = MiuixTheme.colorScheme.primary
+    val wavePalette = remember(waveDark, wavePrimary) {
+        WavePalette.from(wavePrimary, waveDark)
+    }
+    fun openAbout() {
+        val activity = context as? android.app.Activity
+        if (activity != null) {
+            waveScope.launch { wave.enter(activity, wavePalette) { navigator.push(Route.About) } }
+        } else {
+            navigator.push(Route.About)
+        }
+    }
 
     val mode = ColorMode.fromValue(themeMode)
     val themeSummary = when {
@@ -90,7 +122,7 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
 
     Scaffold(
         topBar = {
-            BlurredBar(backdrop) {
+            BlurredBar(backdrop, tint = if (monetOn) barTint else null) {
                 TopAppBar(
                     color = barColor,
                     title = "设置",
@@ -102,7 +134,8 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
     ) { innerPadding ->
         LazyColumn(
             Modifier
-                .fillMaxWidth()
+                .fillMaxSize()
+                .monetGradient()
                 .scrollEndHaptic()
                 .overScrollVertical()
                 .nestedScroll(scrollBehavior.nestedScrollConnection)
@@ -119,6 +152,30 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
                         summary = themeSummary,
                         onClick = { navigator.push(Route.ColorPalette) },
                     )
+                    // 首页轮播图高斯模糊强度(v5.0.3): 0-30dp 滑杆实时调, 0=关闭, 默认 8
+                    val heroBlur by ZtvPrefs.heroBlurFlow.collectAsState()
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .padding(top = 4.dp, bottom = 2.dp),
+                    ) {
+                        Text(
+                            "轮播图模糊",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            "首页轮播封面的毛玻璃效果（0 为关闭）",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onBackgroundVariant,
+                        )
+                        androidx.compose.material3.Slider(
+                            value = heroBlur,
+                            onValueChange = { ZtvPrefs.setHeroBlur(it) },
+                            valueRange = 0f..30f,
+                        )
+                    }
                 }
 
                 // ---- 播放 ----
@@ -139,9 +196,9 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
                         onClick = { navigator.push(Route.Audio) },
                     )
                     ArrowPreference(
-                        title = "清除搜索历史",
-                        summary = "${search.history.size} 条记录",
-                        onClick = vm::clearHistory,
+                        title = "搜索历史",
+                        summary = "${search.history.size} 条记录 · 支持单条删除",
+                        onClick = { navigator.push(Route.SearchHistory) },
                     )
                     // 详情背景飘动速度: 低/中/高三档(飘动常开, 默认中)
                     Column(
@@ -191,6 +248,7 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
                     ArrowPreference(
                         title = "当前版本",
                         summary = "v" + com.zysher.ztv.BuildConfig.VERSION_NAME,
+                        onClick = { openAbout() },
                     )
                     ArrowPreference(
                         title = "个人主页",
@@ -209,6 +267,7 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
                     ArrowPreference(
                         title = "包名",
                         summary = context.packageName,
+                        onClick = { openAbout() },
                     )
                 }
 

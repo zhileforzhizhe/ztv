@@ -1,8 +1,10 @@
 package com.zysher.ztv.ui.util
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.background
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import top.yukonga.miuix.kmp.blur.BlendColorEntry
 import top.yukonga.miuix.kmp.blur.BlurColors
@@ -27,6 +29,8 @@ fun rememberBlurBackdrop(enableBlur: Boolean): LayerBackdrop? {
 fun BlurredBar(
     backdrop: LayerBackdrop?,
     blurActive: Boolean = true,
+    /** v5.0.3: 顶栏跟随莫奈背景着色——玻璃模糊层上再叠一层主色，顶栏随背景渐变 */
+    tint: Color? = null,
     content: @Composable () -> Unit,
 ) {
     Box(
@@ -45,6 +49,10 @@ fun BlurredBar(
             Modifier
         },
     ) {
+        // 玻璃上叠莫奈主色（半透明）：玻璃质感保留，颜色跟随背景渐变
+        if (tint != null && blurActive && backdrop != null) {
+            Box(Modifier.matchParentSize().background(tint))
+        }
         content()
     }
 }

@@ -37,6 +37,9 @@ import androidx.compose.ui.unit.dp
 import com.zysher.ztv.download.DownloadStore
 import com.zysher.ztv.ui.theme.LocalEnableBlur
 import com.zysher.ztv.ui.util.BlurredBar
+import com.zysher.ztv.ui.util.monetActive
+import com.zysher.ztv.ui.util.monetBarTint
+import com.zysher.ztv.ui.util.monetGradient
 import com.zysher.ztv.ui.util.rememberBlurBackdrop
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
@@ -59,11 +62,18 @@ fun DownloadsScreen(onBack: () -> Unit) {
     val scrollBehavior = MiuixScrollBehavior()
     val enableBlur = LocalEnableBlur.current
     val backdrop = rememberBlurBackdrop(enableBlur)
-    val barColor = if (backdrop != null) Color.Transparent else MiuixTheme.colorScheme.surface
+    // v5.0.3: 全页莫奈渐变背景 + 顶栏跟随背景着色
+    val monetOn = monetActive()
+    val barTint = monetBarTint()
+    val barColor = when {
+        backdrop != null -> Color.Transparent
+        monetOn -> barTint
+        else -> MiuixTheme.colorScheme.surface
+    }
 
     Scaffold(
         topBar = {
-            BlurredBar(backdrop) {
+            BlurredBar(backdrop, tint = if (monetOn) barTint else null) {
                 TopAppBar(
                     color = barColor,
                     title = "下载管理",
@@ -82,7 +92,7 @@ fun DownloadsScreen(onBack: () -> Unit) {
         popupHost = { },
     ) { innerPadding ->
         if (records.isEmpty()) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxSize().monetGradient(), contentAlignment = Alignment.Center) {
                 Text("暂无下载记录", style = MaterialTheme.typography.bodyMedium)
             }
             return@Scaffold
@@ -90,6 +100,7 @@ fun DownloadsScreen(onBack: () -> Unit) {
         LazyColumn(
             Modifier
                 .fillMaxSize()
+                .monetGradient()
                 .padding(horizontal = 12.dp),
             contentPadding = innerPadding,
         ) {

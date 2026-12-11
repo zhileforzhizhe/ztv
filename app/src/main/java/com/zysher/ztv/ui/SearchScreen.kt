@@ -41,6 +41,9 @@ import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import com.zysher.ztv.ui.theme.LocalEnableBlur
 import com.zysher.ztv.ui.util.BlurredBar
+import com.zysher.ztv.ui.util.monetActive
+import com.zysher.ztv.ui.util.monetBarTint
+import com.zysher.ztv.ui.util.monetGradient
 import com.zysher.ztv.ui.util.rememberBlurBackdrop
 import top.yukonga.miuix.kmp.basic.TopAppBar
 
@@ -57,13 +60,21 @@ fun SearchScreen(
     val scrollBehavior = MiuixScrollBehavior()
     val enableBlur = LocalEnableBlur.current
     val backdrop = rememberBlurBackdrop(enableBlur)
+    val navigator = com.zysher.ztv.ui.navigation.LocalNavigator.current
+    // v5.0.3: 全页莫奈渐变背景 + 顶栏跟随背景着色
+    val monetOn = com.zysher.ztv.ui.util.monetActive()
+    val barTint = com.zysher.ztv.ui.util.monetBarTint()
+    val barColor = when {
+        backdrop != null -> androidx.compose.ui.graphics.Color.Transparent
+        monetOn -> barTint
+        else -> top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.surface
+    }
 
     Scaffold(
         topBar = {
-            BlurredBar(backdrop) {
+            BlurredBar(backdrop, tint = if (monetOn) barTint else null) {
                 TopAppBar(
-                    color = if (backdrop != null) androidx.compose.ui.graphics.Color.Transparent
-                    else top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.surface,
+                    color = barColor,
                     title = "搜索",
                     scrollBehavior = scrollBehavior,
                 )
@@ -71,6 +82,11 @@ fun SearchScreen(
         },
         popupHost = { },
     ) { innerPadding ->
+        Box(
+            Modifier
+                .fillMaxSize()
+                .monetGradient(),
+        ) {
         Column(
             Modifier
                 .fillMaxSize()
@@ -98,7 +114,7 @@ fun SearchScreen(
                 keyboardActions = KeyboardActions(onSearch = { vm.search(query) }),
             )
 
-            // 搜索历史
+            // 搜索历史（v5.0.3: 不再一键清除——点「管理」进搜索历史页, 单条/全部删除可选）
             if (ui.submitted == null && ui.history.isNotEmpty()) {
                 Row(
                     Modifier
@@ -125,7 +141,9 @@ fun SearchScreen(
                             )
                         }
                     }
-                    TextButton(onClick = vm::clearHistory) { Text("清除") }
+                    TextButton(onClick = {
+                        navigator.push(com.zysher.ztv.ui.navigation.Route.SearchHistory)
+                    }) { Text("管理") }
                 }
             }
 
@@ -145,6 +163,7 @@ fun SearchScreen(
                     )
                 }
             }
+        }
         }
     }
 }

@@ -46,6 +46,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -175,7 +176,7 @@ fun VideoGrid(
  * 渐变尾部渐隐到页面底色，与下方列表无缝衔接（奈飞首页招牌排版）。
  */
 @Composable
-fun HeroBanner(item: VideoItem, onPlay: (VideoItem) -> Unit) {
+fun HeroBanner(item: VideoItem, onPlay: (VideoItem) -> Unit, blurDp: Float = 0f) {
     Box(
         Modifier
             .fillMaxWidth()
@@ -189,7 +190,10 @@ fun HeroBanner(item: VideoItem, onPlay: (VideoItem) -> Unit) {
             model = item.pic,
             contentDescription = item.name,
             contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize(),
+            // v5.0.3: 轮播封面高斯模糊(强度设置页可调 0-30, 0=关; API<31 自动 no-op)
+            modifier = Modifier
+                .fillMaxSize()
+                .then(if (blurDp > 0.01f) Modifier.blur(blurDp.dp) else Modifier),
         )
         // 双层渐变: 底部压黑保文字可读 + 尾部渐隐到页面底色
         Box(
@@ -528,14 +532,16 @@ fun ShimmerGrid() {
 }
 
 /**
- * 奈飞式 Hero 轮播横幅: 精选片 4s 自动轮播, 可手动滑动打断, 右下指示点跟随。
- * onPageChanged: 当前页变化上报(首页整页莫奈背景跟随当前轮播封面取色)。
+ * 奈飞式 Hero 轮播横幅: 精选片 6s 自动轮播(v5.0.3 减速, 原 4s), 可手动滑动打断,
+ * 右下指示点跟随。onPageChanged: 当前页变化上报(首页整页莫奈背景跟随当前轮播封面取色)。
+ * blurDp: 封面高斯模糊半径 dp(v5.0.3, 0=关闭; API<31 自动 no-op)。
  */
 @Composable
 fun HeroCarousel(
     items: List<VideoItem>,
     onOpenDetail: (VideoItem) -> Unit,
     onPageChanged: (Int) -> Unit = {},
+    blurDp: Float = 0f,
 ) {
     val pagerState = rememberPagerState { items.size }
     LaunchedEffect(pagerState) {
@@ -544,7 +550,7 @@ fun HeroCarousel(
     LaunchedEffect(items.size) {
         if (items.size < 2) return@LaunchedEffect
         while (true) {
-            kotlinx.coroutines.delay(4000)
+            kotlinx.coroutines.delay(6000)
             if (!pagerState.isScrollInProgress) {
                 runCatching {
                     pagerState.animateScrollToPage((pagerState.currentPage + 1) % items.size)
@@ -554,7 +560,7 @@ fun HeroCarousel(
     }
     Box {
         HorizontalPager(state = pagerState) { page ->
-            HeroBanner(items[page], onOpenDetail)
+            HeroBanner(items[page], onOpenDetail, blurDp)
         }
         if (items.size > 1) {
             Row(

@@ -209,6 +209,22 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
         mutableStateOf(false)
     } // 竖屏比例视频(如 9:16)的竖屏全屏
 
+    // ---- 双指缩放(v5.0.3): 状态提升出 View 工厂, Compose 侧「复位缩放」直接调 ----
+    // 竖屏禁止放大(只横屏允许); 任意方向捏合; 放大后单指/双指任意方向平移; 一键复位
+    val zoomedState = remember { mutableStateOf(false) }
+    val zoomScaleState = remember { mutableStateOf(1f) }
+    val zoomCtl = remember {
+        ZoomController().apply {
+            onChanged = { s, z -> zoomScaleState.value = s; zoomedState.value = z }
+        }
+    }
+    val zoomed by zoomedState
+    val zoomScaleVal by zoomScaleState
+    val resetZoom = {
+        com.zysher.ztv.ui.util.Haptics.tap()
+        zoomCtl.reset()
+    }
+
     // 下载/复制：本集真实直链在 PlayState.Ready
     val clipboard = LocalClipboardManager.current
     val notifPermLauncher = rememberLauncherForActivityResult(
@@ -272,6 +288,12 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                 screenBrightness = android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
             }
         }
+    }
+
+    // v5.0.3: 进播放页收起输入法——搜索页输入框焦点常驻, 后台切回播放页
+    // 时窗口复焦会自动弹 IME, 这里进页兜底收一次
+    LaunchedEffect(Unit) {
+        com.zysher.ztv.ui.util.ImeUtil.hide(context)
     }
 
     val fullscreen = landscape || portraitFull
@@ -643,16 +665,9 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                         setShutterBackgroundColor(android.graphics.Color.BLACK)
                         this.player = player
 
-                        // 双指缩放画面 (1x-4x), 缩回 1x 自动复位; 换集时画面区重建自动回 1x
-                        var zoomScale = 1f
-                        var zoomOffX = 0f
-                        var zoomOffY = 0f
-                        fun applyZoom() {
-                            scaleX = zoomScale
-                            scaleY = zoomScale
-                            translationX = zoomOffX
-                            translationY = zoomOffY
-                        }
+                        // 双指缩放画面 (1x-4x): v5.0.3 状态提升到 zoomCtl(Compose 侧
+                        // 复位按钮/缩放指示共用), 工厂重建(换集/旋转)时 attach 重置回 1x
+                        zoomCtl.attach(this)
 
                         var touchStartX = 0f
                         var touchStartY = 0f
@@ -660,6 +675,10 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                         var axisLocked = false
                         var multiTouch = false
                         var seekStartPositionMs = 0L
+                        // v5.0.3: 已放大时的单指平移轨迹
+                        var panTracking = false
+                        var lastPanX = 0f
+                        var lastPanY = 0f
                         val touchSlop =
                             android.view.ViewConfiguration.get(ctx).scaledTouchSlop.toFloat()
 
@@ -696,12 +715,17 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                             ctx,
                             object : android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
                                 override fun onScale(detector: android.view.ScaleGestureDetector): Boolean {
-                                    zoomScale = (zoomScale * detector.scaleFactor).coerceIn(1f, 4f)
-                                    if (zoomScale <= 1.001f) {
-                                        zoomOffX = 0f
-                                        zoomOffY = 0f
+                                    // v5.0.3: 竖屏禁止放大画面, 只有横屏才行
+                                    if (resources.configuration.orientation !=
+                                        android.content.res.Configuration.ORIENTATION_LANDSCAPE
+                                    ) return false
+                                    // 捏合(任意方向)驱动缩放; 缩回 1x 自动复位居中
+                                    zoomCtl.scale = (zoomCtl.scale * detector.scaleFactor).coerceIn(1f, 4f)
+                                    if (zoomCtl.scale <= 1.001f) {
+                                        zoomCtl.offX = 0f
+                                        zoomCtl.offY = 0f
                                     }
-                                    applyZoom()
+                                    zoomCtl.apply()
                                     return true
                                 }
                             },
@@ -718,6 +742,7 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                                 android.view.MotionEvent.ACTION_DOWN -> {
                                     multiTouch = false
                                     hasFocus = false
+                                    panTracking = false
                                     touchStartX = ev.x
                                     touchStartY = ev.y
                                     isHorizontalSeek = false
@@ -728,26 +753,42 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                                     multiTouch = true
                                     isHorizontalSeek = false
                                     scrubbing = false
+                                    panTracking = false
                                 }
 
                                 android.view.MotionEvent.ACTION_MOVE -> {
-                                    if (multiTouch) {
-                                        // 双指平移画面 (缩放 >1x 时, 跟随双指中点)
-                                        if (ev.pointerCount >= 2 && zoomScale > 1f) {
+                                    if (multiTouch && ev.pointerCount >= 2) {
+                                        // 双指平移画面 (缩放 >1x 时, 跟随双指中点, 任意方向)
+                                        if (zoomCtl.scale > 1f) {
                                             val fx = (ev.getX(0) + ev.getX(1)) / 2f
                                             val fy = (ev.getY(0) + ev.getY(1)) / 2f
                                             if (hasFocus) {
-                                                val maxX = (zoomScale - 1f) * width / 2f
-                                                val maxY = (zoomScale - 1f) * height / 2f
-                                                zoomOffX = (zoomOffX + fx - lastFocusX).coerceIn(-maxX, maxX)
-                                                zoomOffY = (zoomOffY + fy - lastFocusY).coerceIn(-maxY, maxY)
-                                                applyZoom()
+                                                val maxX = (zoomCtl.scale - 1f) * width / 2f
+                                                val maxY = (zoomCtl.scale - 1f) * height / 2f
+                                                zoomCtl.offX = (zoomCtl.offX + fx - lastFocusX).coerceIn(-maxX, maxX)
+                                                zoomCtl.offY = (zoomCtl.offY + fy - lastFocusY).coerceIn(-maxY, maxY)
+                                                zoomCtl.apply()
                                             }
                                             lastFocusX = fx
                                             lastFocusY = fy
                                             hasFocus = true
                                         }
-                                    } else {
+                                    } else if (zoomCtl.scale > 1.01f) {
+                                        // v5.0.3: 已放大时单指拖动平移画面(任意方向, 含双指抬剩一指)
+                                        if (speedBoost) return@setOnTouchListener true
+                                        if (!panTracking) {
+                                            panTracking = true
+                                            lastPanX = ev.x
+                                            lastPanY = ev.y
+                                        }
+                                        val maxX = (zoomCtl.scale - 1f) * width / 2f
+                                        val maxY = (zoomCtl.scale - 1f) * height / 2f
+                                        zoomCtl.offX = (zoomCtl.offX + ev.x - lastPanX).coerceIn(-maxX, maxX)
+                                        zoomCtl.offY = (zoomCtl.offY + ev.y - lastPanY).coerceIn(-maxY, maxY)
+                                        lastPanX = ev.x
+                                        lastPanY = ev.y
+                                        zoomCtl.apply()
+                                    } else if (!multiTouch) {
                                         // 倍速畅看中忽略拖动 (bilibili-pure 同款)
                                         if (speedBoost) return@setOnTouchListener true
                                         val dx = ev.x - touchStartX
@@ -793,6 +834,7 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                                     isHorizontalSeek = false
                                     multiTouch = false
                                     hasFocus = false
+                                    panTracking = false
                                 }
                             }
                             true
@@ -942,15 +984,20 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                             ),
                         ),
                 ) {
+                    // v5.0.3: 投屏中进度条直接控电视(拖动 Seek 电视), 不投屏控本机
                     BiliProgress(
-                        positionMs = positionMs,
-                        durationMs = durationMs,
-                        bufferedMs = bufferedMs,
+                        positionMs = if (cast.active) cast.posSec * 1000 else positionMs,
+                        durationMs = if (cast.active) cast.durSec * 1000 else durationMs,
+                        bufferedMs = if (cast.active) 0L else bufferedMs,
                         onScrubStart = { barScrubbing = true },
                         onScrubMove = { barScrubPos = it },
                         onScrubEnd = { pos ->
                             barScrubbing = false
-                            player.seekTo(pos)
+                            if (cast.active) {
+                                com.zysher.ztv.dlna.DlnaCast.seek(pos / 1000)
+                            } else {
+                                player.seekTo(pos)
+                            }
                         },
                     )
                     Row(
@@ -962,17 +1009,32 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                     ) {
                         IconButton(onClick = {
                             com.zysher.ztv.ui.util.Haptics.tap()
-                            if (player.isPlaying) player.pause() else player.play()
+                            when {
+                                // v5.0.3: 投屏中播放/暂停控电视
+                                cast.active ->
+                                    if (cast.playing) {
+                                        com.zysher.ztv.dlna.DlnaCast.pause()
+                                    } else {
+                                        com.zysher.ztv.dlna.DlnaCast.resume()
+                                    }
+                                player.isPlaying -> player.pause()
+                                else -> player.play()
+                            }
                         }) {
                             Icon(
-                                if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                when {
+                                    cast.active -> if (cast.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow
+                                    isPlaying -> Icons.Filled.Pause
+                                    else -> Icons.Filled.PlayArrow
+                                },
                                 contentDescription = if (isPlaying) "暂停" else "播放",
                                 tint = Color.White,
                                 modifier = Modifier.size(26.dp),
                             )
                         }
                         Text(
-                            "${fmtTime(if (barScrubbing) barScrubPos else positionMs)} / ${fmtTime(durationMs)}",
+                            "${fmtTime(if (barScrubbing) barScrubPos else (if (cast.active) cast.posSec * 1000 else positionMs))} / " +
+                                "${fmtTime(if (cast.active) cast.durSec * 1000 else durationMs)}",
                             color = Color.White.copy(alpha = 0.95f),
                             fontSize = 12.sp,
                             maxLines = 1,
@@ -980,7 +1042,10 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                             style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
                         )
                         Spacer(Modifier.weight(1f))
-                        BiliTextBtn(if (speed != 1f) "${speed}x" else "倍速") { showSpeedSheet = true }
+                        // v5.0.3: 投屏中倍速由电视自己决定, 本机倍速按钮隐藏
+                        if (!cast.active) {
+                            BiliTextBtn(if (speed != 1f) "${speed}x" else "倍速") { showSpeedSheet = true }
+                        }
                         BiliTextBtn("选集") {
                             if (fullscreen) showEpSheet = true
                             else {
@@ -1005,15 +1070,44 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                 }
             }
 
+            // v5.0.3: 画面放大时常驻「复位缩放」胶囊(控制层隐藏也可见, 一键回 1x 居中)
+            if (zoomed && !inPip) {
+                Row(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 52.dp, end = 12.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.Black.copy(alpha = 0.45f))
+                        .clickable { resetZoom() }
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "复位",
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        "%.1fx".format(zoomScaleVal),
+                        color = Color.White.copy(alpha = 0.8f),
+                        fontSize = 12.sp,
+                    )
+                }
+            }
+
             // 控制层隐藏时: 底部 2dp 粉色细进度条 (LQR bottom_progressbar 同款, 官方细节)
-            if (!controllerVisible && durationMs > 0) {
+            if (!controllerVisible && (if (cast.active) cast.durSec > 0 else durationMs > 0)) {
                 Canvas(
                     Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .height(2.dp),
                 ) {
-                    val f = (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
+                    val pos = if (cast.active) cast.posSec * 1000 else positionMs
+                    val dur = if (cast.active) cast.durSec * 1000 else durationMs
+                    val f = if (dur > 0) (pos.toFloat() / dur).coerceIn(0f, 1f) else 0f
                     val h = 1.5.dp.toPx()
                     drawRect(Color.White.copy(alpha = 0.25f), size = Size(size.width, h))
                     drawRect(BiliPink, size = Size(size.width * f, h))
@@ -1825,6 +1919,47 @@ private fun BiliProgress(
                     .padding(horizontal = 8.dp, vertical = 3.dp),
             )
         }
+    }
+}
+
+/**
+ * 双指缩放状态机(v5.0.3)：scale/off 状态提升出 View 工厂，
+ * Compose 侧「复位缩放」按钮与缩放指示直接读写。
+ * attach() 在画面区重建(换集/旋转)时重置回 1x 居中。
+ */
+private class ZoomController {
+    var scale = 1f
+    var offX = 0f
+    var offY = 0f
+    var view: android.view.View? = null
+
+    /** (当前缩放倍数, 是否处于放大态)——Compose 状态写入回调 */
+    var onChanged: (Float, Boolean) -> Unit = { _, _ -> }
+
+    fun attach(v: android.view.View) {
+        view = v
+        scale = 1f
+        offX = 0f
+        offY = 0f
+        apply()
+    }
+
+    fun apply() {
+        view?.let { v ->
+            v.scaleX = scale
+            v.scaleY = scale
+            v.translationX = offX
+            v.translationY = offY
+        }
+        onChanged(scale, scale > 1.01f)
+    }
+
+    /** 一键复位：回 1x 居中 */
+    fun reset() {
+        scale = 1f
+        offX = 0f
+        offY = 0f
+        apply()
     }
 }
 

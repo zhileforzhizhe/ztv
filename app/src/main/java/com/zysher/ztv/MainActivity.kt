@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -31,8 +32,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.Density
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.Coil
@@ -40,12 +44,17 @@ import coil.ImageLoader
 import com.materialkolor.PaletteStyle
 import com.materialkolor.dynamiccolor.ColorSpec
 import com.zysher.ztv.download.DownloadStore
+import com.zysher.ztv.ui.AboutScreen
 import com.zysher.ztv.ui.AudioSettingsScreen
 import com.zysher.ztv.ui.ColorPaletteScreen
 import com.zysher.ztv.ui.DownloadsScreen
 import com.zysher.ztv.ui.HistoryScreen
 import com.zysher.ztv.ui.PlayerScreen
+import com.zysher.ztv.ui.SearchHistoryScreen
 import com.zysher.ztv.ui.SplashScreen
+import com.zysher.ztv.ui.fx.LocalWaveTransition
+import com.zysher.ztv.ui.fx.WaveTransitionController
+import com.zysher.ztv.ui.fx.WaveTransitionOverlay
 import com.zysher.ztv.ui.navigation.LocalNavigator
 import com.zysher.ztv.ui.navigation.Route
 import com.zysher.ztv.ui.navigation.rememberNavigator
@@ -57,6 +66,7 @@ import com.zysher.ztv.ui.theme.LocalEnableBlur
 import com.zysher.ztv.ui.theme.LocalEnableFloatingBottomBar
 import com.zysher.ztv.ui.theme.LocalEnableFloatingBottomBarBlur
 import com.zysher.ztv.ui.theme.LocalEnableNavigationBadge
+import com.zysher.ztv.ui.util.ImeUtil
 import com.zysher.ztv.ui.util.setEnableOnBackInvokedCallback
 import top.yukonga.miuix.kmp.nav.core.NavDisplay
 import top.yukonga.miuix.kmp.nav.core.NavDisplayEffects
@@ -218,6 +228,22 @@ private fun App(snapshot: ZtvPrefs.Snapshot) {
 
     val navigator = rememberNavigator(Route.Main)
 
+    // v5.0.3: 扭曲波过渡控制器（设置 → 应用信息 进/出波浪过场, dsh-go 同款）
+    val waveController = remember { WaveTransitionController() }
+
+    // v5.0.3: 修「后台切回播放页/主页偶发弹输入法」——
+    // 搜索框在主 pager 里常驻组合, 焦点不释放; Activity 退后台再回前台时
+    // 窗口复焦, 系统为「仍聚焦的输入框」自动恢复软键盘(即使当前页面没有输入框)。
+    // ON_STOP(退后台)收起输入法, 回前台不会再弹。
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) ImeUtil.hide(context)
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     CompositionLocalProvider(
         LocalDensity provides density,
         LocalColorMode provides appSettings.colorMode.value,
@@ -226,6 +252,7 @@ private fun App(snapshot: ZtvPrefs.Snapshot) {
         LocalEnableFloatingBottomBarBlur provides enableFloatingBottomBarBlur,
         LocalEnableNavigationBadge provides enableNavigationBadge,
         LocalNavigator provides navigator,
+        LocalWaveTransition provides waveController,
     ) {
         KernelSUTheme(appSettings = appSettings) {
             // 深浅色切换时同步系统栏图标颜色
@@ -332,9 +359,18 @@ private fun App(snapshot: ZtvPrefs.Snapshot) {
                         entry<Route.History>(swipeDismiss = swipeDismiss) {
                             HistoryScreen(vm, onBack = { navigator.pop() })
                         }
+                        // v5.0.3: 应用信息(扭曲波进/出, 返回键走波) —— 右滑预测返回关掉防绕过波
+                        entry<Route.About>(swipeDismiss = NavSwipeDirection.None) {
+                            AboutScreen(onBack = { navigator.pop() })
+                        }
+                        entry<Route.SearchHistory>(swipeDismiss = swipeDismiss) {
+                            SearchHistoryScreen(vm, onBack = { navigator.pop() })
+                        }
                     }
                 }
                 }
+                // v5.0.3: 扭曲波过渡悬浮层（盖在整个 NavDisplay 之上, 播完自动摘除）
+                WaveTransitionOverlay(waveController)
                 // 启动遮罩覆盖层：state 离开 Splash 时以 300ms 渐隐淡出（反应快不拖沓）
                 AnimatedVisibility(
                     visible = !splashOut,

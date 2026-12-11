@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -25,6 +26,9 @@ import androidx.compose.ui.unit.dp
 import com.zysher.ztv.ZtvPrefs
 import com.zysher.ztv.ui.theme.LocalEnableBlur
 import com.zysher.ztv.ui.util.BlurredBar
+import com.zysher.ztv.ui.util.monetActive
+import com.zysher.ztv.ui.util.monetBarTint
+import com.zysher.ztv.ui.util.monetGradient
 import com.zysher.ztv.ui.util.rememberBlurBackdrop
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
@@ -48,14 +52,20 @@ fun AudioSettingsScreen(onBack: () -> Unit) {
     val muted by ZtvPrefs.audioMutedFlow.collectAsState()
     val scrollBehavior = MiuixScrollBehavior()
     val backdrop = rememberBlurBackdrop(LocalEnableBlur.current)
-    val barColor = if (backdrop != null) androidx.compose.ui.graphics.Color.Transparent
-    else MiuixTheme.colorScheme.surface
+    // v5.0.3: 全页莫奈渐变背景 + 顶栏跟随背景着色
+    val monetOn = monetActive()
+    val barTint = monetBarTint()
+    val barColor = when {
+        backdrop != null -> androidx.compose.ui.graphics.Color.Transparent
+        monetOn -> barTint
+        else -> MiuixTheme.colorScheme.surface
+    }
     // 滑条本地拖动值(松手落盘, 拖动中不写 prefs)
     var sliderPos by remember(volume) { mutableFloatStateOf(volume) }
 
     Scaffold(
         topBar = {
-            BlurredBar(backdrop) {
+            BlurredBar(backdrop, tint = if (monetOn) barTint else null) {
                 TopAppBar(
                     color = barColor,
                     title = "声音设置",
@@ -81,7 +91,8 @@ fun AudioSettingsScreen(onBack: () -> Unit) {
     ) { innerPadding ->
         LazyColumn(
             Modifier
-                .fillMaxWidth()
+                .fillMaxSize()
+                .monetGradient()
                 .scrollEndHaptic()
                 .overScrollVertical()
                 .nestedScroll(scrollBehavior.nestedScrollConnection)

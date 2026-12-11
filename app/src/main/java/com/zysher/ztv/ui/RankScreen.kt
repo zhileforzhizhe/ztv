@@ -26,6 +26,9 @@ import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import com.zysher.ztv.ui.theme.LocalEnableBlur
 import com.zysher.ztv.ui.util.BlurredBar
+import com.zysher.ztv.ui.util.monetActive
+import com.zysher.ztv.ui.util.monetBarTint
+import com.zysher.ztv.ui.util.monetGradient
 import com.zysher.ztv.ui.util.rememberBlurBackdrop
 import top.yukonga.miuix.kmp.basic.TopAppBar
 
@@ -41,13 +44,20 @@ fun RankScreen(
     val scrollBehavior = MiuixScrollBehavior()
     val enableBlur = LocalEnableBlur.current
     val backdrop = rememberBlurBackdrop(enableBlur)
+    // v5.0.3: 全页莫奈渐变背景 + 顶栏跟随背景着色
+    val monetOn = monetActive()
+    val barTint = monetBarTint()
+    val barColor = when {
+        backdrop != null -> androidx.compose.ui.graphics.Color.Transparent
+        monetOn -> barTint
+        else -> top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.surface
+    }
 
     Scaffold(
         topBar = {
-            BlurredBar(backdrop) {
+            BlurredBar(backdrop, tint = if (monetOn) barTint else null) {
                 TopAppBar(
-                    color = if (backdrop != null) androidx.compose.ui.graphics.Color.Transparent
-                    else top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.surface,
+                    color = barColor,
                     title = "榜单",
                     scrollBehavior = scrollBehavior,
                 )
@@ -58,6 +68,7 @@ fun RankScreen(
         Column(
             Modifier
                 .fillMaxSize()
+                .monetGradient()
                 .padding(top = innerPadding.calculateTopPadding())
                 .nestedScroll(scrollBehavior.nestedScrollConnection),
         ) {

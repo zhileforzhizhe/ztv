@@ -40,6 +40,9 @@ import com.zysher.ztv.ui.navigation.LocalNavigator
 import com.zysher.ztv.ui.navigation.Route
 import com.zysher.ztv.ui.theme.LocalEnableBlur
 import com.zysher.ztv.ui.util.BlurredBar
+import com.zysher.ztv.ui.util.monetActive
+import com.zysher.ztv.ui.util.monetBarTint
+import com.zysher.ztv.ui.util.monetGradient
 import com.zysher.ztv.ui.util.rememberBlurBackdrop
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
@@ -71,11 +74,18 @@ fun HistoryScreen(vm: AppViewModel, onBack: () -> Unit) {
     val scrollBehavior = MiuixScrollBehavior()
     val enableBlur = LocalEnableBlur.current
     val backdrop = rememberBlurBackdrop(enableBlur)
-    val barColor = if (backdrop != null) Color.Transparent else MiuixTheme.colorScheme.surface
+    // v5.0.3: 全页莫奈渐变背景 + 顶栏跟随背景着色
+    val monetOn = monetActive()
+    val barTint = monetBarTint()
+    val barColor = when {
+        backdrop != null -> Color.Transparent
+        monetOn -> barTint
+        else -> MiuixTheme.colorScheme.surface
+    }
 
     Scaffold(
         topBar = {
-            BlurredBar(backdrop) {
+            BlurredBar(backdrop, tint = if (monetOn) barTint else null) {
                 TopAppBar(
                     color = barColor,
                     title = "播放历史",
@@ -96,7 +106,7 @@ fun HistoryScreen(vm: AppViewModel, onBack: () -> Unit) {
         popupHost = { },
     ) { innerPadding ->
         if (entries.isEmpty()) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxSize().monetGradient(), contentAlignment = Alignment.Center) {
                 Text("暂无播放记录", style = MaterialTheme.typography.bodyMedium)
             }
             return@Scaffold
@@ -104,6 +114,7 @@ fun HistoryScreen(vm: AppViewModel, onBack: () -> Unit) {
         LazyColumn(
             Modifier
                 .fillMaxSize()
+                .monetGradient()
                 .padding(horizontal = 12.dp),
             contentPadding = innerPadding,
         ) {
