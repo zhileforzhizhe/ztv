@@ -253,7 +253,7 @@ private fun App(snapshot: ZtvPrefs.Snapshot) {
 
             // 启动遮罩: 首页数据加载完成(封面/文字就绪)即提前渐隐撤场;
             // 二次启动有磁盘缓存几乎秒出; 数据未就绪最长 2s 兜底退出(不干等网络);
-            // 最短展示 250ms 防闪; 淡出 300ms 渐隐
+            // 最短展示 400ms 防闪 + 给 ZTV 逐字动画留时间; 淡出 300ms 渐隐
             var state by remember { mutableStateOf<AppState>(AppState.Splash) }
             // 遮罩淡出与主内容出现两阶段分离: 先让首页在遮罩下完成首帧组合渲染,
             // 稳定后遮罩才开始淡出——修"退出遮罩时卡"(同帧既组合首页又淡出, 掉帧)
@@ -268,7 +268,7 @@ private fun App(snapshot: ZtvPrefs.Snapshot) {
                 // 数据就绪后再给首屏 100ms 渲染时间（封面/文字上屏）
                 kotlinx.coroutines.delay(100)
                 val elapsed = System.currentTimeMillis() - startAt
-                if (elapsed < 250) kotlinx.coroutines.delay(250 - elapsed)
+                if (elapsed < 400) kotlinx.coroutines.delay(400 - elapsed)
                 // 阶段1: 主内容开始组合(遮罩仍全屏盖住, 吸收首帧组合开销)
                 state = AppState.Main
                 // 阶段2: 等首页首帧上屏稳定, 遮罩才淡出(只做 alpha 变化, 丝滑)

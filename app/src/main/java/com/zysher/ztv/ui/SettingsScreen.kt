@@ -7,9 +7,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -17,6 +19,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -58,10 +61,6 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
     val backdrop = rememberBlurBackdrop(enableBlur)
     val barColor = if (backdrop != null) Color.Transparent else MiuixTheme.colorScheme.surface
 
-    fun versionName(): String = runCatching {
-        context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "?"
-    }.getOrDefault("?")
-
     val mode = ColorMode.fromValue(themeMode)
     val themeSummary = when {
         mode.isSystem -> "跟随系统"
@@ -85,6 +84,9 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
     val flowSpeed by ZtvPrefs.monetFlowSpeedFlow.collectAsState()
     var showThreadDialog by remember { mutableStateOf(false) }
     var threadInput by remember { mutableStateOf("16") }
+    // v5.0.2 手动选线路: 读当前活线(容灾切换后可能与手动选择不同, 如实展示)
+    var showLineDialog by remember { mutableStateOf(false) }
+    var lineSel by remember { mutableStateOf(com.zysher.ztv.net.Protocol.currentLine()) }
 
     Scaffold(
         topBar = {
@@ -180,7 +182,7 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
                     }
                 }
 
-                // ---- 关于 (v5.0) ----
+                // ---- 关于 (v5.0.2: 只保留个人站, 不透露任何项目信息) ----
                 Card(
                     modifier = Modifier
                         .padding(top = 12.dp)
@@ -188,31 +190,39 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
                 ) {
                     ArrowPreference(
                         title = "当前版本",
-                        summary = "v" + com.zysher.ztv.BuildConfig.VERSION_NAME + " · 点击查看更新日志",
+                        summary = "v" + com.zysher.ztv.BuildConfig.VERSION_NAME,
+                    )
+                    ArrowPreference(
+                        title = "个人主页",
+                        summary = "zhileforzhizhe.github.io",
                         onClick = {
                             runCatching {
                                 context.startActivity(
                                     android.content.Intent(
                                         android.content.Intent.ACTION_VIEW,
-                                        android.net.Uri.parse("https://github.com/zhileforzhizhe/ztv/releases"),
+                                        android.net.Uri.parse("https://zhileforzhizhe.github.io"),
                                     ),
                                 )
                             }
                         },
                     )
                     ArrowPreference(
-                        title = "项目主页",
-                        summary = "GitHub · zhileforzhizhe/ztv",
-                        onClick = {
-                            runCatching {
-                                context.startActivity(
-                                    android.content.Intent(
-                                        android.content.Intent.ACTION_VIEW,
-                                        android.net.Uri.parse("https://github.com/zhileforzhizhe/ztv"),
-                                    ),
-                                )
-                            }
-                        },
+                        title = "包名",
+                        summary = context.packageName,
+                    )
+                }
+
+                // ---- 网络 (v5.0.2: 手动选线路, 自动容灾保留) ----
+                Card(
+                    modifier = Modifier
+                        .padding(top = 12.dp)
+                        .fillMaxWidth(),
+                ) {
+                    ArrowPreference(
+                        title = "线路选择",
+                        summary = "当前使用线路 ${lineSel + 1} · " +
+                            com.zysher.ztv.net.Protocol.lineLabel(lineSel),
+                        onClick = { showLineDialog = true },
                     )
                 }
 
@@ -234,22 +244,6 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
                             threadInput = threads.toString()
                             showThreadDialog = true
                         },
-                    )
-                }
-
-                // ---- 关于 ----
-                Card(
-                    modifier = Modifier
-                        .padding(top = 12.dp)
-                        .fillMaxWidth(),
-                ) {
-                    ArrowPreference(
-                        title = "版本",
-                        summary = versionName(),
-                    )
-                    ArrowPreference(
-                        title = "包名",
-                        summary = context.packageName,
                     )
                 }
 
@@ -315,6 +309,50 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
                     Text("取消")
                 }
             },
+        )
+    }
+
+    // 线路选择对话框（v5.0.2: 三选一, 点选即切换并关闭）
+    if (showLineDialog) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showLineDialog = false },
+            title = { Text("线路选择", style = MaterialTheme.typography.titleMedium) },
+            text = {
+                Column {
+                    (0 until com.zysher.ztv.net.Protocol.lineCount()).forEach { i ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    com.zysher.ztv.ui.util.Haptics.tap()
+                                    com.zysher.ztv.net.Protocol.selectLine(i)
+                                    lineSel = i
+                                    showLineDialog = false
+                                }
+                                .padding(vertical = 10.dp),
+                        ) {
+                            RadioButton(selected = i == lineSel, onClick = null)
+                            Column {
+                                Text("线路 ${i + 1}", style = MaterialTheme.typography.bodyLarge)
+                                Text(
+                                    com.zysher.ztv.net.Protocol.lineLabel(i),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        "选择后立即生效。线路故障时仍会自动切换到可用线路，恢复后切回。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
+            confirmButton = {},
         )
     }
 }

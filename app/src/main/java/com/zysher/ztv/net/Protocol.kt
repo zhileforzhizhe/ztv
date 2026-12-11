@@ -60,6 +60,20 @@ object Protocol {
         throw last ?: java.io.IOException("全部 API 线路不可用")
     }
 
+    // ---- 手动选线路（v5.0.2 设置页）----
+    /** 当前实际使用的线路下标（可能已被容灾自动切换） */
+    fun currentLine(): Int = activeBase
+
+    fun lineCount(): Int = API_BASES.size
+
+    fun lineLabel(idx: Int): String =
+        API_BASES[idx.coerceIn(0, API_BASES.lastIndex)].removePrefix("http://")
+
+    /** 手动切换线路: 立即生效并持久化; 该线故障时自动容灾仍会轮转 */
+    fun selectLine(idx: Int) {
+        activeBase = idx.coerceIn(0, API_BASES.lastIndex)
+    }
+
     // App 内置 RSA-1024 私钥（解解析接口响应; /Ao 引导同钥）
     private val N_HEX =
         "ef689ac8becacedf9811f7c357740dfbd1010963d302c1d412375ec6fd5928aee2511cd4c7be5ee6e7cd3c5a40f0816e7b995117ab46b3bdf359fd1a1b109037169ad5be5f59a90a594e5adf1b6e75b028fb07a9e9911719dc0d613f7749c0f72ad99fa9cb572fc9ec327771526522cf5b34b02ba84891f0a56b01fd4f3522d7"
