@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 单色主题图标(API 33+ Material You 主题色渲染): 只留播放三角(渐变圆底会被拍成色块) -->
+<!-- 单色主题图标(API 33+ Material You 主题色渲染): 只留 ZTV 字标笔画
+     (红色底由系统单色化处理拍平, 字标轮廓即可) -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
@@ -7,10 +8,9 @@
     android:viewportHeight="108">
 
     <path
-        android:fillColor="#FFFFFF"
         android:strokeColor="#FFFFFF"
-        android:strokeWidth="7"
-        android:strokeLineJoin="round"
+        android:strokeWidth="5"
         android:strokeLineCap="round"
-        android:pathData="M44,36 L44,72 L75,54 Z" />
+        android:strokeLineJoin="round"
+        android:pathData="M29,42 H45 L29,66 H45 M50,42 H62 M56,42 V66 M66,42 L72,66 L78,42" />
 </vector>

@@ -29,7 +29,6 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
@@ -46,14 +45,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -126,7 +129,7 @@ fun PosterCard(item: VideoItem, modifier: Modifier = Modifier, onClick: (VideoIt
             color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onBackground,
             style = MaterialTheme.typography.bodyMedium,
             fontSize = 13.sp,
-            fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+            fontWeight = FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = 2.dp),
@@ -174,9 +177,10 @@ fun VideoGrid(
 /**
  * 奈飞式 Hero 横幅: 大图 + 渐变遮罩 + 大标题 + 播放按钮。
  * 渐变尾部渐隐到页面底色，与下方列表无缝衔接（奈飞首页招牌排版）。
+ * v5.0.4: 标题升一档 headlineMedium（奈飞招牌大字）；封面模糊已移除。
  */
 @Composable
-fun HeroBanner(item: VideoItem, onPlay: (VideoItem) -> Unit, blurDp: Float = 0f) {
+fun HeroBanner(item: VideoItem, onPlay: (VideoItem) -> Unit) {
     Box(
         Modifier
             .fillMaxWidth()
@@ -190,10 +194,7 @@ fun HeroBanner(item: VideoItem, onPlay: (VideoItem) -> Unit, blurDp: Float = 0f)
             model = item.pic,
             contentDescription = item.name,
             contentScale = ContentScale.Crop,
-            // v5.0.3: 轮播封面高斯模糊(强度设置页可调 0-30, 0=关; API<31 自动 no-op)
-            modifier = Modifier
-                .fillMaxSize()
-                .then(if (blurDp > 0.01f) Modifier.blur(blurDp.dp) else Modifier),
+            modifier = Modifier.fillMaxSize(),
         )
         // 双层渐变: 底部压黑保文字可读 + 尾部渐隐到页面底色
         Box(
@@ -216,8 +217,8 @@ fun HeroBanner(item: VideoItem, onPlay: (VideoItem) -> Unit, blurDp: Float = 0f)
             Text(
                 item.name,
                 color = Color.White,
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Bold,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -252,7 +253,7 @@ fun HeroBanner(item: VideoItem, onPlay: (VideoItem) -> Unit, blurDp: Float = 0f)
                     "播放",
                     color = Color.Black,
                     style = MaterialTheme.typography.labelMedium,
-                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                    fontWeight = FontWeight.Bold,
                 )
             }
         }
@@ -277,7 +278,7 @@ fun SectionRow(title: String, items: List<VideoItem>, onClick: (VideoItem) -> Un
                 title,
                 color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onBackground,
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                fontWeight = FontWeight.Bold,
             )
         }
         // 分区片单平铺 3 列（不再左右滑: 横滑已被主页 tab 切换占用）
@@ -319,7 +320,7 @@ fun ContinueWatchingRow(
                 "继续观看",
                 color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onBackground,
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                fontWeight = FontWeight.Bold,
             )
         }
         LazyRow(
@@ -404,6 +405,138 @@ fun ContinueWatchingRow(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(horizontal = 2.dp),
                     )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 奈飞 TOP 10 横滑（v5.0.4）：榜单前十名改为奈飞招牌的「大描边数字叠竖
+ * 海报」横滑——红底 TOP 10 徽章做区头，每项是超粗描边大数字 + 竖海报，
+ * 海报压住数字右缘（数字藏在海报后，奈飞 Top 10 同款排版）。
+ */
+@Composable
+fun TopTenRow(items: List<VideoItem>, onClick: (VideoItem) -> Unit) {
+    Column {
+        Row(
+            Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            // 奈飞红 TOP 10 徽章（两行小字堆叠）
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(Color(0xFFE50914))
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        "TOP",
+                        color = Color.White,
+                        fontSize = 9.sp,
+                        lineHeight = 10.sp,
+                        fontWeight = FontWeight.Black,
+                    )
+                    Text(
+                        "10",
+                        color = Color.White,
+                        fontSize = 9.sp,
+                        lineHeight = 10.sp,
+                        fontWeight = FontWeight.Black,
+                    )
+                }
+            }
+            Spacer(Modifier.width(8.dp))
+            Text(
+                "榜单前十名",
+                color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onBackground,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            items(items.size) { i ->
+                TopTenCard(rank = i + 1, item = items[i], onClick = onClick)
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+    }
+}
+
+/** TOP 10 单项：超粗描边大数字（底层实心=页面底色 + 顶层灰描边）+ 竖海报叠右缘 */
+@Composable
+private fun TopTenCard(rank: Int, item: VideoItem, onClick: (VideoItem) -> Unit) {
+    val strokeW = with(LocalDensity.current) { 2.5.dp.toPx() }
+    // 数字「镂刻」感：实心=页面底色，描边=灰（深浅主题各自成立）
+    val numFill = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.background
+    val numStroke = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onBackground.copy(alpha = 0.45f)
+    val numberStyle = TextStyle(
+        fontSize = 80.sp,
+        fontWeight = FontWeight.Black,
+    )
+    Box(
+        Modifier
+            .width(164.dp)
+            .clickable {
+                com.zysher.ztv.ui.util.Haptics.tap()
+                onClick(item)
+            },
+    ) {
+        // 大数字（底部对齐，海报盖住其右缘）
+        Box(Modifier.align(Alignment.BottomStart)) {
+            Text(
+                rank.toString(),
+                style = numberStyle,
+                color = numFill,
+            )
+            Text(
+                rank.toString(),
+                style = numberStyle.copy(
+                    drawStyle = Stroke(width = strokeW, join = StrokeJoin.Round),
+                ),
+                color = numStroke,
+            )
+        }
+        // 竖海报（右缘，压在数字之上）
+        Box(
+            Modifier
+                .align(Alignment.BottomEnd)
+                .width(96.dp),
+        ) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(0.7f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+            ) {
+                coil.compose.AsyncImage(
+                    model = item.pic,
+                    contentDescription = item.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                if (item.remarks.isNotBlank()) {
+                    Box(
+                        Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(4.dp)
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(Color.Black.copy(alpha = 0.55f))
+                            .padding(horizontal = 5.dp, vertical = 2.dp),
+                    ) {
+                        Text(
+                            item.remarks,
+                            color = Color.White,
+                            fontSize = 9.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
         }
@@ -532,16 +665,15 @@ fun ShimmerGrid() {
 }
 
 /**
- * 奈飞式 Hero 轮播横幅: 精选片 6s 自动轮播(v5.0.3 减速, 原 4s), 可手动滑动打断,
- * 右下指示点跟随。onPageChanged: 当前页变化上报(首页整页莫奈背景跟随当前轮播封面取色)。
- * blurDp: 封面高斯模糊半径 dp(v5.0.3, 0=关闭; API<31 自动 no-op)。
+ * 奈飞式 Hero 轮播横幅: 精选片 6s 自动轮播(v5.0.3 减速, 原 4s), 可手动滑动打断。
+ * onPageChanged: 当前页变化上报(首页整页莫奈背景跟随当前轮播封面取色)。
+ * v5.0.4: 指示点改奈飞短横条（当前页宽条、其余窄条）；封面模糊已移除。
  */
 @Composable
 fun HeroCarousel(
     items: List<VideoItem>,
     onOpenDetail: (VideoItem) -> Unit,
     onPageChanged: (Int) -> Unit = {},
-    blurDp: Float = 0f,
 ) {
     val pagerState = rememberPagerState { items.size }
     LaunchedEffect(pagerState) {
@@ -560,9 +692,10 @@ fun HeroCarousel(
     }
     Box {
         HorizontalPager(state = pagerState) { page ->
-            HeroBanner(items[page], onOpenDetail, blurDp)
+            HeroBanner(items[page], onOpenDetail)
         }
         if (items.size > 1) {
+            // 奈飞短横条指示器（右下角）
             Row(
                 Modifier
                     .align(Alignment.BottomEnd)
@@ -572,8 +705,11 @@ fun HeroCarousel(
                 repeat(items.size) { i ->
                     Box(
                         Modifier
-                            .size(if (pagerState.currentPage == i) 7.dp else 5.dp)
-                            .clip(CircleShape)
+                            .size(
+                                width = if (pagerState.currentPage == i) 16.dp else 6.dp,
+                                height = 3.dp,
+                            )
+                            .clip(RoundedCornerShape(1.5.dp))
                             .background(
                                 if (pagerState.currentPage == i) Color.White
                                 else Color.White.copy(alpha = 0.45f),

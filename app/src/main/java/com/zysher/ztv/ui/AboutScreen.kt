@@ -29,6 +29,7 @@ import com.zysher.ztv.ui.util.BlurredBar
 import com.zysher.ztv.ui.util.monetActive
 import com.zysher.ztv.ui.util.monetBarTint
 import com.zysher.ztv.ui.util.monetGradient
+import com.zysher.ztv.ui.util.monetWaveColor
 import com.zysher.ztv.ui.util.rememberBlurBackdrop
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Card
@@ -64,11 +65,11 @@ fun AboutScreen(onBack: () -> Unit) {
         else -> MiuixTheme.colorScheme.surface
     }
 
-    // 波调色板：跟随主题主色（组合作用域取好 Compose 值，remember 只做转换）
+    // 波调色板：v5.0.4 取莫奈背景色（无取色回退主题主色），过场与页面背景同源
     val dark = isInDarkTheme()
-    val primaryColor = MiuixTheme.colorScheme.primary
-    val wavePalette = remember(dark, primaryColor) {
-        WavePalette.from(primaryColor, dark)
+    val waveBase = monetWaveColor(MiuixTheme.colorScheme.primary)
+    val wavePalette = remember(dark, waveBase) {
+        WavePalette.from(waveBase, dark)
     }
 
     // 退出 = 反向波收走本页（返回键/顶栏返回同路径）

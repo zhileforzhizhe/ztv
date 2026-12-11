@@ -43,6 +43,7 @@ import com.zysher.ztv.ui.util.BlurredBar
 import com.zysher.ztv.ui.util.monetActive
 import com.zysher.ztv.ui.util.monetBarTint
 import com.zysher.ztv.ui.util.monetGradient
+import com.zysher.ztv.ui.util.monetWaveColor
 import com.zysher.ztv.ui.util.rememberBlurBackdrop
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Card
@@ -76,13 +77,14 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
         monetOn -> barTint
         else -> MiuixTheme.colorScheme.surface
     }
-    // v5.0.3: 扭曲波过渡 —— 「当前版本/包名」点进应用信息页(dsh-go 同款波浪过场)
+    // v5.0.3: 扭曲波过渡 —— 「应用信息」入口进详情页(dsh-go 同款波浪过场)
     val wave = LocalWaveTransition.current
     val waveScope = rememberCoroutineScope()
     val waveDark = isInDarkTheme()
-    val wavePrimary = MiuixTheme.colorScheme.primary
-    val wavePalette = remember(waveDark, wavePrimary) {
-        WavePalette.from(wavePrimary, waveDark)
+    // v5.0.4: 波过场主题色取莫奈背景色(无取色回退主题主色)——过场与页面背景同源
+    val waveBase = monetWaveColor(MiuixTheme.colorScheme.primary)
+    val wavePalette = remember(waveDark, waveBase) {
+        WavePalette.from(waveBase, waveDark)
     }
     fun openAbout() {
         val activity = context as? android.app.Activity
@@ -152,30 +154,7 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
                         summary = themeSummary,
                         onClick = { navigator.push(Route.ColorPalette) },
                     )
-                    // 首页轮播图高斯模糊强度(v5.0.3): 0-30dp 滑杆实时调, 0=关闭, 默认 8
-                    val heroBlur by ZtvPrefs.heroBlurFlow.collectAsState()
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp)
-                            .padding(top = 4.dp, bottom = 2.dp),
-                    ) {
-                        Text(
-                            "轮播图模糊",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Text(
-                            "首页轮播封面的毛玻璃效果（0 为关闭）",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onBackgroundVariant,
-                        )
-                        androidx.compose.material3.Slider(
-                            value = heroBlur,
-                            onValueChange = { ZtvPrefs.setHeroBlur(it) },
-                            valueRange = 0f..30f,
-                        )
-                    }
+
                 }
 
                 // ---- 播放 ----
@@ -239,34 +218,15 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
                     }
                 }
 
-                // ---- 关于 (v5.0.2: 只保留个人站, 不透露任何项目信息) ----
+                // ---- 关于 (v5.0.4: 相关信息全部收进应用信息页, 这里只留一个入口) ----
                 Card(
                     modifier = Modifier
                         .padding(top = 12.dp)
                         .fillMaxWidth(),
                 ) {
                     ArrowPreference(
-                        title = "当前版本",
-                        summary = "v" + com.zysher.ztv.BuildConfig.VERSION_NAME,
-                        onClick = { openAbout() },
-                    )
-                    ArrowPreference(
-                        title = "个人主页",
-                        summary = "zhileforzhizhe.github.io",
-                        onClick = {
-                            runCatching {
-                                context.startActivity(
-                                    android.content.Intent(
-                                        android.content.Intent.ACTION_VIEW,
-                                        android.net.Uri.parse("https://zhileforzhizhe.github.io"),
-                                    ),
-                                )
-                            }
-                        },
-                    )
-                    ArrowPreference(
-                        title = "包名",
-                        summary = context.packageName,
+                        title = "应用信息",
+                        summary = "ZTV v" + com.zysher.ztv.BuildConfig.VERSION_NAME,
                         onClick = { openAbout() },
                     )
                 }
@@ -306,13 +266,6 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
                     )
                 }
 
-                Text(
-                    "ZTV · 在线视频聚合播放。" +
-                        "全部内容来自第三方公开接口，本应用不存储、不分发任何媒体资源。",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 32.dp, vertical = 20.dp),
-                )
                 Spacer(Modifier.height(24.dp + bottomInnerPadding))
             }
         }

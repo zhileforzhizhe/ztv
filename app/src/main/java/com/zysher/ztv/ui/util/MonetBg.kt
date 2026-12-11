@@ -1,6 +1,7 @@
 package com.zysher.ztv.ui.util
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -39,9 +40,10 @@ object MonetBg {
 fun monetActive(): Boolean = MonetBg.pairFlow.collectAsState().value != null
 
 /**
- * 全页莫奈渐变背景：对角两色，换封面 1500ms 柔和过渡（v5.0.3）。
+ * 全页莫奈渐变背景：对角两色，换封面 3500ms 匀速过渡（v5.0.4）。
  * 首页轮播换封面时颜色已预取入缓存，动画与翻页同步开始——不会因取色
- * 网络延迟出现「先没色后突变」。
+ * 网络延迟出现「先没色后突变」。v5.0.4 把 1500ms 提到 3500ms 并改匀速
+ * （LinearEasing）：时长拉长 + 起止无加速减速，颜色变化肉眼无感。
  */
 @Composable
 fun Modifier.monetGradient(): Modifier {
@@ -53,7 +55,7 @@ fun Modifier.monetGradient(): Modifier {
             Color(Monet.boostForGradient(a, dark))
                 .copy(alpha = if (dark) 0.45f else 0.50f)
         } else Color.Transparent,
-        tween(1500),
+        tween(3500, easing = LinearEasing),
         label = "monetTop",
     )
     val bottomColor by animateColorAsState(
@@ -61,7 +63,7 @@ fun Modifier.monetGradient(): Modifier {
             Color(Monet.boostForGradient(b, dark))
                 .copy(alpha = if (dark) 0.28f else 0.32f)
         } else Color.Transparent,
-        tween(1500),
+        tween(3500, easing = LinearEasing),
         label = "monetBottom",
     )
     return drawBehind {
@@ -78,7 +80,7 @@ fun Modifier.monetGradient(): Modifier {
 /**
  * 顶栏跟随莫奈背景着色（v5.0.3）：主色（pairA）boost 后的半透明动画色。
  * BlurredBar 玻璃层上叠这层色 → 顶栏跟随背景渐变；无玻璃页面把它直接
- * 当 TopAppBar 底色。颜色变化 1500ms 与背景同步柔和过渡。
+ * 当 TopAppBar 底色。颜色变化 3500ms 匀速与背景同步（v5.0.4 无感换色）。
  */
 @Composable
 fun monetBarTint(): Color {
@@ -90,7 +92,20 @@ fun monetBarTint(): Color {
             Color(Monet.boostForGradient(a, dark))
                 .copy(alpha = if (dark) 0.50f else 0.55f)
         } else Color.Transparent,
-        tween(1500),
+        tween(3500, easing = LinearEasing),
         label = "monetBar",
     ).value
+}
+
+/**
+ * 波浪过渡主题色（v5.0.4）：取莫奈背景 pairA boost 后的原色——与全局背景
+ * 同源同变换，无取色时回退 [fallback]（调用点传主题主色）。About 波过场
+ * 的色板由此取色，过场色与页面背景浑然一体。
+ */
+@Composable
+fun monetWaveColor(fallback: Color): Color {
+    val dark = isInDarkTheme()
+    val pair by MonetBg.pairFlow.collectAsState()
+    val a = pair?.first ?: return fallback
+    return Color(Monet.boostForGradient(a, dark))
 }

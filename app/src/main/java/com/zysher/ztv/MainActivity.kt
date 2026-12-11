@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -202,11 +203,6 @@ private fun App(snapshot: ZtvPrefs.Snapshot) {
     LaunchedEffect(Unit) { ZtvPrefs.pageScaleFlow.collect { pageScale = it } }
     LaunchedEffect(Unit) { ZtvPrefs.selectedMainPageFlow.collect { selectedMainPage = it } }
 
-    // 启动即应用预测返回偏好
-    LaunchedEffect(enablePredictiveBack) {
-        setEnableOnBackInvokedCallback(context.applicationInfo, enablePredictiveBack)
-    }
-
     val appSettings = remember(colorModeInt, keyColor, colorStyle, colorSpecName) {
         AppSettings(
             colorMode = ColorMode.fromValue(colorModeInt),
@@ -227,6 +223,15 @@ private fun App(snapshot: ZtvPrefs.Snapshot) {
     }
 
     val navigator = rememberNavigator(Route.Main)
+
+    // v5.0.4: 修「预测返回与波转场同时出现」——应用信息页在栈顶时禁用系统
+    // 预测返回手势（hidden API 运行时切换）：手势不再产生系统预测动画与波
+    // 打架，返回键/手势走 AboutScreen 的 BackHandler → 干净的波退场；
+    // pop 回设置页立即恢复，其他页面预测返回不受影响。
+    val aboutOnTop by remember { derivedStateOf { navigator.backStack.lastOrNull() is Route.About } }
+    LaunchedEffect(enablePredictiveBack, aboutOnTop) {
+        setEnableOnBackInvokedCallback(context.applicationInfo, enablePredictiveBack && !aboutOnTop)
+    }
 
     // v5.0.3: 扭曲波过渡控制器（设置 → 应用信息 进/出波浪过场, dsh-go 同款）
     val waveController = remember { WaveTransitionController() }

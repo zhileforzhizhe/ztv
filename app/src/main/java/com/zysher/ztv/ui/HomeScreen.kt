@@ -57,7 +57,7 @@ fun HomeScreen(
     }
     var heroPage by remember { mutableIntStateOf(0) }
     // 预取全部轮播封面两色入全局缓存: 翻页时缓存必命中, 颜色过渡与翻页同步开始——
-    // 消除"取色网络延迟导致背景先没色后直接变", 换封面 1.5s 柔和过渡(v5.0.3)
+    // 消除"取色网络延迟导致背景先没色后直接变", 换封面 3.5s 匀速无感过渡(v5.0.4)
     LaunchedEffect(heroes) {
         heroes.forEach { h ->
             val pic = h.pic
@@ -77,8 +77,6 @@ fun HomeScreen(
             }
         com.zysher.ztv.ui.util.MonetBg.set(pair)
     }
-    // 首页轮播封面高斯模糊强度(设置页 0-30 可调, 默认 8, 0=关)
-    val heroBlur by com.zysher.ztv.ZtvPrefs.heroBlurFlow.collectAsState()
     // 顶栏跟随莫奈背景着色(v5.0.3)
     val monetOn = com.zysher.ztv.ui.util.monetActive()
     val barTint = com.zysher.ztv.ui.util.monetBarTint()
@@ -102,7 +100,7 @@ fun HomeScreen(
         PullToRefreshBox(
             isRefreshing = home.refreshing,
             onRefresh = { vm.refreshHome(pull = true) },
-            // 整页莫奈背景(v5.0.3): 全局渐变修饰符, 换封面 1500ms 柔和过渡
+            // 整页莫奈背景(v5.0.3): 全局渐变修饰符, 换封面 3.5s 匀速无感过渡(v5.0.4)
             modifier = Modifier
                 .fillMaxSize()
                 .monetGradient(),
@@ -130,7 +128,6 @@ fun HomeScreen(
                             heroes,
                             onOpenDetail,
                             onPageChanged = { heroPage = it },
-                            blurDp = heroBlur,
                         )
                     }
                 }
@@ -163,4 +160,3 @@ fun HomeScreen(
         }
     }
 }
-

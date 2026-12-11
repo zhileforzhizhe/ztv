@@ -94,9 +94,6 @@ object ZtvPrefs {
     /** 选集布局：false=方格（默认） true=列表（一行一集） */
     private val epListLayout = BoolPref("epListLayout", false)
     private val monetFlowSpeed = IntPref("monetFlowSpeed", 1) // 详情莫奈背景飘动速度: 0低/1中/2高(默认中, 飘动常开)
-    /** 首页轮播图高斯模糊强度(dp, v5.0.3): 0=关闭, 范围 0-30, 默认 8 */
-    private val heroBlur = FloatPref("heroBlur", 8f)
-
     // ---- 声音 ----
     private val audioChannelMode = IntPref("audioChannelMode", 0) // 声道偏好: 0自动/1立体声/2单声道
     private val playerVolume = FloatPref("playerVolume", 1f) // 播放器音量 0.0-1.0
@@ -119,7 +116,6 @@ object ZtvPrefs {
     val downloadThreadsFlow: StateFlow<Int> get() = downloadThreads.flow
     val epListLayoutFlow: StateFlow<Boolean> get() = epListLayout.flow
     val monetFlowSpeedFlow: StateFlow<Int> get() = monetFlowSpeed.flow
-    val heroBlurFlow: StateFlow<Float> get() = heroBlur.flow
     val audioChannelModeFlow: StateFlow<Int> get() = audioChannelMode.flow
     val playerVolumeFlow: StateFlow<Float> get() = playerVolume.flow
     val audioMutedFlow: StateFlow<Boolean> get() = audioMuted.flow
@@ -159,7 +155,6 @@ object ZtvPrefs {
         activeApiBase.load()
         epListLayout.load()
         monetFlowSpeed.load()
-        heroBlur.load()
         audioChannelMode.load()
         playerVolume.load()
         audioMuted.load()
@@ -202,7 +197,6 @@ object ZtvPrefs {
     fun setPlayerVolume(v: Float) = playerVolume.set(v.coerceIn(0f, 1f))
     fun setAudioMuted(v: Boolean) = audioMuted.set(v)
     fun setEpListLayout(v: Boolean) = epListLayout.set(v)
-    fun setHeroBlur(v: Float) = heroBlur.set(v.coerceIn(0f, 30f))
     fun setPageScale(v: Float) = pageScale.set(v)
     fun setSelectedMainPage(v: Int) = selectedMainPage.set(v)
 

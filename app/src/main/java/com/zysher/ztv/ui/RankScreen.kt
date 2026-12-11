@@ -32,7 +32,8 @@ import com.zysher.ztv.ui.util.monetGradient
 import com.zysher.ztv.ui.util.rememberBlurBackdrop
 import top.yukonga.miuix.kmp.basic.TopAppBar
 
-/** 榜单页 — KSU 结构: Scaffold + GlassTopAppBar + 榜单切换 + 网格 */
+/** 榜单页 — KSU 结构: Scaffold + GlassTopAppBar + 榜单切换 + 网格。
+ *  v5.0.4 奈飞化: 前十名改 TOP 10 横滑（大描边数字叠竖海报），11 名起网格。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RankScreen(
@@ -90,7 +91,19 @@ fun RankScreen(
                     ui.loading && ui.items.isEmpty() -> ShimmerGrid()
                     ui.error != null && ui.items.isEmpty() -> ErrorBox(ui.error ?: "") { vm.loadRank(reset = true) }
                     ui.items.isEmpty() && !ui.loading -> EmptyBox("暂无榜单内容")
-                    else -> VideoGrid(ui.items, onLoadMore = { vm.loadRank(reset = false) }, bottomPadding = 24.dp + bottomInnerPadding, onClick = onOpenDetail)
+                    else -> Column(Modifier.fillMaxSize()) {
+                        // v5.0.4: 奈飞 TOP 10 横滑（前十名, 大描边数字叠竖海报）
+                        TopTenRow(ui.items.take(10), onClick = onOpenDetail)
+                        // 11 名起回落常规网格（与 TOP 10 各自滚动）
+                        Box(Modifier.weight(1f)) {
+                            VideoGrid(
+                                ui.items.drop(10),
+                                onLoadMore = { vm.loadRank(reset = false) },
+                                bottomPadding = 24.dp + bottomInnerPadding,
+                                onClick = onOpenDetail,
+                            )
+                        }
+                    }
                 }
                 if (ui.loading && ui.items.isNotEmpty()) {
                     CircularProgressIndicator(

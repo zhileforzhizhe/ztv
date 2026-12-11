@@ -16,11 +16,17 @@ package com.zysher.ztv.ui.fx
  *   WaveParticle  —— 星屑粒子（wave_front.dart WaveParticle，CPU 算位置画圆点）
  *   WavePalette   —— 主题色调色板（fromScheme：HSL→OKLab，7 色+前后色边）
  *
- * 用法：设置页 TUI 入口触发 enter()（截屏→push Route.Tui→波从屏幕底部
- * 横条出发向上扫过全屏揭开 TUI，dsh-go waveDefaultSource 同款波源）；
- * TuiScreen 返回/退出触发 exit()（截 TUI 屏→pop→波从屏幕顶部向下扫，
- * TUI 缩回底部露出设置页）。两向共用「旧屏快照浮在新屏之上被波扫掉」
- * 的路径，只是快照内容与波源位置不同——与 dsh-go 的 push/pop 同构。
+ * 用法：设置页「应用信息」入口触发 enter()（截屏→push Route.About→波从
+ * 屏幕底部横条出发向上扫过全屏揭开详情页，dsh-go waveDefaultSource 同款
+ * 波源）；详情页返回触发 exit()（截详情屏→pop→波从屏幕顶部向下扫，详情
+ * 页被收走露出设置页）。两向共用「旧屏快照浮在新屏之上被波扫掉」的路径，
+ * 只是快照内容与波源位置不同——与 dsh-go 的 push/pop 同构。
+ *
+ * v5.0.4 退场对齐 dsh-go 路由节奏：reverseTransitionDuration =
+ * duration/returnSpeed(1.45) ≈ 2.4966s，_RouteProgress 反向
+ * value = from·(1-easing(clamp((start-t)/start))) 叠加主缓动。本实现
+ * 几何与 dsh-go 互为镜像（dsh-go 波前收回 ↔ 本实现波前展开），按
+ * WaveEasing.inverse 反解出等价前沿动态（公式见 Overlay 退场分支）。
  *
  * 快照用 PixelCopy（API 26+），波本体用 RuntimeShader+AGSL（API 33+），
  * 低版本/着色器编译失败自动降级为快照整层淡出。
@@ -124,6 +130,9 @@ object WaveStyle {
         particleLife,
     )
 
+    /** dsh-go 路由退场加速比（DistortionWaveStyle 原值）：reverseTransitionDuration = duration/returnSpeed ≈ 2.4966s */
+    const val returnSpeed = 1.45f
+
     val easing = WaveEasing(0.22f, 1f, 0.36f, 1f)   // 主缓动（扫屏）
     val rimEasing = WaveEasing(0.42f, 0f, 0.58f, 1f) // 后发波缓动
 }
@@ -153,6 +162,19 @@ private const val MAX_TILT = 0.45f
     private fun component(t: Float, c1: Float, c2: Float): Float {
         val u = 1f - t
         return 3f * u * u * t * c1 + 3f * u * t * t * c2 + t * t * t
+    }
+
+    /** 反函数：给定 y 二分求 x（v5.0.4 退场曲线反解波前位置用，曲线单调递增）。 */
+    fun inverse(y: Float): Float {
+        if (y <= 0f) return 0f
+        if (y >= 1f) return 1f
+        var low = 0f
+        var high = 1f
+        repeat(24) {
+            val s = (low + high) / 2f
+            if (invoke(s) < y) low = s else high = s
+        }
+        return (low + high) / 2f
     }
 }
 
@@ -700,7 +722,8 @@ class WaveTransitionController {
     suspend fun enter(activity: Activity, palette: WavePalette, push: () -> Unit) =
         play(activity, palette, upward = true, navigate = push)
 
-    /** 退出 TUI：截 TUI 屏 → pop → 波从屏幕顶部向下扫，TUI 缩回底部露出设置页。 */
+    /** 退出详情页：截详情屏 → pop → 波从屏幕顶部向下扫，详情页被收走露出设置页。
+     *  前沿动态按 dsh-go 路由退场节奏（duration/returnSpeed，见 Overlay 退场分支）。 */
     suspend fun exit(activity: Activity, palette: WavePalette, pop: () -> Unit) =
         play(activity, palette, upward = false, navigate = pop)
 
@@ -760,15 +783,47 @@ val LocalWaveTransition = staticCompositionLocalOf<WaveTransitionController> {
 @Composable
 fun WaveTransitionOverlay(controller: WaveTransitionController) {
     val st = controller.state ?: return
-    var progress by remember(st) { mutableFloatStateOf(0f) }
+    // 退场从发射点起步：dsh-go 反向曲线不经过聚拢期（progress 直接从
+    // anticipation/duration ≈ 0.138 开始），首帧即发射状态，无聚拢突跳
+    var progress by remember(st) {
+        mutableFloatStateOf(if (st.upward) 0f else WaveStyle.anticipation / WaveStyle.duration)
+    }
     LaunchedEffect(st) {
-        while (true) {
-            val p = (System.nanoTime() - st.startNanos) / (st.durationSec * 1e9f)
-            if (p >= 1f) break
-            progress = p
-            withFrameNanos { }
+        if (st.upward) {
+            // 进场：dsh-go _RouteProgress 正向 = 线性，全程 duration(3.62s)
+            while (true) {
+                val p = (System.nanoTime() - st.startNanos) / (st.durationSec * 1e9f)
+                if (p >= 1f) break
+                if (p != progress) progress = p
+                withFrameNanos { }
+            }
+            progress = 1f
+        } else {
+            // 退场（v5.0.4 对齐 dsh-go 路由退场）：
+            //   τ   = elapsed/(duration/returnSpeed)              全程 ≈2.4966s
+            //   xD  = clamp((duration·(1-e(τ)) - anticipation)/travel, 0, 1)
+            //   xZ  = e.inverse(1 - e(xD))
+            //   progress = (xZ·travel + anticipation)/duration    走 0.138 → 0.768
+            // dsh-go 侧波前沿按 xD 收回（1-e(τ) 主缓动），本实现几何与其互为
+            // 镜像（波前展开），用 inverse 反解出等价前沿动态：前沿「≈0.25s
+            // 静止 → ≈0.75s 加速扫过全屏」，其后波已全屏越过（粒子全灭、辉光
+            // 归零、边缘衣 kept=0）——progress 恒值不再触发重绘，冻结尾巴零
+            // 开销，τ=1 摘层。
+            val easing = WaveStyle.easing
+            val exitSec = st.durationSec / WaveStyle.returnSpeed
+            val endP = (WaveStyle.travel + WaveStyle.anticipation) / WaveStyle.duration
+            while (true) {
+                val tau = (System.nanoTime() - st.startNanos) / (exitSec * 1e9f)
+                if (tau >= 1f) break
+                val xD = ((st.durationSec * (1f - easing(tau)) - WaveStyle.anticipation) /
+                    WaveStyle.travel).coerceIn(0f, 1f)
+                val p = (easing.inverse(1f - easing(xD)) * WaveStyle.travel +
+                    WaveStyle.anticipation) / st.durationSec
+                if (p != progress) progress = p
+                withFrameNanos { }
+            }
+            progress = endP
         }
-        progress = 1f
         controller.finish()
     }
     val runtimeShader = remember {
@@ -858,14 +913,22 @@ fun WaveTransitionOverlay(controller: WaveTransitionController) {
                 }
             }
         } else {
-            // 兜底：快照整层随进度淡出（API<33 或着色器编译失败）
+            // 兜底：快照整层随进度淡出（API<33 或着色器编译失败）。
+            // 退场 progress 走 0.138→0.768，按区间归一化成 1→0 干净淡出
+            val fade = if (st.upward) {
+                1f - progress
+            } else {
+                val endP = (WaveStyle.travel + WaveStyle.anticipation) / WaveStyle.duration
+                val startP = WaveStyle.anticipation / WaveStyle.duration
+                (endP - progress) / (endP - startP)
+            }
             drawImage(
                 image = st.snapshot.asImageBitmap(),
                 srcOffset = IntOffset.Zero,
                 srcSize = IntSize(st.snapshot.width, st.snapshot.height),
                 dstOffset = IntOffset.Zero,
                 dstSize = IntSize(size.width.toInt(), size.height.toInt()),
-                alpha = (1f - progress).coerceIn(0f, 1f),
+                alpha = fade.coerceIn(0f, 1f),
             )
         }
     }

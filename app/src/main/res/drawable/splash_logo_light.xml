@@ -1,34 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 启动遮罩 logo（浅色背景用, v5.0.2 与应用图标同步）: 渐变圆底(品牌粉→紫)在
-     浅色底上同样成立, 与深色版同款。画布 108×140, 下部预留 "ZTV" 文字区。 -->
+<!-- 启动遮罩 logo（浅色背景用, v5.0.4 与应用图标同步奈飞化）：奈飞红
+     (E50914)圆角方块在浅色底上同样成立, 与深色版同款。画布 108×140,
+     下部预留 "ZTV" 文字区（由 Compose 遮罩绘制）。 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="140dp"
     android:viewportWidth="108"
     android:viewportHeight="140">
 
-    <!-- 渐变圆底 (粉 FB7299 → 紫 7A5AF8, 对角) -->
-    <path android:pathData="M24,54 a30,30 0 1,0 60,0 a30,30 0 1,0 -60,0 Z">
-        <aapt:attr name="android:fillColor">
-            <gradient
-                android:type="linear"
-                android:startX="27"
-                android:startY="30"
-                android:endX="81"
-                android:endY="80">
-                <item android:offset="0.0" android:color="#FFFB7299" />
-                <item android:offset="1.0" android:color="#FF7A5AF8" />
-            </gradient>
-        </aapt:attr>
-    </path>
-
-    <!-- 圆角播放三角: 填充 + 同色描边(lineJoin round)把尖角圆化 -->
+    <!-- 奈飞红圆角方块 -->
     <path
-        android:fillColor="#FFFFFF"
+        android:fillColor="#FFE50914"
+        android:pathData="M23,23 h62 a13,13 0 0 1 13,13 v62 a13,13 0 0 1 -13,13 h-62 a13,13 0 0 1 -13,-13 v-62 a13,13 0 0 1 13,-13 Z" />
+
+    <!-- 白 ZTV 字标 -->
+    <path
         android:strokeColor="#FFFFFF"
-        android:strokeWidth="6"
-        android:strokeLineJoin="round"
+        android:strokeWidth="5.5"
         android:strokeLineCap="round"
-        android:pathData="M47,41.5 L47,66.5 L68.5,54 Z" />
+        android:strokeLineJoin="round"
+        android:pathData="M32,41 H46 L32,67 H46 M51,41 H61 M56,41 V67 M66,41 L71,67 L76,41" />
 </vector>
