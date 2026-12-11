@@ -195,39 +195,8 @@ fun AudioSettingsScreen(onBack: () -> Unit) {
 
                 Spacer(Modifier.height(12.dp))
 
-                // ---- 音效增强（v5.1.0, android.media.audiofx 挂播放器音频会话）----
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    val fxSurround by ZtvPrefs.fxSurroundFlow.collectAsState()
-                    val fxBass by ZtvPrefs.fxBassFlow.collectAsState()
-                    val fxLoudness by ZtvPrefs.fxLoudnessFlow.collectAsState()
-                    SwitchPreference(
-                        title = "环绕声",
-                        summary = "耳机/双扬声器空间声场扩展（Virtualizer）",
-                        checked = fxSurround,
-                        onCheckedChange = {
-                            com.zysher.ztv.ui.util.Haptics.tick()
-                            ZtvPrefs.setFxSurround(it)
-                        },
-                    )
-                    SwitchPreference(
-                        title = "低音增强",
-                        summary = "强化低频下潜，影音氛围更浓（BassBoost）",
-                        checked = fxBass,
-                        onCheckedChange = {
-                            com.zysher.ztv.ui.util.Haptics.tick()
-                            ZtvPrefs.setFxBass(it)
-                        },
-                    )
-                    SwitchPreference(
-                        title = "响度增强",
-                        summary = "拉平音量动态，小音量也能听清对白（LoudnessEnhancer）",
-                        checked = fxLoudness,
-                        onCheckedChange = {
-                            com.zysher.ztv.ui.util.Haptics.tick()
-                            ZtvPrefs.setFxLoudness(it)
-                        },
-                    )
-                }
+                // ---- 音效增强（v5.3.0: AudioFxPanel——均衡器 + 三音效强度，与播放器内共用）----
+                com.zysher.ztv.ui.component.AudioFxPanel(Modifier.fillMaxWidth())
 
                 Spacer(Modifier.height(12.dp))
             }

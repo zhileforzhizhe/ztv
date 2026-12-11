@@ -153,6 +153,7 @@ private val BiliPink = Color(0xFFFB7299)
  * - 竖屏: 16:9 画面 + 线路切换 + 选集面板; 横屏: 全屏 + 选集底部弹层
  */
 @UnstableApi
+@OptIn(ExperimentalMaterial3Api::class) // v5.3.0: 函数体内新增音效弹层 ModalBottomSheet
 @Composable
 fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -> Unit) {
     val context = LocalContext.current
@@ -212,6 +213,7 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
     var scrubForward by remember { mutableStateOf(true) }
     var showSpeedSheet by remember { mutableStateOf(false) }
     var showEpSheet by remember { mutableStateOf(false) }
+    var showAudioFxSheet by remember { mutableStateOf(false) } // v5.3.0: 播放器内音效弹层
     var speedBoost by remember { mutableStateOf(false) } // 长按 2x 倍速畅看中 (bilibili-pure 同款)
     var infoExpanded by remember { mutableStateOf(false) } // 简介展开
     val epListLayout by com.zysher.ztv.ZtvPrefs.epListLayoutFlow.collectAsState() // 选集布局: 方格/列表
@@ -430,39 +432,93 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
 
     // v5.1.0: 音效增强三件套(设置 → 声音设置)——android.media.audiofx 挂播放器
     // 音频会话, 开关即时生效(DisposableEffect key 变化即重建/释放)
+    // v5.3.0: 强度参数化 + 均衡器（段电平观察 prefs，拖动经 AudioFx 实时应用）
     val fxSurround by com.zysher.ztv.ZtvPrefs.fxSurroundFlow.collectAsState()
     val fxBass by com.zysher.ztv.ZtvPrefs.fxBassFlow.collectAsState()
     val fxLoudness by com.zysher.ztv.ZtvPrefs.fxLoudnessFlow.collectAsState()
-    DisposableEffect(audioSessionId, fxSurround) {
+    val surroundStrength by com.zysher.ztv.ZtvPrefs.fxSurroundStrengthFlow.collectAsState()
+    val bassStrength by com.zysher.ztv.ZtvPrefs.fxBassStrengthFlow.collectAsState()
+    val loudnessGain by com.zysher.ztv.ZtvPrefs.fxLoudnessGainFlow.collectAsState()
+    val fxEqualizer by com.zysher.ztv.ZtvPrefs.fxEqualizerFlow.collectAsState()
+    val eqLevelsRaw by com.zysher.ztv.ZtvPrefs.eqBandLevelsFlow.collectAsState()
+    var eqRef by remember { mutableStateOf<android.media.audiofx.Equalizer?>(null) }
+    DisposableEffect(audioSessionId, fxSurround, surroundStrength) {
         var fx: android.media.audiofx.Virtualizer? = null
         if (audioSessionId > 0 && fxSurround) {
-            runCatching { fx = android.media.audiofx.Virtualizer(0, audioSessionId).apply { enabled = true } }
+            runCatching {
+                fx = android.media.audiofx.Virtualizer(0, audioSessionId).apply {
+                    setStrength(surroundStrength.toShort())
+                    enabled = true
+                }
+            }
         }
         onDispose { runCatching { fx?.release() } }
     }
-    DisposableEffect(audioSessionId, fxBass) {
+    DisposableEffect(audioSessionId, fxBass, bassStrength) {
         var fx: android.media.audiofx.BassBoost? = null
         if (audioSessionId > 0 && fxBass) {
             runCatching {
                 fx = android.media.audiofx.BassBoost(0, audioSessionId).apply {
-                    setStrength(500) // 500/1000 中档低音增益
+                    setStrength(bassStrength.toShort()) // 0-1000 设备标度
                     enabled = true
                 }
             }
         }
         onDispose { runCatching { fx?.release() } }
     }
-    DisposableEffect(audioSessionId, fxLoudness) {
+    DisposableEffect(audioSessionId, fxLoudness, loudnessGain) {
         var fx: android.media.audiofx.LoudnessEnhancer? = null
         if (audioSessionId > 0 && fxLoudness) {
             runCatching {
                 fx = android.media.audiofx.LoudnessEnhancer(audioSessionId).apply {
-                    setTargetGain(600) // +6dB 响度提升
+                    setTargetGain(loudnessGain) // mB(0.1dB)
                     enabled = true
                 }
             }
         }
         onDispose { runCatching { fx?.release() } }
+    }
+    // 均衡器：挂载 + prefs 电平应用 + 实时拖动回调注册
+    DisposableEffect(audioSessionId, fxEqualizer) {
+        var eq: android.media.audiofx.Equalizer? = null
+        if (audioSessionId > 0 && fxEqualizer) {
+            runCatching {
+                eq = android.media.audiofx.Equalizer(0, audioSessionId).apply { enabled = true }
+                eqRef = eq
+            }
+        }
+        onDispose {
+            runCatching { eq?.release() }
+            if (eqRef === eq) eqRef = null
+        }
+    }
+    LaunchedEffect(eqLevelsRaw, fxEqualizer, audioSessionId) {
+        val eq = eqRef ?: return@LaunchedEffect
+        val levels = eqLevelsRaw.split(',').mapNotNull { it.trim().toIntOrNull() }
+        (0 until eq.numberOfBands).forEach { b ->
+            val lvl = (levels.getOrNull(b) ?: 0).coerceIn(
+                eq.bandLevelRange[0].toInt(), eq.bandLevelRange[1].toInt(),
+            )
+            runCatching { eq.setBandLevel(b.toShort(), lvl.toShort()) }
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose { com.zysher.ztv.ui.util.AudioFx.applyEqBand = null }
+    }
+    LaunchedEffect(eqRef) {
+        com.zysher.ztv.ui.util.AudioFx.applyEqBand = { band, level ->
+            val eq = eqRef
+            if (eq != null) {
+                runCatching {
+                    eq.setBandLevel(
+                        band.coerceIn(0, eq.numberOfBands - 1).toShort(),
+                        level.coerceIn(
+                            eq.bandLevelRange[0].toInt(), eq.bandLevelRange[1].toInt(),
+                        ).toShort(),
+                    )
+                }
+            }
+        }
     }
 
     // v5.1.0: 自动换线浮层 1.6s 自动消失 + 换线成功清脆震感
@@ -476,7 +532,7 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
     }
 
     // 控制层自动隐藏 (播放中 4s, 官方 bilibili 同款)
-    val sheetOpen = showSpeedSheet || showEpSheet
+    val sheetOpen = showSpeedSheet || showEpSheet || showAudioFxSheet
     LaunchedEffect(controllerVisible, isPlaying, scrubbing, barScrubbing, sheetOpen, speedBoost) {
         if (controllerVisible && isPlaying && !scrubbing && !barScrubbing && !sheetOpen && !speedBoost) {
             delay(4000)
@@ -1159,6 +1215,11 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                         }
                         BiliTextBtn("下载") { downloadCurrent() }
                         BiliTextBtn("复制") { copyCurrent() }
+                        // v5.3.0: 播放器内音效调节（均衡器/环绕/低音/响度，实时生效）
+                        BiliTextBtn("音效") {
+                            com.zysher.ztv.ui.util.Haptics.tap()
+                            showAudioFxSheet = true
+                        }
                         IconButton(onClick = {
                             // v5.1.0: 全屏切换属重操作——触感升级 heavy 档
                             com.zysher.ztv.ui.util.Haptics.heavy()
@@ -1374,6 +1435,27 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
             },
             onDismiss = { showSpeedSheet = false },
         )
+    }
+
+    // ---- 音效弹层（v5.3.0: 均衡器/环绕/低音/响度，与设置页同款面板，实时生效） ----
+    if (showAudioFxSheet) {
+        ModalBottomSheet(onDismissRequest = { showAudioFxSheet = false }) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .navigationBarsPadding(),
+            ) {
+                Text(
+                    "音效",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(bottom = 10.dp),
+                )
+                com.zysher.ztv.ui.component.AudioFxPanel(Modifier.fillMaxWidth())
+                Spacer(Modifier.height(18.dp))
+            }
+        }
     }
 
     // ---- 横屏选集弹层 (含竖屏全屏模式) ----

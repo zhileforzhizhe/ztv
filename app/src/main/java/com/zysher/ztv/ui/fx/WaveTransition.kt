@@ -788,11 +788,9 @@ val LocalWaveTransition = staticCompositionLocalOf<WaveTransitionController> {
 @Composable
 fun WaveTransitionOverlay(controller: WaveTransitionController) {
     val st = controller.state ?: return
-    // 退场从发射点起步：dsh-go 反向曲线不经过聚拢期（progress 直接从
-    // anticipation/duration ≈ 0.138 开始），首帧即发射状态，无聚拢突跳
-    var progress by remember(st) {
-        mutableFloatStateOf(if (st.upward) 0f else WaveStyle.anticipation / WaveStyle.duration)
-    }
+    // v5.3.0: 进/退场都从 progress=0 起步——先走聚拢形变期（画面鼓包），
+    // 再发射扫屏。退场此前直接从 0.138 起步首帧即发射，形变过程缺失。
+    var progress by remember(st) { mutableFloatStateOf(0f) }
     LaunchedEffect(st) {
         if (st.upward) {
             // 进场：dsh-go _RouteProgress 正向 = 线性，全程 duration(3.62s)
@@ -804,26 +802,34 @@ fun WaveTransitionOverlay(controller: WaveTransitionController) {
             }
             progress = 1f
         } else {
-            // 退场（v5.0.4 对齐 dsh-go 路由退场）：
-            //   τ   = elapsed/(duration/returnSpeed)              全程 ≈2.4966s
-            //   xD  = clamp((duration·(1-e(τ)) - anticipation)/travel, 0, 1)
-            //   xZ  = e.inverse(1 - e(xD))
-            //   progress = (xZ·travel + anticipation)/duration    走 0.138 → 0.768
-            // dsh-go 侧波前沿按 xD 收回（1-e(τ) 主缓动），本实现几何与其互为
-            // 镜像（波前展开），用 inverse 反解出等价前沿动态：前沿「≈0.25s
-            // 静止 → ≈0.75s 加速扫过全屏」，其后波已全屏越过（粒子全灭、辉光
-            // 归零、边缘衣 kept=0）——progress 恒值不再触发重绘，冻结尾巴零
-            // 开销，τ=1 摘层。
+            // 退场（v5.3.0 补完整形变期）：
+            //   阶段1 聚拢(anticipation 0.5s): progress 0→0.138, 画面由正常
+            //          形变鼓包——与进场同款"形变过程"(用户反馈退场首帧直接
+            //          发射、"没有形变的过程、动画不完整")
+            //   阶段2 收回(exitSec): 原 xD 反解公式, progress 0.138→0.768
+            //          τ   = elapsed/(duration/returnSpeed)
+            //          xD  = clamp((duration·(1-e(τ)) - anticipation)/travel, 0, 1)
+            //          xZ  = e.inverse(1 - e(xD))
+            //          progress = (xZ·travel + anticipation)/duration
+            // 总时长 anticipation + duration/returnSpeed = 0.5 + 3.62 = 4.12s
             val easing = WaveStyle.easing
+            val gatherSec = WaveStyle.anticipation
             val exitSec = st.durationSec / WaveStyle.returnSpeed
+            val totalSec = gatherSec + exitSec
             val endP = (WaveStyle.travel + WaveStyle.anticipation) / WaveStyle.duration
             while (true) {
-                val tau = (System.nanoTime() - st.startNanos) / (exitSec * 1e9f)
-                if (tau >= 1f) break
-                val xD = ((st.durationSec * (1f - easing(tau)) - WaveStyle.anticipation) /
-                    WaveStyle.travel).coerceIn(0f, 1f)
-                val p = (easing.inverse(1f - easing(xD)) * WaveStyle.travel +
-                    WaveStyle.anticipation) / st.durationSec
+                val elapsed = (System.nanoTime() - st.startNanos) / 1e9f
+                if (elapsed >= totalSec) break
+                val p = if (elapsed < gatherSec) {
+                    // 聚拢期：线性走完形变段（waveFront 内 gathered 是 smoothstep）
+                    (elapsed / gatherSec) * (WaveStyle.anticipation / st.durationSec)
+                } else {
+                    val tau = (elapsed - gatherSec) / exitSec
+                    val xD = ((st.durationSec * (1f - easing(tau)) - WaveStyle.anticipation) /
+                        WaveStyle.travel).coerceIn(0f, 1f)
+                    (easing.inverse(1f - easing(xD)) * WaveStyle.travel +
+                        WaveStyle.anticipation) / st.durationSec
+                }
                 if (p != progress) progress = p
                 withFrameNanos { }
             }

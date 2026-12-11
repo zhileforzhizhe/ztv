@@ -105,10 +105,16 @@ object ZtvPrefs {
     private val audioChannelMode = IntPref("audioChannelMode", 0) // 声道偏好: 0自动/1立体声/2单声道
     private val playerVolume = FloatPref("playerVolume", 1f) // 播放器音量 0.0-1.0
     private val audioMuted = BoolPref("audioMuted", false) // 静音
-    // ---- 音效增强（v5.1.0, android.media.audiofx 挂音频会话）----
+    // ---- 音效增强（v5.1.0, android.media.audiofx 挂音频会话；v5.3.0 参数化）----
     private val fxSurround = BoolPref("fxSurround", false) // 环绕声 Virtualizer
     private val fxBass = BoolPref("fxBass", false) // 低音增强 BassBoost
     private val fxLoudness = BoolPref("fxLoudness", false) // 响度增强 LoudnessEnhancer
+    /** v5.3.0: 音效强度参数（0-1000 设备标度）与 EQ 段电平（dB×100，逗号分隔） */
+    private val fxSurroundStrength = IntPref("fxSurroundStrength", 500)
+    private val fxBassStrength = IntPref("fxBassStrength", 500)
+    private val fxLoudnessGain = IntPref("fxLoudnessGain", 600) // 响度增益 mB(0.1dB)
+    private val fxEqualizer = BoolPref("fxEqualizer", false) // 均衡器(默认关: 染色明显)
+    private val eqBandLevels = StringPref("eqBandLevels", "") // 如 "-200,0,300,0,-100"
     private val pageScale = FloatPref("pageScale", 1.0f)
     private val selectedMainPage = IntPref("selectedMainPage", 0)
 
@@ -136,6 +142,11 @@ object ZtvPrefs {
     val fxSurroundFlow: StateFlow<Boolean> get() = fxSurround.flow
     val fxBassFlow: StateFlow<Boolean> get() = fxBass.flow
     val fxLoudnessFlow: StateFlow<Boolean> get() = fxLoudness.flow
+    val fxSurroundStrengthFlow: StateFlow<Int> get() = fxSurroundStrength.flow
+    val fxBassStrengthFlow: StateFlow<Int> get() = fxBassStrength.flow
+    val fxLoudnessGainFlow: StateFlow<Int> get() = fxLoudnessGain.flow
+    val fxEqualizerFlow: StateFlow<Boolean> get() = fxEqualizer.flow
+    val eqBandLevelsFlow: StateFlow<String> get() = eqBandLevels.flow
     val pageScaleFlow: StateFlow<Float> get() = pageScale.flow
     val selectedMainPageFlow: StateFlow<Int> get() = selectedMainPage.flow
 
@@ -224,6 +235,12 @@ object ZtvPrefs {
     fun setFxSurround(v: Boolean) = fxSurround.set(v)
     fun setFxBass(v: Boolean) = fxBass.set(v)
     fun setFxLoudness(v: Boolean) = fxLoudness.set(v)
+    fun setFxSurroundStrength(v: Int) = fxSurroundStrength.set(v.coerceIn(0, 1000))
+    fun setFxBassStrength(v: Int) = fxBassStrength.set(v.coerceIn(0, 1000))
+    fun setFxLoudnessGain(v: Int) = fxLoudnessGain.set(v.coerceIn(0, 3000))
+    fun setFxEqualizer(v: Boolean) = fxEqualizer.set(v)
+    fun setEqBandLevels(levels: List<Int>) =
+        eqBandLevels.set(levels.joinToString(",") { it.coerceIn(-1500, 1500).toString() })
     fun setEpListLayout(v: Boolean) = epListLayout.set(v)
     fun setPageScale(v: Float) = pageScale.set(v)
     fun setSelectedMainPage(v: Int) = selectedMainPage.set(v)
