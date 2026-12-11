@@ -1,6 +1,7 @@
 package com.zysher.ztv.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -68,16 +69,10 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
     val search by vm.search.collectAsState()
     val themeMode by ZtvPrefs.themeModeFlow.collectAsState()
     val scrollBehavior = MiuixScrollBehavior()
-    val enableBlur = LocalEnableBlur.current
-    val backdrop = rememberBlurBackdrop(enableBlur)
-    // v5.0.3: 全页莫奈渐变背景 + 顶栏跟随背景着色
+    // v5.4.2: 真实内容层 backdrop（封面流）+ 顶栏纯透明（渐变画在 Scaffold 后）
+    val backdrop = com.zysher.ztv.LocalContentBackdrop.current
     val monetOn = monetActive()
     val barTint = monetBarTint()
-    val barColor = when {
-        backdrop != null -> Color.Transparent
-        monetOn -> monetBarSolid()
-        else -> MiuixTheme.colorScheme.surface
-    }
     // v5.0.3: 扭曲波过渡 —— 「应用信息」入口进详情页(dsh-go 同款波浪过场)
     val wave = LocalWaveTransition.current
     val waveScope = rememberCoroutineScope()
@@ -123,22 +118,25 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
     var showLineDialog by remember { mutableStateOf(false) }
     var lineSel by remember { mutableStateOf(com.zysher.ztv.net.Protocol.currentLine()) }
 
-    Scaffold(
-        topBar = {
-            BlurredBar(backdrop, tint = if (monetOn) barTint else null) {
-                TopAppBar(
-                    color = barColor,
-                    title = "设置",
-                    scrollBehavior = scrollBehavior,
-                )
-            }
-        },
-        popupHost = { },
-    ) { innerPadding ->
+    Box(Modifier.fillMaxSize()) {
+        // v5.4.2: 渐变画在 Scaffold 后面（含顶栏区域）——顶栏透明后颜色统一
+        Box(Modifier.matchParentSize().monetGradient())
+        Scaffold(
+            containerColor = Color.Transparent,
+            topBar = {
+                BlurredBar(backdrop, tint = if (monetOn) barTint else null) {
+                    TopAppBar(
+                        color = Color.Transparent,
+                        title = "设置",
+                        scrollBehavior = scrollBehavior,
+                    )
+                }
+            },
+            popupHost = { },
+        ) { innerPadding ->
         LazyColumn(
             Modifier
                 .fillMaxSize()
-                .monetGradient()
                 .scrollEndHaptic()
                 .overScrollVertical()
                 .nestedScroll(scrollBehavior.nestedScrollConnection)
@@ -153,7 +151,10 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
                     ArrowPreference(
                         title = "主题设置",
                         summary = themeSummary,
-                        onClick = { navigator.push(Route.ColorPalette) },
+                        onClick = {
+                            com.zysher.ztv.ui.util.Haptics.tap()
+                            navigator.push(Route.ColorPalette)
+                        },
                     )
                     // v5.1.0: 莫奈背景渐变总开关（播放页 MonetBackdrop 独立实现，不受影响）
                     val monetBg by ZtvPrefs.monetBgFlow.collectAsState()
@@ -164,6 +165,18 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
                         onCheckedChange = {
                             com.zysher.ztv.ui.util.Haptics.tick()
                             ZtvPrefs.setMonetBg(it)
+                        },
+                    )
+                    // v5.4.2: 震动反馈主开关（默认开；关 = 所有交互震感静音）
+                    val hapticsOn by ZtvPrefs.hapticsEnabledFlow.collectAsState()
+                    SwitchPreference(
+                        title = "震动反馈",
+                        summary = "所有交互的触感震动（点按/拨动/重按分级震感）",
+                        checked = hapticsOn,
+                        onCheckedChange = {
+                            ZtvPrefs.setHapticsEnabled(it)
+                            com.zysher.ztv.ui.util.Haptics.enabled = it
+                            if (it) com.zysher.ztv.ui.util.Haptics.tick()
                         },
                     )
                 }
@@ -178,7 +191,10 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
                         title = "播放历史",
                         summary = if (history.isEmpty()) "暂无记录"
                         else "${history.size} 部 · 支持断点续播",
-                        onClick = { navigator.push(Route.History) },
+                        onClick = {
+                            com.zysher.ztv.ui.util.Haptics.tap()
+                            navigator.push(Route.History)
+                        },
                     )
                     // v5.1.0: 播放失败自动换源（默认开）
                     val autoSwitch by ZtvPrefs.autoSwitchSourceFlow.collectAsState()
@@ -205,12 +221,18 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
                     ArrowPreference(
                         title = "声音设置",
                         summary = "声道偏好 · 音效增强 · 播放器音量 · 静音",
-                        onClick = { navigator.push(Route.Audio) },
+                        onClick = {
+                            com.zysher.ztv.ui.util.Haptics.tap()
+                            navigator.push(Route.Audio)
+                        },
                     )
                     ArrowPreference(
                         title = "搜索历史",
                         summary = "${search.history.size} 条记录 · 支持单条删除",
-                        onClick = { navigator.push(Route.SearchHistory) },
+                        onClick = {
+                            com.zysher.ztv.ui.util.Haptics.tap()
+                            navigator.push(Route.SearchHistory)
+                        },
                     )
                     // 详情背景飘动速度: 低/中/高三档(飘动常开, 默认中)
                     Column(
@@ -260,7 +282,10 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
                     ArrowPreference(
                         title = "应用信息",
                         summary = "ZTV v" + com.zysher.ztv.BuildConfig.VERSION_NAME,
-                        onClick = { openAbout() },
+                        onClick = {
+                            com.zysher.ztv.ui.util.Haptics.tap()
+                            openAbout()
+                        },
                     )
                 }
 
@@ -274,7 +299,10 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
                         title = "线路选择",
                         summary = "当前使用线路 ${lineSel + 1} · " +
                             com.zysher.ztv.net.Protocol.lineLabel(lineSel),
-                        onClick = { showLineDialog = true },
+                        onClick = {
+                            com.zysher.ztv.ui.util.Haptics.tap()
+                            showLineDialog = true
+                        },
                     )
                 }
 
@@ -287,12 +315,16 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
                     ArrowPreference(
                         title = "下载管理",
                         summary = dlSummary,
-                        onClick = { navigator.push(Route.Downloads) },
+                        onClick = {
+                            com.zysher.ztv.ui.util.Haptics.tap()
+                            navigator.push(Route.Downloads)
+                        },
                     )
                     ArrowPreference(
                         title = "下载线程数",
                         summary = "同时下载 $threads 个分片 · 点击输入（1-64）",
                         onClick = {
+                            com.zysher.ztv.ui.util.Haptics.tap()
                             threadInput = threads.toString()
                             showThreadDialog = true
                         },
@@ -301,6 +333,7 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
 
                 Spacer(Modifier.height(24.dp + bottomInnerPadding))
             }
+        }
         }
     }
 
@@ -343,7 +376,10 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
                 androidx.compose.material3.TextButton(
                     onClick = {
                         val n = threadInput.trim().toIntOrNull() ?: return@TextButton
-                        if (n in 1..64) ZtvPrefs.setDownloadThreads(n)
+                        if (n in 1..64) {
+                            com.zysher.ztv.ui.util.Haptics.tick()
+                            ZtvPrefs.setDownloadThreads(n)
+                        }
                         showThreadDialog = false
                     },
                     enabled = valid,

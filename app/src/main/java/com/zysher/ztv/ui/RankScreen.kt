@@ -2,38 +2,41 @@ package com.zysher.ztv.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.zysher.ztv.AppViewModel
+import com.zysher.ztv.LocalContentBackdrop
 import com.zysher.ztv.data.VideoItem
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
-import com.zysher.ztv.ui.theme.LocalEnableBlur
 import com.zysher.ztv.ui.util.BlurredBar
+import com.zysher.ztv.ui.util.GlassChip
 import com.zysher.ztv.ui.util.monetActive
 import com.zysher.ztv.ui.util.monetBarTint
-import com.zysher.ztv.ui.util.monetBarSolid
 import com.zysher.ztv.ui.util.monetGradient
-import com.zysher.ztv.ui.util.rememberBlurBackdrop
 import top.yukonga.miuix.kmp.basic.TopAppBar
 
-/** 榜单页 — KSU 结构: Scaffold + GlassTopAppBar + 榜单切换 + 网格 */
+/**
+ * 榜单页（v5.4.2 全屏贯通重设计）：
+ * - 封面流从状态栏一直贯通到小白条（网格 contentPadding 只挪 item 位，
+ *   网格本体全屏铺满，滚动时封面从顶栏/玻璃 chips 后面穿过）
+ * - 顶栏完全透明（渐变画在 Scaffold 后面，颜色与页面统一，无独立色块）
+ * - 日榜/周榜切换改**液态玻璃胶囊**：textureBlur 取样封面流，
+ *   按钮背景透出模糊的封面流（LocalContentBackdrop 真实内容层，
+ *   v5.4.0 前自造 backdrop 无内容可取样 = 死色块）
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RankScreen(
@@ -43,55 +46,63 @@ fun RankScreen(
 ) {
     val ui by vm.rank.collectAsStateWithLifecycle()
     val scrollBehavior = MiuixScrollBehavior()
-    val enableBlur = LocalEnableBlur.current
-    val backdrop = rememberBlurBackdrop(enableBlur)
-    // v5.0.3: 全页莫奈渐变背景 + 顶栏跟随背景着色
+    // v5.4.2: 真实内容层 backdrop（MainApp 的封面流 layer），玻璃取样它
+    val backdrop = LocalContentBackdrop.current
     val monetOn = monetActive()
     val barTint = monetBarTint()
-    val barColor = when {
-        backdrop != null -> androidx.compose.ui.graphics.Color.Transparent
-        monetOn -> monetBarSolid()
-        else -> top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.surface
-    }
 
-    Scaffold(
-        topBar = {
-            BlurredBar(backdrop, tint = if (monetOn) barTint else null) {
-                TopAppBar(
-                    color = barColor,
-                    title = "榜单",
-                    scrollBehavior = scrollBehavior,
-                )
-            }
-        },
-        popupHost = { },
-    ) { innerPadding ->
-        Column(
-            Modifier
-                .fillMaxSize()
-                .monetGradient()
-                .padding(top = innerPadding.calculateTopPadding())
-                .nestedScroll(scrollBehavior.nestedScrollConnection),
-        ) {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(ui.ranks.size) { i ->
-                    val r = ui.ranks[i]
-                    PandaChip(
-                        selected = r.id == ui.selectedRank,
-                        onClick = { vm.selectRank(r.id) },
-                        label = r.name,
+    Box(Modifier.fillMaxSize()) {
+        // 全屏莫奈渐变（画在 Scaffold 之后 → 顶栏/状态栏后面同色，颜色统一）
+        Box(Modifier.matchParentSize().monetGradient())
+        Scaffold(
+            containerColor = Color.Transparent,
+            topBar = {
+                BlurredBar(backdrop, tint = if (monetOn) barTint else null) {
+                    TopAppBar(
+                        color = Color.Transparent,
+                        title = "榜单",
+                        scrollBehavior = scrollBehavior,
                     )
                 }
-            }
+                // 液态玻璃胶囊行（浮在封面流上，取样封面流高斯模糊）
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(ui.ranks.size) { i ->
+                        val r = ui.ranks[i]
+                        GlassChip(
+                            backdrop = backdrop,
+                            selected = r.id == ui.selectedRank,
+                            onClick = { vm.selectRank(r.id) },
+                            label = r.name,
+                        )
+                    }
+                }
+            },
+            popupHost = { },
+        ) { innerPadding ->
+            // v5.4.2: 顶栏+玻璃 chips 的高度只作为网格顶部 contentPadding——
+            // 网格本体仍然全屏贯通（状态栏→小白条），滚动时封面穿过玻璃层
+            val topPad = innerPadding.calculateTopPadding()
             Box(Modifier.fillMaxSize()) {
                 when {
-                    ui.loading && ui.items.isEmpty() -> ShimmerGrid()
-                    ui.error != null && ui.items.isEmpty() -> ErrorBox(ui.error ?: "") { vm.loadRank(reset = true) }
-                    ui.items.isEmpty() && !ui.loading -> EmptyBox("暂无榜单内容")
-                    else -> VideoGrid(ui.items, onLoadMore = { vm.loadRank(reset = false) }, bottomPadding = 24.dp + bottomInnerPadding, onClick = onOpenDetail)
+                    ui.loading && ui.items.isEmpty() ->
+                        Box(Modifier.fillMaxSize().padding(top = topPad)) { ShimmerGrid() }
+                    ui.error != null && ui.items.isEmpty() ->
+                        Box(Modifier.fillMaxSize().padding(top = topPad)) {
+                            ErrorBox(ui.error ?: "") { vm.loadRank(reset = true) }
+                        }
+                    ui.items.isEmpty() && !ui.loading -> Box(Modifier.fillMaxSize().padding(top = topPad)) {
+                        EmptyBox("暂无榜单内容")
+                    }
+                    else -> VideoGrid(
+                        ui.items,
+                        onLoadMore = { vm.loadRank(reset = false) },
+                        bottomPadding = 24.dp + bottomInnerPadding,
+                        topPadding = topPad,
+                        onClick = onOpenDetail,
+                    )
                 }
                 if (ui.loading && ui.items.isNotEmpty()) {
                     CircularProgressIndicator(
@@ -103,23 +114,4 @@ fun RankScreen(
             }
         }
     }
-}
-
-/** 筛选按钮: 选中态走主题主色(panda 模式即黑底白字/白底黑字), 全 App 统一 */
-@Composable
-private fun PandaChip(selected: Boolean, onClick: () -> Unit, label: String) {
-    FilterChip(
-        selected = selected,
-        onClick = {
-            com.zysher.ztv.ui.util.Haptics.tap()
-            onClick()
-        },
-        label = { Text(label) },
-        colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            selectedContainerColor = MaterialTheme.colorScheme.primary,
-            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-        ),
-    )
 }

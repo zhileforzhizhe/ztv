@@ -39,6 +39,7 @@ import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.TopAppBar
+import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Back
 import top.yukonga.miuix.kmp.preference.ArrowPreference
@@ -60,11 +61,6 @@ fun AboutScreen(onBack: () -> Unit) {
     val backdrop = rememberBlurBackdrop(enableBlur)
     val monetOn = monetActive()
     val barTint = monetBarTint()
-    val barColor = when {
-        backdrop != null -> Color.Transparent
-        monetOn -> monetBarSolid()
-        else -> MiuixTheme.colorScheme.surface
-    }
 
     // 波调色板：v5.0.4 取莫奈背景色（无取色回退主题主色），过场与页面背景同源
     val dark = isInDarkTheme()
@@ -84,27 +80,35 @@ fun AboutScreen(onBack: () -> Unit) {
     }
     BackHandler { exitWithWave() }
 
-    Scaffold(
-        topBar = {
-            BlurredBar(backdrop, tint = if (monetOn) barTint else null) {
-                TopAppBar(
-                    color = barColor,
-                    title = "应用信息",
-                    navigationIcon = {
-                        MiuixIconButton(onClick = { exitWithWave() }) {
-                            MiuixIcon(imageVector = MiuixIcons.Back, contentDescription = "返回")
-                        }
-                    },
-                    scrollBehavior = scrollBehavior,
-                )
-            }
-        },
-        popupHost = { },
-    ) { innerPadding ->
-        Box(Modifier.fillMaxSize().monetGradient()) {
+    Box(Modifier.fillMaxSize()) {
+        // v5.4.2: 渐变画在 Scaffold 后 + 顶栏纯透明（颜色统一）
+        Box(Modifier.matchParentSize().monetGradient())
+        Scaffold(
+            containerColor = Color.Transparent,
+            topBar = {
+                BlurredBar(backdrop, tint = if (monetOn) barTint else null) {
+                    TopAppBar(
+                        color = Color.Transparent,
+                        title = "应用信息",
+                        navigationIcon = {
+                            MiuixIconButton(onClick = {
+                                com.zysher.ztv.ui.util.Haptics.tap()
+                                exitWithWave()
+                            }) {
+                                MiuixIcon(imageVector = MiuixIcons.Back, contentDescription = "返回")
+                            }
+                        },
+                        scrollBehavior = scrollBehavior,
+                    )
+                }
+            },
+            popupHost = { },
+        ) { innerPadding ->
+        Box(Modifier.fillMaxSize()) {
             Column(
                 Modifier
                     .fillMaxSize()
+                    .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)
                     .padding(top = innerPadding.calculateTopPadding())
                     .nestedScroll(scrollBehavior.nestedScrollConnection)
                     .padding(horizontal = 12.dp),
@@ -183,5 +187,7 @@ fun AboutScreen(onBack: () -> Unit) {
                 )
             }
         }
+        }
     }
-}
+    }
+

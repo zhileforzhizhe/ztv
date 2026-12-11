@@ -1,6 +1,7 @@
 package com.zysher.ztv.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -35,6 +36,7 @@ import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.TopAppBar
+import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Back
 import top.yukonga.miuix.kmp.preference.SwitchPreference
@@ -56,44 +58,43 @@ fun AudioSettingsScreen(onBack: () -> Unit) {
     // v5.0.3: 全页莫奈渐变背景 + 顶栏跟随背景着色
     val monetOn = monetActive()
     val barTint = monetBarTint()
-    val barColor = when {
-        backdrop != null -> androidx.compose.ui.graphics.Color.Transparent
-        monetOn -> monetBarSolid()
-        else -> MiuixTheme.colorScheme.surface
-    }
     // 滑条本地拖动值(松手落盘, 拖动中不写 prefs)
     var sliderPos by remember(volume) { mutableFloatStateOf(volume) }
 
-    Scaffold(
-        topBar = {
-            BlurredBar(backdrop, tint = if (monetOn) barTint else null) {
-                TopAppBar(
-                    color = barColor,
-                    title = "声音设置",
-                    navigationIcon = {
-                        top.yukonga.miuix.kmp.basic.IconButton(
-                            onClick = {
-                                com.zysher.ztv.ui.util.Haptics.tap()
-                                onBack()
-                            },
-                        ) {
-                            androidx.compose.material3.Icon(
-                                imageVector = MiuixIcons.Back,
-                                contentDescription = null,
-                                tint = MiuixTheme.colorScheme.onBackground,
-                            )
-                        }
-                    },
-                    scrollBehavior = scrollBehavior,
-                )
-            }
-        },
-        popupHost = { },
-    ) { innerPadding ->
+    // v5.4.2: 渐变画在 Scaffold 后 + 顶栏纯透明（颜色统一）；内容层喂 backdrop
+    Box(Modifier.fillMaxSize()) {
+        Box(Modifier.matchParentSize().monetGradient())
+        Scaffold(
+            containerColor = androidx.compose.ui.graphics.Color.Transparent,
+            topBar = {
+                BlurredBar(backdrop, tint = if (monetOn) barTint else null) {
+                    TopAppBar(
+                        color = androidx.compose.ui.graphics.Color.Transparent,
+                        title = "声音设置",
+                        navigationIcon = {
+                            top.yukonga.miuix.kmp.basic.IconButton(
+                                onClick = {
+                                    com.zysher.ztv.ui.util.Haptics.tap()
+                                    onBack()
+                                },
+                            ) {
+                                androidx.compose.material3.Icon(
+                                    imageVector = MiuixIcons.Back,
+                                    contentDescription = null,
+                                    tint = MiuixTheme.colorScheme.onBackground,
+                                )
+                            }
+                        },
+                        scrollBehavior = scrollBehavior,
+                    )
+                }
+            },
+            popupHost = { },
+        ) { innerPadding ->
         LazyColumn(
             Modifier
                 .fillMaxSize()
-                .monetGradient()
+                .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)
                 .scrollEndHaptic()
                 .overScrollVertical()
                 .nestedScroll(scrollBehavior.nestedScrollConnection)
@@ -201,5 +202,7 @@ fun AudioSettingsScreen(onBack: () -> Unit) {
                 Spacer(Modifier.height(12.dp))
             }
         }
+        }
     }
-}
+    }
+

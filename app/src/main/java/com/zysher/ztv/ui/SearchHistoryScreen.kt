@@ -47,6 +47,7 @@ import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.TopAppBar
+import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Back
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -66,35 +67,40 @@ fun SearchHistoryScreen(vm: AppViewModel, onBack: () -> Unit) {
     val backdrop = rememberBlurBackdrop(enableBlur)
     val monetOn = monetActive()
     val barTint = monetBarTint()
-    val barColor = when {
-        backdrop != null -> Color.Transparent
-        monetOn -> monetBarSolid()
-        else -> MiuixTheme.colorScheme.surface
-    }
 
-    Scaffold(
-        topBar = {
-            BlurredBar(backdrop, tint = if (monetOn) barTint else null) {
-                TopAppBar(
-                    color = barColor,
-                    title = "搜索历史",
-                    navigationIcon = {
-                        MiuixIconButton(onClick = onBack) {
-                            MiuixIcon(imageVector = MiuixIcons.Back, contentDescription = "返回")
-                        }
-                    },
-                    actions = {
-                        if (history.isNotEmpty()) {
-                            TextButton(onClick = { showClearDialog = true }) { Text("清空") }
-                        }
-                    },
-                    scrollBehavior = scrollBehavior,
-                )
-            }
-        },
-        popupHost = { },
-    ) { innerPadding ->
-        Box(Modifier.fillMaxSize().monetGradient()) {
+    // v5.4.2: 渐变画在 Scaffold 后 + 顶栏纯透明（颜色统一）
+    Box(Modifier.fillMaxSize()) {
+        Box(Modifier.matchParentSize().monetGradient())
+        Scaffold(
+            containerColor = Color.Transparent,
+            topBar = {
+                BlurredBar(backdrop, tint = if (monetOn) barTint else null) {
+                    TopAppBar(
+                        color = Color.Transparent,
+                        title = "搜索历史",
+                        navigationIcon = {
+                            MiuixIconButton(onClick = {
+                                com.zysher.ztv.ui.util.Haptics.tap()
+                                onBack()
+                            }) {
+                                MiuixIcon(imageVector = MiuixIcons.Back, contentDescription = "返回")
+                            }
+                        },
+                        actions = {
+                            if (history.isNotEmpty()) {
+                                TextButton(onClick = {
+                                    com.zysher.ztv.ui.util.Haptics.tap()
+                                    showClearDialog = true
+                                }) { Text("清空") }
+                            }
+                        },
+                        scrollBehavior = scrollBehavior,
+                    )
+                }
+            },
+            popupHost = { },
+        ) { innerPadding ->
+        Box(Modifier.fillMaxSize()) {
             if (history.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text("暂无搜索记录", style = MaterialTheme.typography.bodyMedium)
@@ -104,6 +110,7 @@ fun SearchHistoryScreen(vm: AppViewModel, onBack: () -> Unit) {
             LazyColumn(
                 Modifier
                     .fillMaxSize()
+                    .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)
                     .padding(horizontal = 12.dp),
                 contentPadding = innerPadding,
             ) {
@@ -161,6 +168,7 @@ fun SearchHistoryScreen(vm: AppViewModel, onBack: () -> Unit) {
                     )
                 }
             }
+        }
         }
     }
 

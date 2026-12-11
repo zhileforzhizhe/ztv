@@ -5,37 +5,48 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.zysher.ztv.AppViewModel
+import com.zysher.ztv.LocalContentBackdrop
 import com.zysher.ztv.data.NavItem
 import com.zysher.ztv.data.VideoItem
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
-import com.zysher.ztv.ui.theme.LocalEnableBlur
+import top.yukonga.miuix.kmp.blur.LayerBackdrop
 import com.zysher.ztv.ui.util.BlurredBar
+import com.zysher.ztv.ui.util.GlassChip
+import com.zysher.ztv.ui.util.GlassPanel
 import com.zysher.ztv.ui.util.monetActive
 import com.zysher.ztv.ui.util.monetBarTint
-import com.zysher.ztv.ui.util.monetBarSolid
 import com.zysher.ztv.ui.util.monetGradient
-import com.zysher.ztv.ui.util.rememberBlurBackdrop
 import top.yukonga.miuix.kmp.basic.TopAppBar
 
-/** 分类页 — KSU 结构: Scaffold + GlassTopAppBar + 筛选 + 网格 */
+/**
+ * 分类页（v5.4.2 全屏贯通重设计）：
+ * - 封面流从状态栏一直贯通到小白条（网格全屏铺满，滚动时封面从
+ *   顶栏/筛选器玻璃后面穿过）
+ * - **整个筛选器（分类切换 + 类型/地区/年份/语言）收进一个大圆角玻璃
+ *   矩形**：与屏幕左右边缘留距（不再触碰屏幕边缘），textureBlur 取样
+ *   封面流——矩形背景透出高斯模糊的封面流（液态玻璃）
+ * - 顶栏完全透明（渐变画在 Scaffold 后面，颜色统一）
+ * - 筛选胶囊全部改液态玻璃 GlassChip（背景可见封面流）
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CategoryScreen(
@@ -46,67 +57,81 @@ fun CategoryScreen(
     val ui by vm.category.collectAsStateWithLifecycle()
     val nav = ui.nav.firstOrNull { it.typeId == ui.selectedType }
     val scrollBehavior = MiuixScrollBehavior()
-    val enableBlur = LocalEnableBlur.current
-    val backdrop = rememberBlurBackdrop(enableBlur)
-    // v5.0.3: 全页莫奈渐变背景 + 顶栏跟随背景着色
+    // v5.4.2: 真实内容层 backdrop（封面流），玻璃取样它
+    val backdrop = LocalContentBackdrop.current
     val monetOn = monetActive()
     val barTint = monetBarTint()
-    val barColor = when {
-        backdrop != null -> androidx.compose.ui.graphics.Color.Transparent
-        monetOn -> monetBarSolid()
-        else -> top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.surface
-    }
 
-    Scaffold(
-        topBar = {
-            BlurredBar(backdrop, tint = if (monetOn) barTint else null) {
-                TopAppBar(
-                    color = barColor,
-                    title = "分类",
-                    scrollBehavior = scrollBehavior,
-                )
-            }
-        },
-        popupHost = { },
-    ) { innerPadding ->
-        Column(
-            Modifier
-                .fillMaxSize()
-                .monetGradient()
-                .padding(top = innerPadding.calculateTopPadding())
-                .nestedScroll(scrollBehavior.nestedScrollConnection),
-        ) {
-            // 分类切换
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(ui.nav.size) { i ->
-                    val n = ui.nav[i]
-                    PandaChip(
-                        selected = n.typeId == ui.selectedType,
-                        onClick = { vm.selectType(n.typeId) },
-                        label = n.typeName,
+    Box(Modifier.fillMaxSize()) {
+        // 全屏莫奈渐变（画在 Scaffold 之后 → 顶栏/状态栏后面同色）
+        Box(Modifier.matchParentSize().monetGradient())
+        Scaffold(
+            containerColor = Color.Transparent,
+            topBar = {
+                BlurredBar(backdrop, tint = if (monetOn) barTint else null) {
+                    TopAppBar(
+                        color = Color.Transparent,
+                        title = "分类",
+                        scrollBehavior = scrollBehavior,
                     )
                 }
-            }
-
-            // 筛选维度
-            nav?.let { n ->
-                FilterRow("类型", n.classes, ui.fClass) { vm.setClass(it) }
-                FilterRow("地区", n.areas, ui.fArea) { vm.setArea(it) }
-                FilterRow("年份", n.years.sortedDescending(), ui.fYear) { vm.setYear(it) }
-                if (n.langs.isNotEmpty()) {
-                    FilterRow("语言", n.langs, ui.fLang) { vm.setLang(it) }
+                Spacer(Modifier.height(4.dp))
+                // ---- 大玻璃圆角矩形筛选器（不触屏幕边缘, 背景透出模糊封面流）----
+                GlassPanel(
+                    backdrop = backdrop,
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        // 分类切换（玻璃胶囊）
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            items(ui.nav.size) { i ->
+                                val n = ui.nav[i]
+                                GlassChip(
+                                    backdrop = backdrop,
+                                    selected = n.typeId == ui.selectedType,
+                                    onClick = { vm.selectType(n.typeId) },
+                                    label = n.typeName,
+                                )
+                            }
+                        }
+                        // 筛选维度（玻璃胶囊）
+                        nav?.let { n ->
+                            FilterRow(backdrop, "类型", n.classes, ui.fClass) { vm.setClass(it) }
+                            FilterRow(backdrop, "地区", n.areas, ui.fArea) { vm.setArea(it) }
+                            FilterRow(backdrop, "年份", n.years.sortedDescending(), ui.fYear) { vm.setYear(it) }
+                            if (n.langs.isNotEmpty()) {
+                                FilterRow(backdrop, "语言", n.langs, ui.fLang) { vm.setLang(it) }
+                            }
+                        }
+                    }
                 }
-            }
-
+                Spacer(Modifier.height(4.dp))
+            },
+            popupHost = { },
+        ) { innerPadding ->
+            // 顶栏+玻璃筛选器高度只作网格顶部 contentPadding——网格本体
+            // 全屏贯通（状态栏→小白条），滚动时封面从玻璃筛选器后穿过
+            val topPad = innerPadding.calculateTopPadding()
             Box(Modifier.fillMaxSize()) {
                 when {
-                    ui.loading && ui.items.isEmpty() -> ShimmerGrid()
-                    ui.error != null && ui.items.isEmpty() -> ErrorBox(ui.error ?: "") { vm.loadCategory(reset = true) }
-                    ui.items.isEmpty() && !ui.loading -> EmptyBox("暂无内容")
-                    else -> VideoGrid(ui.items, onLoadMore = { vm.loadCategory(reset = false) }, bottomPadding = 24.dp + bottomInnerPadding, onClick = onOpenDetail)
+                    ui.loading && ui.items.isEmpty() ->
+                        Box(Modifier.fillMaxSize().padding(top = topPad)) { ShimmerGrid() }
+                    ui.error != null && ui.items.isEmpty() ->
+                        Box(Modifier.fillMaxSize().padding(top = topPad)) {
+                            ErrorBox(ui.error ?: "") { vm.loadCategory(reset = true) }
+                        }
+                    ui.items.isEmpty() && !ui.loading -> Box(Modifier.fillMaxSize().padding(top = topPad)) {
+                        EmptyBox("暂无内容")
+                    }
+                    else -> VideoGrid(
+                        ui.items,
+                        onLoadMore = { vm.loadCategory(reset = false) },
+                        bottomPadding = 24.dp + bottomInnerPadding,
+                        topPadding = topPad,
+                        onClick = onOpenDetail,
+                    )
                 }
                 if (ui.loading && ui.items.isNotEmpty()) {
                     CircularProgressIndicator(
@@ -120,28 +145,10 @@ fun CategoryScreen(
     }
 }
 
-/** 筛选按钮: 选中态走主题主色(panda 模式即黑底白字/白底黑字), 全 App 统一 */
-@Composable
-private fun PandaChip(selected: Boolean, onClick: () -> Unit, label: String) {
-    FilterChip(
-        selected = selected,
-        onClick = {
-            com.zysher.ztv.ui.util.Haptics.tap()
-            onClick()
-        },
-        label = { Text(label) },
-        colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            labelColor = MaterialTheme.colorScheme.onSurface,
-            selectedContainerColor = MaterialTheme.colorScheme.primary,
-            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-        ),
-    )
-}
-
-/** 单行筛选: "全部" + 候选值; 传 null = 全部 */
+/** 单行筛选: "全部" + 候选值; 传 null = 全部（v5.4.2 胶囊改液态玻璃） */
 @Composable
 private fun FilterRow(
+    backdrop: LayerBackdrop?,
     label: String,
     values: List<String>,
     selected: String?,
@@ -154,16 +161,16 @@ private fun FilterRow(
         Text(
             label,
             style = MaterialTheme.typography.labelMedium,
-            // v5.2.0: 浅色模式 onSurfaceVariant 是浅灰看不清 → onSurface
             color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.padding(start = 16.dp),
+            modifier = Modifier.padding(end = 6.dp),
         )
         LazyRow(
-            contentPadding = PaddingValues(horizontal = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.weight(1f),
         ) {
             item {
-                PandaChip(
+                GlassChip(
+                    backdrop = backdrop,
                     selected = selected == null,
                     onClick = { onSelect(null) },
                     label = "全部",
@@ -171,7 +178,8 @@ private fun FilterRow(
             }
             items(values.size) { i ->
                 val v = values[i]
-                PandaChip(
+                GlassChip(
+                    backdrop = backdrop,
                     selected = selected == v,
                     onClick = { onSelect(v) },
                     label = v,

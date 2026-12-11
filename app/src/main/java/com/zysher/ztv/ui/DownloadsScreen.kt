@@ -48,6 +48,7 @@ import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.TopAppBar
+import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Back
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -66,34 +67,36 @@ fun DownloadsScreen(onBack: () -> Unit) {
     // v5.0.3: 全页莫奈渐变背景 + 顶栏跟随背景着色
     val monetOn = monetActive()
     val barTint = monetBarTint()
-    val barColor = when {
-        backdrop != null -> Color.Transparent
-        monetOn -> monetBarSolid()
-        else -> MiuixTheme.colorScheme.surface
-    }
 
-    Scaffold(
-        topBar = {
-            BlurredBar(backdrop, tint = if (monetOn) barTint else null) {
-                TopAppBar(
-                    color = barColor,
-                    title = "下载管理",
-                    navigationIcon = {
-                        MiuixIconButton(onClick = onBack) {
-                            MiuixIcon(
-                                imageVector = MiuixIcons.Back,
-                                contentDescription = "返回",
-                            )
-                        }
-                    },
-                    scrollBehavior = scrollBehavior,
-                )
-            }
-        },
-        popupHost = { },
-    ) { innerPadding ->
+    // v5.4.2: 渐变画在 Scaffold 后 + 顶栏纯透明（颜色统一）；内容层喂 backdrop
+    Box(Modifier.fillMaxSize()) {
+        Box(Modifier.matchParentSize().monetGradient())
+        Scaffold(
+            containerColor = Color.Transparent,
+            topBar = {
+                BlurredBar(backdrop, tint = if (monetOn) barTint else null) {
+                    TopAppBar(
+                        color = Color.Transparent,
+                        title = "下载管理",
+                        navigationIcon = {
+                            MiuixIconButton(onClick = {
+                                com.zysher.ztv.ui.util.Haptics.tap()
+                                onBack()
+                            }) {
+                                MiuixIcon(
+                                    imageVector = MiuixIcons.Back,
+                                    contentDescription = "返回",
+                                )
+                            }
+                        },
+                        scrollBehavior = scrollBehavior,
+                    )
+                }
+            },
+            popupHost = { },
+        ) { innerPadding ->
         if (records.isEmpty()) {
-            Box(Modifier.fillMaxSize().monetGradient(), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text("暂无下载记录", style = MaterialTheme.typography.bodyMedium)
             }
             return@Scaffold
@@ -101,7 +104,7 @@ fun DownloadsScreen(onBack: () -> Unit) {
         LazyColumn(
             Modifier
                 .fillMaxSize()
-                .monetGradient()
+                .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)
                 .padding(horizontal = 12.dp),
             contentPadding = innerPadding,
         ) {
@@ -162,12 +165,16 @@ fun DownloadsScreen(onBack: () -> Unit) {
                         }
                         // 操作
                         if (rec.status == DownloadStore.Status.DONE && rec.localUri != null) {
-                            TextButton(onClick = { playLocal(context, rec.localUri!!) }) {
+                            TextButton(onClick = {
+                                com.zysher.ztv.ui.util.Haptics.tap()
+                                playLocal(context, rec.localUri!!)
+                            }) {
                                 Text("播放")
                             }
                         }
                         if (rec.status == DownloadStore.Status.FAILED) {
                             TextButton(onClick = {
+                                com.zysher.ztv.ui.util.Haptics.tap()
                                 DownloadStore.update(rec.id) { it.copy(status = DownloadStore.Status.QUEUED, done = 0) }
                                 com.zysher.ztv.download.DownloadService.start(context)
                             }) {
@@ -175,6 +182,7 @@ fun DownloadsScreen(onBack: () -> Unit) {
                             }
                         }
                         IconButton(onClick = {
+                            com.zysher.ztv.ui.util.Haptics.tick()
                             // 同时删除已落盘文件
                             rec.localUri?.let { uri ->
                                 runCatching { context.contentResolver.delete(Uri.parse(uri), null, null) }
@@ -192,8 +200,10 @@ fun DownloadsScreen(onBack: () -> Unit) {
             }
             item { Spacer(Modifier.height(24.dp)) }
         }
+        }
     }
-}
+    }
+
 
 /** 字节数 → 人类可读（以 MB 为主单位：≥1GB 用 GB，其余一律 MB，不显示 B/KB 小单位） */
 private fun formatBytes(b: Long): String = when {

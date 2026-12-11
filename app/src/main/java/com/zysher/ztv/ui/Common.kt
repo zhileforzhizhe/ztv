@@ -140,6 +140,8 @@ fun VideoGrid(
     modifier: Modifier = Modifier,
     onLoadMore: (() -> Unit)? = null,
     bottomPadding: Dp = 104.dp,
+    /** v5.4.2: 顶部预留（顶栏+玻璃 chips 浮层高度）——网格本体仍全屏铺满，滚动时封面从浮层后穿过 */
+    topPadding: Dp = 10.dp,
     onClick: (VideoItem) -> Unit,
 ) {
     val state: LazyGridState = rememberLazyGridState()
@@ -160,7 +162,7 @@ fun VideoGrid(
         state = state,
         modifier = modifier.fillMaxSize(),
         // 底部留出底栏空间, 内容从玻璃下透出
-        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 10.dp, bottom = bottomPadding),
+        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = topPadding, bottom = bottomPadding),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -234,7 +236,10 @@ fun HeroBanner(item: VideoItem, onPlay: (VideoItem) -> Unit) {
                 Modifier
                     .clip(RoundedCornerShape(50))
                     .background(Color.White)
-                    .clickable { onPlay(item) }
+                    .clickable {
+                        com.zysher.ztv.ui.util.Haptics.tap()
+                        onPlay(item)
+                    }
                     .padding(horizontal = 20.dp, vertical = 9.dp),
                 verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
             ) {
@@ -300,36 +305,43 @@ fun ContinueWatchingRow(
     entries: List<com.zysher.ztv.history.WatchHistory.Entry>,
     onResume: (com.zysher.ztv.history.WatchHistory.Entry) -> Unit,
 ) {
-    Column {
-        Row(
-            Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                Modifier
-                    .size(width = 4.dp, height = 16.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(MaterialTheme.colorScheme.primary),
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                "继续观看",
-                color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onBackground,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-            )
-        }
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
+    // v5.4.2: 圆角矩形包裹（标题+横滑一体）——卡片滑动消失边界在矩形左右
+    // 边界而非屏幕边缘，与屏幕边界留距
+    Column(Modifier.padding(horizontal = 12.dp)) {
+        Box(Modifier.clip(RoundedCornerShape(20.dp))) {
+            Column {
+                Row(
+                    Modifier.padding(horizontal = 6.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        Modifier
+                            .size(width = 4.dp, height = 16.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(MaterialTheme.colorScheme.primary),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "继续观看",
+                        color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onBackground,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
             items(entries.size, key = { entries[it].vodId }) { i ->
                 val e = entries[i]
                 Column(
                     Modifier
                         .width(110.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .clickable { onResume(e) },
+                        .clickable {
+                        com.zysher.ztv.ui.util.Haptics.tap()
+                        onResume(e)
+                    },
                 ) {
                     Box(
                         Modifier
@@ -404,6 +416,8 @@ fun ContinueWatchingRow(
                 }
             }
         }
+        }
+        }
     }
 }
 
@@ -425,7 +439,10 @@ fun ErrorBox(msg: String, modifier: Modifier = Modifier, onRetry: () -> Unit) {
                 modifier = Modifier.padding(horizontal = 32.dp),
             )
             Spacer(Modifier.height(12.dp))
-            Button(onClick = onRetry) { Text("重试") }
+            Button(onClick = {
+                com.zysher.ztv.ui.util.Haptics.tap()
+                onRetry()
+            }) { Text("重试") }
         }
     }
 }
@@ -554,7 +571,13 @@ fun HeroCarousel(
             }
         }
     }
-    Box {
+    // v5.4.2: 圆角矩形包裹——与屏幕左右边缘留距，翻页边界在矩形左右边界
+    // 而非屏幕边缘（不再贴屏幕边）
+    Box(
+        Modifier
+            .padding(horizontal = 12.dp)
+            .clip(RoundedCornerShape(22.dp)),
+    ) {
         HorizontalPager(state = pagerState) { page ->
             HeroBanner(items[page], onOpenDetail)
         }

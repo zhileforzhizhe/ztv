@@ -183,6 +183,16 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
     // 系统按默认路由/打断处理)；音效增强(audiofx 三件套)挂其音频会话
     val player = remember {
         ExoPlayer.Builder(context)
+            // v5.4.2: 长按 3x 松手恢复慢根治。默认 Sonic 变速要等已写进
+            // AudioTrack 的音频缓冲(~0.5s 的 3x 拉伸音频)排干才切换速率，
+            // 视频跟音频时钟走 → 松手体感延迟半秒不干脆。开启
+            // AudioTrack 原生 playbackParams（平台 timestretch）后速率
+            // 变化在 track 层即时生效（缓冲整体重定速率）；不支持的平台
+            // 自动回退 Sonic 路径，无副作用。
+            .setRenderersFactory(
+                androidx.media3.exoplayer.DefaultRenderersFactory(context)
+                    .setEnableAudioTrackPlaybackParams(true),
+            )
             .setTrackSelector(trackSelector)
             .setAudioAttributes(
                 androidx.media3.common.AudioAttributes.Builder()
@@ -203,6 +213,24 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
     var ended by remember { mutableStateOf(false) }
     var speed by remember { mutableStateOf(1f) }
     var audioSessionId by remember { mutableStateOf(0) } // v5.1.0: 音频会话 id(音效增强挂载点)
+
+    // v5.4.2: 音效不生效根治——预生成音频会话显式设给播放器。此前只被动等
+    // onAudioSessionIdChanged 回调：部分 OEM 设备 sink 起播前不回调/回调
+    // 不可靠，audioSessionId 一直是 0 → 四个效果器一个都没挂上，播放中
+    // 开关/调参自然毫无效果（且全程静默无报错）。预生成会话在起播前就把
+    // 效果器挂好；失败仍回退监听器路径。
+    LaunchedEffect(player) {
+        if (audioSessionId == 0) {
+            runCatching {
+                val am = context.getSystemService(android.media.AudioManager::class.java)
+                val sid = am?.generateAudioSessionId() ?: android.media.AudioManager.ERROR
+                if (sid != android.media.AudioManager.ERROR && player.audioSessionId == 0) {
+                    player.setAudioSessionId(sid)
+                    audioSessionId = sid
+                }
+            }
+        }
+    }
 
     // ---- 控制层状态 ----
     var controllerVisible by remember { mutableStateOf(true) }

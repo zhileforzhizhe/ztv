@@ -1,5 +1,7 @@
 package com.zysher.ztv.ui
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Spacer
@@ -31,7 +33,7 @@ import com.zysher.ztv.ui.util.monetGradient
 import com.zysher.ztv.ui.util.rememberBlurBackdrop
 import top.yukonga.miuix.kmp.basic.TopAppBar
 
-/** 首页 — KSU HomePagerMiuix 结构: Scaffold + GlassTopAppBar + LazyColumn */
+/** 首页 — KSU HomePagerMiuix 结构: Scaffold + GlassTopAppBar + LazyColumn（v5.4.2 全屏贯通改版） */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
@@ -44,8 +46,8 @@ fun HomeScreen(
     val history by com.zysher.ztv.history.WatchHistory.entries.collectAsState()
     val navigator = com.zysher.ztv.ui.navigation.LocalNavigator.current
     val scrollBehavior = MiuixScrollBehavior()
-    val enableBlur = LocalEnableBlur.current
-    val backdrop = rememberBlurBackdrop(enableBlur)
+    // v5.4.2: 真实内容层 backdrop（封面流），顶栏玻璃取样它
+    val backdrop = com.zysher.ztv.LocalContentBackdrop.current
 
     // ---- 整页莫奈背景(v5.0.3 全局化): 首页轮播取色写入 MonetBg 单例 ----
     // 五个主 tab + 所有推入页共用同一组渐变色(monetGradient), 跨页视觉连续。
@@ -82,46 +84,46 @@ fun HomeScreen(
     val monetOn = com.zysher.ztv.ui.util.monetActive()
     val barTint = com.zysher.ztv.ui.util.monetBarTint()
 
-    Scaffold(
-        topBar = {
-            BlurredBar(backdrop, tint = if (monetOn) barTint else null) {
-                TopAppBar(
-                    color = when {
-                        backdrop != null -> androidx.compose.ui.graphics.Color.Transparent
-                        monetOn -> monetBarSolid()
-                        else -> top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.surface
-                    },
-                    title = "ZTV",
-                    scrollBehavior = scrollBehavior,
-                )
-            }
-        },
-        popupHost = { },
-    ) { innerPadding ->
-        PullToRefreshBox(
-            isRefreshing = home.refreshing,
-            onRefresh = { vm.refreshHome(pull = true) },
-            // 整页莫奈背景(v5.0.3): 全局渐变修饰符, 换封面 3.5s 匀速无感过渡(v5.0.4)
-            modifier = Modifier
-                .fillMaxSize()
-                .monetGradient(),
-        ) {
-            when {
-                home.loading -> {
-                    androidx.compose.foundation.layout.Column(Modifier.fillMaxSize()) {
-                        ShimmerSection()
-                        Spacer(Modifier.height(18.dp))
-                        ShimmerSection()
-                    }
+    // v5.4.2: 渐变画在 Scaffold 后面（含顶栏/状态栏区域）——顶栏透明后颜色全屏统一
+    Box(Modifier.fillMaxSize()) {
+        Box(Modifier.matchParentSize().monetGradient())
+        Scaffold(
+            containerColor = androidx.compose.ui.graphics.Color.Transparent,
+            topBar = {
+                BlurredBar(backdrop, tint = if (monetOn) barTint else null) {
+                    TopAppBar(
+                        // v5.4.2: 顶栏完全透明——渐变画在 Scaffold 后面，颜色统一无色块
+                        color = androidx.compose.ui.graphics.Color.Transparent,
+                        title = "ZTV",
+                        scrollBehavior = scrollBehavior,
+                    )
                 }
-                home.error != null && home.sections.isEmpty() ->
-                    ErrorBox(home.error ?: "") { vm.refreshHome() }
-                else -> LazyColumn(
-                    Modifier
-                        .fillMaxSize()
-                        .nestedScroll(scrollBehavior.nestedScrollConnection),
-                    contentPadding = innerPadding,
+            },
+            popupHost = { },
+        ) { innerPadding ->
+            PullToRefreshBox(
+                isRefreshing = home.refreshing,
+                onRefresh = { vm.refreshHome(pull = true) },
+                modifier = Modifier.fillMaxSize(),
             ) {
+                when {
+                    home.loading -> {
+                        androidx.compose.foundation.layout.Column(Modifier.fillMaxSize()) {
+                            ShimmerSection()
+                            Spacer(Modifier.height(18.dp))
+                            ShimmerSection()
+                        }
+                    }
+                    home.error != null && home.sections.isEmpty() ->
+                        ErrorBox(home.error ?: "") { vm.refreshHome() }
+                    else -> LazyColumn(
+                        Modifier
+                            .fillMaxSize()
+                            .nestedScroll(scrollBehavior.nestedScrollConnection),
+                        // v5.4.2: 顶部不留白——轮播从状态栏后面开始（封面流贯通到顶），
+                        // 顶栏透明叠加其上；底部只留底栏
+                        contentPadding = PaddingValues(bottom = innerPadding.calculateBottomPadding()),
+                ) {
                 // 奈飞式 Hero 轮播横幅（首页第一屏大图: 各精选分区首片轮播, 6s 自动换页）
                 if (heroes.isNotEmpty()) {
                     item(key = "hero") {
@@ -159,5 +161,6 @@ fun HomeScreen(
                 }
             }
         }
+    }
     }
 }

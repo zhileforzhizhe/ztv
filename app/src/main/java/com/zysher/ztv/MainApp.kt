@@ -42,6 +42,7 @@ import com.zysher.ztv.ui.util.rememberBlurBackdrop
 import com.zysher.ztv.ui.util.rememberContentReady
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.blur.LayerBackdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -57,6 +58,15 @@ sealed interface AppState {
 }
 
 val LocalMainPagerState = staticCompositionLocalOf<MainPagerState> { error("LocalMainPagerState not provided") }
+
+/**
+ * v5.4.2: 主 tab 层的真实内容层 backdrop（封面流）——主 App 内容包在
+ * layerBackdrop(blurBackdrop) 里（本来只供底栏取样），经此 Local 下发给
+ * 各屏顶栏/玻璃 chips/筛选器，全部取样真实封面流（此前各屏自造的
+ * rememberBlurBackdrop 没有内容层喂数据，"玻璃"只是模糊纯色 = 死色块，
+ * 顶栏发深、玻璃感全无的根因）。null = 设备不支持 blur。
+ */
+val LocalContentBackdrop = staticCompositionLocalOf<LayerBackdrop?> { null }
 
 /**
  * 主屏（prelook MainScreen / KernelSU 同款结构）：
@@ -115,7 +125,8 @@ fun MainScreen(
     MainScreenBackHandler(mainPagerState, navigator)
 
     CompositionLocalProvider(
-        LocalMainPagerState provides mainPagerState
+        LocalMainPagerState provides mainPagerState,
+        LocalContentBackdrop provides blurBackdrop,
     ) {
         val contentReady = rememberContentReady()
 

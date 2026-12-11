@@ -91,6 +91,8 @@ class MainActivity : ComponentActivity() {
         // 上次未完成的下载自动续传（进程被杀时 RUNNING 已在 init 中归位 QUEUED）
         // 全局震动反馈(按钮点按清脆触感)
         com.zysher.ztv.ui.util.Haptics.init(this)
+        // v5.4.2: 震感主开关快照同步(设置「震动反馈」, 默认开)
+        com.zysher.ztv.ui.util.Haptics.enabled = ZtvPrefs.hapticsEnabledFlow.value
         if (DownloadStore.hasQueued()) {
             com.zysher.ztv.download.DownloadService.start(this)
         }

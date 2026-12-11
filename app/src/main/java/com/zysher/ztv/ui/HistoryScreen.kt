@@ -51,6 +51,7 @@ import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.TopAppBar
+import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Back
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -78,36 +79,42 @@ fun HistoryScreen(vm: AppViewModel, onBack: () -> Unit) {
     // v5.0.3: 全页莫奈渐变背景 + 顶栏跟随背景着色
     val monetOn = monetActive()
     val barTint = monetBarTint()
-    val barColor = when {
-        backdrop != null -> Color.Transparent
-        monetOn -> monetBarSolid()
-        else -> MiuixTheme.colorScheme.surface
-    }
 
-    Scaffold(
-        topBar = {
-            BlurredBar(backdrop, tint = if (monetOn) barTint else null) {
-                TopAppBar(
-                    color = barColor,
-                    title = "播放历史",
-                    navigationIcon = {
-                        MiuixIconButton(onClick = onBack) {
-                            MiuixIcon(imageVector = MiuixIcons.Back, contentDescription = "返回")
-                        }
-                    },
-                    actions = {
-                        if (entries.isNotEmpty()) {
-                            TextButton(onClick = { WatchHistory.clear() }) { Text("清空") }
-                        }
-                    },
-                    scrollBehavior = scrollBehavior,
-                )
-            }
-        },
-        popupHost = { },
-    ) { innerPadding ->
+    // v5.4.2: 渐变画在 Scaffold 后 + 顶栏纯透明（颜色统一）；内容层喂给
+    // backdrop 供顶栏玻璃取样（layerBackdrop 记录本屏内容）
+    Box(Modifier.fillMaxSize()) {
+        Box(Modifier.matchParentSize().monetGradient())
+        Scaffold(
+            containerColor = Color.Transparent,
+            topBar = {
+                BlurredBar(backdrop, tint = if (monetOn) barTint else null) {
+                    TopAppBar(
+                        color = Color.Transparent,
+                        title = "播放历史",
+                        navigationIcon = {
+                            MiuixIconButton(onClick = {
+                                com.zysher.ztv.ui.util.Haptics.tap()
+                                onBack()
+                            }) {
+                                MiuixIcon(imageVector = MiuixIcons.Back, contentDescription = "返回")
+                            }
+                        },
+                        actions = {
+                            if (entries.isNotEmpty()) {
+                                TextButton(onClick = {
+                                    com.zysher.ztv.ui.util.Haptics.tap()
+                                    WatchHistory.clear()
+                                }) { Text("清空") }
+                            }
+                        },
+                        scrollBehavior = scrollBehavior,
+                    )
+                }
+            },
+            popupHost = { },
+        ) { innerPadding ->
         if (entries.isEmpty()) {
-            Box(Modifier.fillMaxSize().monetGradient(), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text("暂无播放记录", style = MaterialTheme.typography.bodyMedium)
             }
             return@Scaffold
@@ -115,7 +122,7 @@ fun HistoryScreen(vm: AppViewModel, onBack: () -> Unit) {
         LazyColumn(
             Modifier
                 .fillMaxSize()
-                .monetGradient()
+                .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)
                 .padding(horizontal = 12.dp),
             contentPadding = innerPadding,
         ) {
@@ -129,6 +136,7 @@ fun HistoryScreen(vm: AppViewModel, onBack: () -> Unit) {
                         Modifier
                             .fillMaxWidth()
                             .clickable {
+                                com.zysher.ztv.ui.util.Haptics.tap()
                                 vm.playDirect(e.vodId)
                                 navigator.push(Route.Player(e.vodId))
                             }
@@ -216,7 +224,10 @@ fun HistoryScreen(vm: AppViewModel, onBack: () -> Unit) {
                         }
 
                         // 删除单条
-                        TextButton(onClick = { WatchHistory.remove(e.vodId) }) {
+                        TextButton(onClick = {
+                            com.zysher.ztv.ui.util.Haptics.tick()
+                            WatchHistory.remove(e.vodId)
+                        }) {
                             Text("删除", style = MaterialTheme.typography.labelMedium)
                         }
                     }
@@ -224,5 +235,7 @@ fun HistoryScreen(vm: AppViewModel, onBack: () -> Unit) {
             }
             item { Spacer(Modifier.height(28.dp)) }
         }
+        }
     }
-}
+    }
+

@@ -116,11 +116,6 @@ fun ColorPaletteScreen(
     // v5.0.3: 全页莫奈渐变背景 + 顶栏跟随背景着色
     val monetOn = monetActive()
     val barTint = monetBarTint()
-    val barColor = when {
-        blurActive -> Color.Transparent
-        monetOn -> monetBarSolid()
-        else -> colorScheme.surface
-    }
     val scope = rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current
 
@@ -154,48 +149,54 @@ fun ColorPaletteScreen(
     val currentColorSpec = runCatching { ColorSpec.SpecVersion.valueOf(colorSpec) }.getOrDefault(ColorSpec.SpecVersion.SPEC_2025)
     val isDark = currentColorMode.isDark || currentColorMode.isSystem && isSystemInDarkTheme()
 
-    Scaffold(
-        topBar = {
-            BlurredBar(backdrop, tint = if (monetOn) barTint else null) {
-                TopAppBar(
-                    color = barColor,
-                    title = "主题设置",
-                    navigationIcon = {
-                        IconButton(
-                            onClick = onBack
-                        ) {
-                            val layoutDirection = LocalLayoutDirection.current
-                            Icon(
-                                modifier = Modifier.graphicsLayer {
-                                    if (layoutDirection == LayoutDirection.Rtl) scaleX = -1f
+    Box(Modifier.fillMaxSize()) {
+        // v5.4.2: 渐变画在 Scaffold 后 + 顶栏纯透明（颜色统一）
+        Box(Modifier.matchParentSize().monetGradient())
+        Scaffold(
+            containerColor = Color.Transparent,
+            topBar = {
+                BlurredBar(backdrop, tint = if (monetOn) barTint else null) {
+                    TopAppBar(
+                        color = Color.Transparent,
+                        title = "主题设置",
+                        navigationIcon = {
+                            IconButton(
+                                onClick = {
+                                    com.zysher.ztv.ui.util.Haptics.tap()
+                                    onBack()
                                 },
-                                imageVector = MiuixIcons.Back,
-                                contentDescription = null,
-                                tint = colorScheme.onBackground
-                            )
-                        }
-                    },
-                    scrollBehavior = scrollBehavior,
-                )
-            }
-        },
-        popupHost = { },
-        contentWindowInsets = WindowInsets.systemBars.add(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal)
-    ) { innerPadding ->
-        val showScaleDialog = rememberSaveable { mutableStateOf(false) }
+                            ) {
+                                val layoutDirection = LocalLayoutDirection.current
+                                Icon(
+                                    modifier = Modifier.graphicsLayer {
+                                        if (layoutDirection == LayoutDirection.Rtl) scaleX = -1f
+                                    },
+                                    imageVector = MiuixIcons.Back,
+                                    contentDescription = null,
+                                    tint = colorScheme.onBackground
+                                )
+                            }
+                        },
+                        scrollBehavior = scrollBehavior,
+                    )
+                }
+            },
+            popupHost = { },
+            contentWindowInsets = WindowInsets.systemBars.add(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal)
+        ) { innerPadding ->
+            val showScaleDialog = rememberSaveable { mutableStateOf(false) }
 
-        Box(modifier = if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier) {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .monetGradient()
-                    .scrollEndHaptic()
-                    .overScrollVertical()
-                    .nestedScroll(scrollBehavior.nestedScrollConnection)
-                    .padding(horizontal = 12.dp),
-                contentPadding = innerPadding,
-                overscrollEffect = null,
-            ) {
+            Box(modifier = if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier) {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .scrollEndHaptic()
+                        .overScrollVertical()
+                        .nestedScroll(scrollBehavior.nestedScrollConnection)
+                        .padding(horizontal = 12.dp),
+                    contentPadding = innerPadding,
+                    overscrollEffect = null,
+                ) {
                 item {
                     Spacer(modifier = Modifier.height(32.dp))
                     ThemePreviewCard(
@@ -492,7 +493,10 @@ fun ColorPaletteScreen(
                                     color = colorScheme.onSurfaceVariantActions,
                                 )
                             },
-                            onClick = { showScaleDialog.value = !showScaleDialog.value },
+                            onClick = {
+                                com.zysher.ztv.ui.util.Haptics.tap()
+                                showScaleDialog.value = !showScaleDialog.value
+                            },
                             holdDownState = showScaleDialog.value,
                             bottomAction = {
                                 Slider(
@@ -533,9 +537,11 @@ fun ColorPaletteScreen(
                     )
                 }
             }
+            }
         }
     }
-}
+    }
+
 
 /** KernelSU ThemePreviewCardMiuix 同款：手机形状主题预览卡 */
 @SuppressLint("ConfigurationScreenWidthHeight")
