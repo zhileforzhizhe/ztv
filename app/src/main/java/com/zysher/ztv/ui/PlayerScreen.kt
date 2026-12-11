@@ -147,7 +147,7 @@ private val BiliPink = Color(0xFFFB7299)
 /**
  * 全屏播放器 — bilibili 风格控制层:
  * - 自绘控制器: 上下渐变遮罩 + 时间/缓冲进度条(拖动加粗+时间气泡) + 选集/倍速/全屏
- * - 手势: 单击显隐控制层 / 双击播放暂停 / 横滑快进(预览) / 长按 2x 倍速 / 双指缩放
+ * - 手势: 单击显隐控制层 / 双击播放暂停 / 横滑快进(预览) / 长按 3x 倍速 / 双指缩放
  *   (左右分区双击快进快退、边缘竖滑亮度音量已按需求移除)
  * - 自动隐藏 4s / 播完自动下一集 / 横屏返回先退全屏
  * - 竖屏: 16:9 画面 + 线路切换 + 选集面板; 横屏: 全屏 + 选集底部弹层
@@ -178,7 +178,20 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
 
     // 挂 trackSelector: 声道偏好(自动/立体声/单声道)经 maxAudioChannelCount 选轨
     val trackSelector = remember { androidx.media3.exoplayer.trackselection.DefaultTrackSelector(context) }
-    val player = remember { ExoPlayer.Builder(context).setTrackSelector(trackSelector).build() }
+    // v5.1.0: 补音频属性——媒体用途+影视内容类型+音频焦点托管(此前完全没设,
+    // 系统按默认路由/打断处理)；音效增强(audiofx 三件套)挂其音频会话
+    val player = remember {
+        ExoPlayer.Builder(context)
+            .setTrackSelector(trackSelector)
+            .setAudioAttributes(
+                androidx.media3.common.AudioAttributes.Builder()
+                    .setUsage(androidx.media3.common.C.USAGE_MEDIA)
+                    .setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MOVIE)
+                    .build(),
+                /* handleAudioFocus = */ true,
+            )
+            .build()
+    }
 
     // ---- 播放器状态 ----
     var isPlaying by remember { mutableStateOf(false) }
@@ -188,6 +201,7 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
     var bufferedMs by remember { mutableStateOf(0L) }
     var ended by remember { mutableStateOf(false) }
     var speed by remember { mutableStateOf(1f) }
+    var audioSessionId by remember { mutableStateOf(0) } // v5.1.0: 音频会话 id(音效增强挂载点)
 
     // ---- 控制层状态 ----
     var controllerVisible by remember { mutableStateOf(true) }
@@ -239,8 +253,22 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
 
             override fun onPlaybackStateChanged(state: Int) {
                 isBuffering = state == Player.STATE_BUFFERING
-                if (state == Player.STATE_READY) durationMs = player.duration.coerceAtLeast(0L)
+                if (state == Player.STATE_READY) {
+                    durationMs = player.duration.coerceAtLeast(0L)
+                    // v5.1.0: 已成功起播——此后再出错算中途断流, 不自动换线
+                    vm.markPlaybackReady()
+                }
                 if (state == Player.STATE_ENDED) ended = true
+            }
+
+            // v5.1.0: 音频会话 id(音效增强三件套挂载点)
+            override fun onAudioSessionIdChanged(sessionId: Int) {
+                audioSessionId = sessionId
+            }
+
+            // v5.1.0: 播放器错误——首次起播失败交 VM 按线路失败处置(自动换源)
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                vm.onPlaybackError(error.errorCodeName)
             }
 
             override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
@@ -299,10 +327,8 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
     val fullscreen = landscape || portraitFull
     LaunchedEffect(fullscreen) { setSystemBarsHidden(activity, fullscreen) }
 
-    // 画中画: 只渲染画面区(窗口即视频), 控制层全收
-    val inPip = com.zysher.ztv.ui.util.PipState.pip.value
-    LaunchedEffect(inPip) { if (inPip) controllerVisible = false }
-    val fullscreenOrPip = fullscreen || inPip
+    // v5.1.0: 画中画模式已移除——按 Home 退后台即暂停（MainActivity.onStop），无小窗
+    val fullscreenOrPip = fullscreen
 
     // ---- 播放历史: 断点续播 + 进度保存 ----
     // 源/集的续播已在 VM 层完成（AppViewModel.playDirect 直接用历史起播，所有入口统一走
@@ -400,6 +426,53 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
     val audioMuted by com.zysher.ztv.ZtvPrefs.audioMutedFlow.collectAsState()
     LaunchedEffect(playerVolume, audioMuted) {
         player.volume = if (audioMuted) 0f else playerVolume
+    }
+
+    // v5.1.0: 音效增强三件套(设置 → 声音设置)——android.media.audiofx 挂播放器
+    // 音频会话, 开关即时生效(DisposableEffect key 变化即重建/释放)
+    val fxSurround by com.zysher.ztv.ZtvPrefs.fxSurroundFlow.collectAsState()
+    val fxBass by com.zysher.ztv.ZtvPrefs.fxBassFlow.collectAsState()
+    val fxLoudness by com.zysher.ztv.ZtvPrefs.fxLoudnessFlow.collectAsState()
+    DisposableEffect(audioSessionId, fxSurround) {
+        var fx: android.media.audiofx.Virtualizer? = null
+        if (audioSessionId > 0 && fxSurround) {
+            runCatching { fx = android.media.audiofx.Virtualizer(0, audioSessionId).apply { enabled = true } }
+        }
+        onDispose { runCatching { fx?.release() } }
+    }
+    DisposableEffect(audioSessionId, fxBass) {
+        var fx: android.media.audiofx.BassBoost? = null
+        if (audioSessionId > 0 && fxBass) {
+            runCatching {
+                fx = android.media.audiofx.BassBoost(0, audioSessionId).apply {
+                    setStrength(500) // 500/1000 中档低音增益
+                    enabled = true
+                }
+            }
+        }
+        onDispose { runCatching { fx?.release() } }
+    }
+    DisposableEffect(audioSessionId, fxLoudness) {
+        var fx: android.media.audiofx.LoudnessEnhancer? = null
+        if (audioSessionId > 0 && fxLoudness) {
+            runCatching {
+                fx = android.media.audiofx.LoudnessEnhancer(audioSessionId).apply {
+                    setTargetGain(600) // +6dB 响度提升
+                    enabled = true
+                }
+            }
+        }
+        onDispose { runCatching { fx?.release() } }
+    }
+
+    // v5.1.0: 自动换线浮层 1.6s 自动消失 + 换线成功清脆震感
+    val switchNoticeTop by vm.switchNotice.collectAsState()
+    LaunchedEffect(switchNoticeTop) {
+        if (switchNoticeTop != null) {
+            com.zysher.ztv.ui.util.Haptics.success()
+            delay(1600)
+            vm.clearSwitchNotice()
+        }
     }
 
     // 控制层自动隐藏 (播放中 4s, 官方 bilibili 同款)
@@ -692,14 +765,14 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                                     return true
                                 }
 
-                                // 长按 2x 倍速畅看 (SpeedController.startOverride 同款) + 触觉反馈
+                                // 长按 3x 倍速畅看 (v5.1.0: 2x→3x) + 触觉反馈
                                 override fun onLongPress(e: android.view.MotionEvent) {
                                     performHapticFeedback(
                                         android.view.HapticFeedbackConstants.LONG_PRESS,
                                     )
                                     if (!speedBoost) {
                                         speedBoost = true
-                                        player.setPlaybackSpeed(2f)
+                                        player.setPlaybackSpeed(3f)
                                     }
                                 }
 
@@ -882,7 +955,7 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                 }
             }
 
-            // 长按 2x 倍速畅看提示 (bilibili-pure SpeedController 同款)
+            // 长按 3x 倍速畅看提示 (bilibili-pure SpeedController 同款, v5.1.0: 2x→3x)
             if (speedBoost) {
                 Box(
                     Modifier
@@ -891,7 +964,38 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                         .background(Color.Black.copy(alpha = 0.55f))
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                 ) {
-                    Text("2.0x 倍速畅看中", color = Color.White, fontSize = 13.sp)
+                    Text("3.0x 倍速畅看中", color = Color.White, fontSize = 13.sp)
+                }
+            }
+
+            // v5.1.0: 手选线路失败 → 询问是否自动换线（自动换源总开关见设置页）
+            val switchPrompt by vm.switchPrompt.collectAsState()
+            if (switchPrompt != null) {
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = vm::dismissSwitchPrompt,
+                    title = { Text("线路无法播放", fontWeight = FontWeight.Bold) },
+                    text = { Text("当前线路「$switchPrompt」无法播放，是否自动切换到其他线路？") },
+                    confirmButton = {
+                        TextButton(onClick = vm::confirmSwitchSource) { Text("切换线路") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = vm::dismissSwitchPrompt) { Text("取消") }
+                    },
+                )
+            }
+
+            // v5.1.0: 自动换线浮层（顶中，1.6s 自动消失）
+            val switchNotice by vm.switchNotice.collectAsState()
+            if (switchNotice != null) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 40.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Color.Black.copy(alpha = 0.55f))
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                ) {
+                    Text("已切换线路：$switchNotice", color = Color.White, fontSize = 12.sp)
                 }
             }
 
@@ -935,8 +1039,8 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                 }
             }
 
-            // 投屏中: 顶栏下小胶囊(点击展开投屏控制面板); 画中画时隐藏
-            if (cast.active && !inPip) {
+            // 投屏中: 顶栏下小胶囊(点击展开投屏控制面板)
+            if (cast.active) {
                 Row(
                     Modifier
                         .align(Alignment.TopCenter)
@@ -1056,7 +1160,8 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                         BiliTextBtn("下载") { downloadCurrent() }
                         BiliTextBtn("复制") { copyCurrent() }
                         IconButton(onClick = {
-                            com.zysher.ztv.ui.util.Haptics.tap()
+                            // v5.1.0: 全屏切换属重操作——触感升级 heavy 档
+                            com.zysher.ztv.ui.util.Haptics.heavy()
                             toggleFullscreen()
                         }) {
                             Icon(
@@ -1071,7 +1176,7 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
             }
 
             // v5.0.3: 画面放大时常驻「复位缩放」胶囊(控制层隐藏也可见, 一键回 1x 居中)
-            if (zoomed && !inPip) {
+            if (zoomed) {
                 Row(
                     Modifier
                         .align(Alignment.TopEnd)
@@ -1729,6 +1834,10 @@ private fun setSystemBarsHidden(activity: Activity?, hide: Boolean) {
         val controller = activity.window.insetsController
         if (hide) {
             controller?.hide(android.view.WindowInsets.Type.systemBars())
+            // v5.1.0: 滑动只瞬时呼出系统栏(自动收回)——此前未设, 手势呼出后
+            // 状态栏/小白条常驻不退, 即用户所见"全屏还在显示"
+            controller?.systemBarsBehavior =
+                android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         } else {
             controller?.show(android.view.WindowInsets.Type.systemBars())
         }

@@ -39,6 +39,7 @@ import com.zysher.ztv.ui.theme.LocalEnableBlur
 import com.zysher.ztv.ui.util.BlurredBar
 import com.zysher.ztv.ui.util.monetActive
 import com.zysher.ztv.ui.util.monetBarTint
+import com.zysher.ztv.ui.util.monetBarSolid
 import com.zysher.ztv.ui.util.monetGradient
 import com.zysher.ztv.ui.util.rememberBlurBackdrop
 import top.yukonga.miuix.kmp.basic.Card
@@ -67,7 +68,7 @@ fun DownloadsScreen(onBack: () -> Unit) {
     val barTint = monetBarTint()
     val barColor = when {
         backdrop != null -> Color.Transparent
-        monetOn -> barTint
+        monetOn -> monetBarSolid()
         else -> MiuixTheme.colorScheme.surface
     }
 

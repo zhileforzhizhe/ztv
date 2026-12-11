@@ -42,6 +42,7 @@ import com.zysher.ztv.ui.theme.isInDarkTheme
 import com.zysher.ztv.ui.util.BlurredBar
 import com.zysher.ztv.ui.util.monetActive
 import com.zysher.ztv.ui.util.monetBarTint
+import com.zysher.ztv.ui.util.monetBarSolid
 import com.zysher.ztv.ui.util.monetGradient
 import com.zysher.ztv.ui.util.monetWaveColor
 import com.zysher.ztv.ui.util.rememberBlurBackdrop
@@ -74,7 +75,7 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
     val barTint = monetBarTint()
     val barColor = when {
         backdrop != null -> Color.Transparent
-        monetOn -> barTint
+        monetOn -> monetBarSolid()
         else -> MiuixTheme.colorScheme.surface
     }
     // v5.0.3: 扭曲波过渡 —— 「应用信息」入口进详情页(dsh-go 同款波浪过场)
@@ -154,7 +155,17 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
                         summary = themeSummary,
                         onClick = { navigator.push(Route.ColorPalette) },
                     )
-
+                    // v5.1.0: 莫奈背景渐变总开关（播放页 MonetBackdrop 独立实现，不受影响）
+                    val monetBg by ZtvPrefs.monetBgFlow.collectAsState()
+                    SwitchPreference(
+                        title = "莫奈背景渐变",
+                        summary = "页面背景跟随封面取色渐变，换色 3.5s 无感过渡；关闭后回纯色背景（播放页不受影响）",
+                        checked = monetBg,
+                        onCheckedChange = {
+                            com.zysher.ztv.ui.util.Haptics.tick()
+                            ZtvPrefs.setMonetBg(it)
+                        },
+                    )
                 }
 
                 // ---- 播放 ----
@@ -169,9 +180,20 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
                         else "${history.size} 部 · 支持断点续播",
                         onClick = { navigator.push(Route.History) },
                     )
+                    // v5.1.0: 播放失败自动换源（默认开）
+                    val autoSwitch by ZtvPrefs.autoSwitchSourceFlow.collectAsState()
+                    SwitchPreference(
+                        title = "自动切换线路",
+                        summary = "播放失败时自动尝试其他线路；手动选择的线路失败会先询问；关闭后不做任何干预",
+                        checked = autoSwitch,
+                        onCheckedChange = {
+                            com.zysher.ztv.ui.util.Haptics.tick()
+                            ZtvPrefs.setAutoSwitchSource(it)
+                        },
+                    )
                     ArrowPreference(
                         title = "声音设置",
-                        summary = "声道偏好 · 播放器音量 · 静音",
+                        summary = "声道偏好 · 音效增强 · 播放器音量 · 静音",
                         onClick = { navigator.push(Route.Audio) },
                     )
                     ArrowPreference(

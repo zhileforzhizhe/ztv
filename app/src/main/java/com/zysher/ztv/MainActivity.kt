@@ -78,11 +78,6 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        // 画中画进出回调(androidx.core 兼容层, 全 API 版本可用):
-        // 播放器布局据此只渲染画面区(窗口即视频, 控制层全收)
-        addOnPictureInPictureModeChangedListener { info ->
-            com.zysher.ztv.ui.util.PipState.pip.value = info.isInPictureInPictureMode
-        }
         // 小白条沉浸：关掉系统强制对比 scrim（API 29+ 默认开）
         if (Build.VERSION.SDK_INT >= 29) {
             window.isNavigationBarContrastEnforced = false
@@ -131,36 +126,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    // ---- 画中画 (v5.0): 播放中按 Home 自动进小窗续播 ----
-
-    override fun onUserLeaveHint() {
-        super.onUserLeaveHint()
-        // 播放中用户回桌面: 进画中画小窗 (API 26+ 免权限)
-        if (Build.VERSION.SDK_INT >= 26 &&
-            com.zysher.ztv.ui.util.PlayerGlobal.isPlaying.value
-        ) {
-            val w = com.zysher.ztv.ui.util.PlayerGlobal.videoW
-            val h = com.zysher.ztv.ui.util.PlayerGlobal.videoH
-            val r = if (h > 0) w.toFloat() / h else 16f / 9f
-            val ratio = when {
-                r > 2.39219f -> android.util.Rational(239219, 100000)
-                r < 0.41841f -> android.util.Rational(41841, 100000)
-                else -> android.util.Rational(w, h)
-            }
-            runCatching {
-                enterPictureInPictureMode(
-                    android.app.PictureInPictureParams.Builder()
-                        .setAspectRatio(ratio)
-                        .build(),
-                )
-            }
-        }
-    }
-
     override fun onStop() {
         super.onStop()
-        // 正常按 Home 播放中会先进画中画不走到这; 走到这里=小窗被划掉/应用真退后台
-        com.zysher.ztv.ui.util.PipState.pip.value = false
+        // v5.1.0: 画中画已移除——退后台直接暂停播放，不再小窗续播。
+        // 顺带收输入法+清焦点（搜索页输入框焦点常驻，不清焦点回前台会自动弹 IME）
+        com.zysher.ztv.ui.util.ImeUtil.hide(this)
         com.zysher.ztv.ui.util.PlayerGlobal.playerRef.value?.pause()
     }
 }
@@ -224,13 +194,12 @@ private fun App(snapshot: ZtvPrefs.Snapshot) {
 
     val navigator = rememberNavigator(Route.Main)
 
-    // v5.0.4: 修「预测返回与波转场同时出现」——应用信息页在栈顶时禁用系统
-    // 预测返回手势（hidden API 运行时切换）：手势不再产生系统预测动画与波
-    // 打架，返回键/手势走 AboutScreen 的 BackHandler → 干净的波退场；
-    // pop 回设置页立即恢复，其他页面预测返回不受影响。
-    val aboutOnTop by remember { derivedStateOf { navigator.backStack.lastOrNull() is Route.About } }
-    LaunchedEffect(enablePredictiveBack, aboutOnTop) {
-        setEnableOnBackInvokedCallback(context.applicationInfo, enablePredictiveBack && !aboutOnTop)
+    // 预测返回开关（设置项）：hidden API 运行时切换系统预测返回手势。
+    // (v5.0.4 曾试过「About 在顶时禁用预测返回」——实测 hidden API 在
+    // Activity.attach 后已读、运行时切换无效，已删；真正的穿帮修法是
+    // Route.About 的 entry 转场设 NavTransitions.None，见 NavDisplay 区)
+    LaunchedEffect(enablePredictiveBack) {
+        setEnableOnBackInvokedCallback(context.applicationInfo, enablePredictiveBack)
     }
 
     // v5.0.3: 扭曲波过渡控制器（设置 → 应用信息 进/出波浪过场, dsh-go 同款）
@@ -364,8 +333,15 @@ private fun App(snapshot: ZtvPrefs.Snapshot) {
                         entry<Route.History>(swipeDismiss = swipeDismiss) {
                             HistoryScreen(vm, onBack = { navigator.pop() })
                         }
-                        // v5.0.3: 应用信息(扭曲波进/出, 返回键走波) —— 右滑预测返回关掉防绕过波
-                        entry<Route.About>(swipeDismiss = NavSwipeDirection.None) {
+                        // v5.1.0: 应用信息(扭曲波进/出) —— 转场改 NavTransitions.None
+                        // 瞬时换页：波退场 pop 时 NavDisplay 不再播 MiuixDefault 出场
+                        // 动画（About 向左视差滑走+淡出），根治「预测返回页面朝右滑
+                        // 与波转场同屏穿帮」；进/出画面由波覆盖层独占。
+                        // swipeDismiss 保持 None 防手势绕过波。
+                        entry<Route.About>(
+                            transition = top.yukonga.miuix.kmp.nav.transition.NavTransitions.None,
+                            swipeDismiss = NavSwipeDirection.None,
+                        ) {
                             AboutScreen(onBack = { navigator.pop() })
                         }
                         entry<Route.SearchHistory>(swipeDismiss = swipeDismiss) {

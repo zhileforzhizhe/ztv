@@ -50,12 +50,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -405,138 +401,6 @@ fun ContinueWatchingRow(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(horizontal = 2.dp),
                     )
-                }
-            }
-        }
-    }
-}
-
-/**
- * 奈飞 TOP 10 横滑（v5.0.4）：榜单前十名改为奈飞招牌的「大描边数字叠竖
- * 海报」横滑——红底 TOP 10 徽章做区头，每项是超粗描边大数字 + 竖海报，
- * 海报压住数字右缘（数字藏在海报后，奈飞 Top 10 同款排版）。
- */
-@Composable
-fun TopTenRow(items: List<VideoItem>, onClick: (VideoItem) -> Unit) {
-    Column {
-        Row(
-            Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            // 奈飞红 TOP 10 徽章（两行小字堆叠）
-            Box(
-                Modifier
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(Color(0xFFE50914))
-                    .padding(horizontal = 6.dp, vertical = 4.dp),
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        "TOP",
-                        color = Color.White,
-                        fontSize = 9.sp,
-                        lineHeight = 10.sp,
-                        fontWeight = FontWeight.Black,
-                    )
-                    Text(
-                        "10",
-                        color = Color.White,
-                        fontSize = 9.sp,
-                        lineHeight = 10.sp,
-                        fontWeight = FontWeight.Black,
-                    )
-                }
-            }
-            Spacer(Modifier.width(8.dp))
-            Text(
-                "榜单前十名",
-                color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onBackground,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-            )
-        }
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            items(items.size) { i ->
-                TopTenCard(rank = i + 1, item = items[i], onClick = onClick)
-            }
-        }
-        Spacer(Modifier.height(4.dp))
-    }
-}
-
-/** TOP 10 单项：超粗描边大数字（底层实心=页面底色 + 顶层灰描边）+ 竖海报叠右缘 */
-@Composable
-private fun TopTenCard(rank: Int, item: VideoItem, onClick: (VideoItem) -> Unit) {
-    val strokeW = with(LocalDensity.current) { 2.5.dp.toPx() }
-    // 数字「镂刻」感：实心=页面底色，描边=灰（深浅主题各自成立）
-    val numFill = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.background
-    val numStroke = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onBackground.copy(alpha = 0.45f)
-    val numberStyle = TextStyle(
-        fontSize = 80.sp,
-        fontWeight = FontWeight.Black,
-    )
-    Box(
-        Modifier
-            .width(164.dp)
-            .clickable {
-                com.zysher.ztv.ui.util.Haptics.tap()
-                onClick(item)
-            },
-    ) {
-        // 大数字（底部对齐，海报盖住其右缘）
-        Box(Modifier.align(Alignment.BottomStart)) {
-            Text(
-                rank.toString(),
-                style = numberStyle,
-                color = numFill,
-            )
-            Text(
-                rank.toString(),
-                style = numberStyle.copy(
-                    drawStyle = Stroke(width = strokeW, join = StrokeJoin.Round),
-                ),
-                color = numStroke,
-            )
-        }
-        // 竖海报（右缘，压在数字之上）
-        Box(
-            Modifier
-                .align(Alignment.BottomEnd)
-                .width(96.dp),
-        ) {
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(0.7f)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
-            ) {
-                coil.compose.AsyncImage(
-                    model = item.pic,
-                    contentDescription = item.name,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-                if (item.remarks.isNotBlank()) {
-                    Box(
-                        Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(4.dp)
-                            .clip(RoundedCornerShape(5.dp))
-                            .background(Color.Black.copy(alpha = 0.55f))
-                            .padding(horizontal = 5.dp, vertical = 2.dp),
-                    ) {
-                        Text(
-                            item.remarks,
-                            color = Color.White,
-                            fontSize = 9.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
                 }
             }
         }

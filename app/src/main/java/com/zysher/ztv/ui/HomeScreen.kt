@@ -26,6 +26,7 @@ import com.zysher.ztv.ui.theme.LocalEnableBlur
 import com.zysher.ztv.ui.util.BlurredBar
 import com.zysher.ztv.ui.util.monetActive
 import com.zysher.ztv.ui.util.monetBarTint
+import com.zysher.ztv.ui.util.monetBarSolid
 import com.zysher.ztv.ui.util.monetGradient
 import com.zysher.ztv.ui.util.rememberBlurBackdrop
 import top.yukonga.miuix.kmp.basic.TopAppBar
@@ -87,7 +88,7 @@ fun HomeScreen(
                 TopAppBar(
                     color = when {
                         backdrop != null -> androidx.compose.ui.graphics.Color.Transparent
-                        monetOn -> barTint
+                        monetOn -> monetBarSolid()
                         else -> top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.surface
                     },
                     title = "ZTV",

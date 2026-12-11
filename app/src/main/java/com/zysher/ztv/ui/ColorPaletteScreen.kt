@@ -75,6 +75,7 @@ import com.zysher.ztv.ui.theme.keyColorOptions
 import com.zysher.ztv.ui.util.BlurredBar
 import com.zysher.ztv.ui.util.monetActive
 import com.zysher.ztv.ui.util.monetBarTint
+import com.zysher.ztv.ui.util.monetBarSolid
 import com.zysher.ztv.ui.util.monetGradient
 import com.zysher.ztv.ui.util.rememberBlurBackdrop
 import com.zysher.ztv.ui.util.setEnableOnBackInvokedCallback
@@ -86,7 +87,7 @@ import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Slider
 import top.yukonga.miuix.kmp.basic.SliderDefaults
-import top.yukonga.miuix.kmp.basic.TabRow
+import com.zysher.ztv.ui.component.SegmentedControl
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.blur.layerBackdrop
@@ -117,7 +118,7 @@ fun ColorPaletteScreen(
     val barTint = monetBarTint()
     val barColor = when {
         blurActive -> Color.Transparent
-        monetOn -> barTint
+        monetOn -> monetBarSolid()
         else -> colorScheme.surface
     }
     val scope = rememberCoroutineScope()
@@ -213,10 +214,11 @@ fun ColorPaletteScreen(
                         "浅色",
                         "深色",
                     )
-                    TabRow(
-                        tabs = themeItems,
-                        selectedTabIndex = (if (themeMode >= 3) themeMode - 3 else themeMode).coerceIn(0, 2),
-                        onTabSelected = { index ->
+                    // v5.1.0: miuix TabRow 直角突兀 → iOS 风圆角胶囊分段控件
+                    SegmentedControl(
+                        items = themeItems,
+                        selectedIndex = (if (themeMode >= 3) themeMode - 3 else themeMode).coerceIn(0, 2),
+                        onSelect = { index ->
                             val newMode = if (currentColorMode.isMonet) index + 3 else index
                             themeMode = newMode
                             ZtvPrefs.setThemeMode(newMode)

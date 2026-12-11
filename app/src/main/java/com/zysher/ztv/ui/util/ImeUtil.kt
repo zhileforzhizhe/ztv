@@ -21,6 +21,10 @@ object ImeUtil {
                 .getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
                 ?: return
             imm.hideSoftInputFromWindow(activity.window.decorView.windowToken, 0)
+            // v5.1.0: 关键——顺手清掉焦点。只收键盘不清焦点的话，窗口复焦时
+            // 系统会为「仍聚焦的输入框」自动恢复软键盘（后台切回播放页弹输入
+            // 法的根因）。清焦点后恢复前台不再弹。
+            activity.window.currentFocus?.clearFocus()
         }
     }
 }

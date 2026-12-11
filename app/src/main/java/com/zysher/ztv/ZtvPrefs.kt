@@ -86,6 +86,11 @@ object ZtvPrefs {
     private val enableSwipeDismiss = BoolPref("enableSwipeDismiss", true)
     private val pagerInterceptionMode = IntPref("pagerInterceptionMode", 0) // 0=Native 原生嵌套滚动(子列表横滑优先, 修分类按钮被抢), 1=CrossAxisInterceptor 全屏拦截
 
+    /** v5.1.0: 莫奈背景渐变总开关（各页渐变/顶栏着色/波过场取色；播放页独立渐变不受影响） */
+    private val monetBg = BoolPref("monetBg", true)
+    /** v5.1.0: 播放失败自动换源（默认开：首次进入自动跳活线直到能播；手动选的线路失败先询问；关=不干预） */
+    private val autoSwitchSource = BoolPref("autoSwitchSource", true)
+
     /** m3u8 分片下载并发线程数（1-64，设置页键盘输入） */
     private val downloadThreads = IntPref("downloadThreads", 16)
     // API 线路(0主/1备1/2备2): 被墙自动轮转后记住活线, 冷启动直接用(v5.0.1)
@@ -98,6 +103,10 @@ object ZtvPrefs {
     private val audioChannelMode = IntPref("audioChannelMode", 0) // 声道偏好: 0自动/1立体声/2单声道
     private val playerVolume = FloatPref("playerVolume", 1f) // 播放器音量 0.0-1.0
     private val audioMuted = BoolPref("audioMuted", false) // 静音
+    // ---- 音效增强（v5.1.0, android.media.audiofx 挂音频会话）----
+    private val fxSurround = BoolPref("fxSurround", false) // 环绕声 Virtualizer
+    private val fxBass = BoolPref("fxBass", false) // 低音增强 BassBoost
+    private val fxLoudness = BoolPref("fxLoudness", false) // 响度增强 LoudnessEnhancer
     private val pageScale = FloatPref("pageScale", 1.0f)
     private val selectedMainPage = IntPref("selectedMainPage", 0)
 
@@ -113,12 +122,17 @@ object ZtvPrefs {
     val enablePredictiveBackFlow: StateFlow<Boolean> get() = enablePredictiveBack.flow
     val enableSwipeDismissFlow: StateFlow<Boolean> get() = enableSwipeDismiss.flow
     val pagerInterceptionModeFlow: StateFlow<Int> get() = pagerInterceptionMode.flow
+    val monetBgFlow: StateFlow<Boolean> get() = monetBg.flow
+    val autoSwitchSourceFlow: StateFlow<Boolean> get() = autoSwitchSource.flow
     val downloadThreadsFlow: StateFlow<Int> get() = downloadThreads.flow
     val epListLayoutFlow: StateFlow<Boolean> get() = epListLayout.flow
     val monetFlowSpeedFlow: StateFlow<Int> get() = monetFlowSpeed.flow
     val audioChannelModeFlow: StateFlow<Int> get() = audioChannelMode.flow
     val playerVolumeFlow: StateFlow<Float> get() = playerVolume.flow
     val audioMutedFlow: StateFlow<Boolean> get() = audioMuted.flow
+    val fxSurroundFlow: StateFlow<Boolean> get() = fxSurround.flow
+    val fxBassFlow: StateFlow<Boolean> get() = fxBass.flow
+    val fxLoudnessFlow: StateFlow<Boolean> get() = fxLoudness.flow
     val pageScaleFlow: StateFlow<Float> get() = pageScale.flow
     val selectedMainPageFlow: StateFlow<Int> get() = selectedMainPage.flow
 
@@ -151,6 +165,8 @@ object ZtvPrefs {
         enablePredictiveBack.load()
         enableSwipeDismiss.load()
         pagerInterceptionMode.load()
+        monetBg.load()
+        autoSwitchSource.load()
         downloadThreads.load()
         activeApiBase.load()
         epListLayout.load()
@@ -158,6 +174,9 @@ object ZtvPrefs {
         audioChannelMode.load()
         playerVolume.load()
         audioMuted.load()
+        fxSurround.load()
+        fxBass.load()
+        fxLoudness.load()
         pageScale.load()
         selectedMainPage.load()
     }
@@ -189,6 +208,8 @@ object ZtvPrefs {
     fun setEnablePredictiveBack(v: Boolean) = enablePredictiveBack.set(v)
     fun setEnableSwipeDismiss(v: Boolean) = enableSwipeDismiss.set(v)
     fun setPagerInterceptionMode(v: Int) = pagerInterceptionMode.set(v)
+    fun setMonetBg(v: Boolean) = monetBg.set(v)
+    fun setAutoSwitchSource(v: Boolean) = autoSwitchSource.set(v)
     fun setDownloadThreads(v: Int) = downloadThreads.set(v.coerceIn(1, 64))
     fun getActiveApiBase(): Int = activeApiBase.flow.value
     fun setActiveApiBase(v: Int) = activeApiBase.set(v)
@@ -196,6 +217,9 @@ object ZtvPrefs {
     fun setAudioChannelMode(v: Int) = audioChannelMode.set(v.coerceIn(0, 2))
     fun setPlayerVolume(v: Float) = playerVolume.set(v.coerceIn(0f, 1f))
     fun setAudioMuted(v: Boolean) = audioMuted.set(v)
+    fun setFxSurround(v: Boolean) = fxSurround.set(v)
+    fun setFxBass(v: Boolean) = fxBass.set(v)
+    fun setFxLoudness(v: Boolean) = fxLoudness.set(v)
     fun setEpListLayout(v: Boolean) = epListLayout.set(v)
     fun setPageScale(v: Float) = pageScale.set(v)
     fun setSelectedMainPage(v: Int) = selectedMainPage.set(v)

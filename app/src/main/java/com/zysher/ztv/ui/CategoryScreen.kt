@@ -30,6 +30,7 @@ import com.zysher.ztv.ui.theme.LocalEnableBlur
 import com.zysher.ztv.ui.util.BlurredBar
 import com.zysher.ztv.ui.util.monetActive
 import com.zysher.ztv.ui.util.monetBarTint
+import com.zysher.ztv.ui.util.monetBarSolid
 import com.zysher.ztv.ui.util.monetGradient
 import com.zysher.ztv.ui.util.rememberBlurBackdrop
 import top.yukonga.miuix.kmp.basic.TopAppBar
@@ -52,7 +53,7 @@ fun CategoryScreen(
     val barTint = monetBarTint()
     val barColor = when {
         backdrop != null -> androidx.compose.ui.graphics.Color.Transparent
-        monetOn -> barTint
+        monetOn -> monetBarSolid()
         else -> top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.surface
     }
 
@@ -131,7 +132,7 @@ private fun PandaChip(selected: Boolean, onClick: () -> Unit, label: String) {
         label = { Text(label) },
         colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            labelColor = MaterialTheme.colorScheme.onSurface,
             selectedContainerColor = MaterialTheme.colorScheme.primary,
             selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
         ),
