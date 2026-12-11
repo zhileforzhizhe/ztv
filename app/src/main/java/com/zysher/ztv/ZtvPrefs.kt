@@ -115,6 +115,8 @@ object ZtvPrefs {
     private val fxLoudnessGain = IntPref("fxLoudnessGain", 600) // 响度增益 mB(0.1dB)
     private val fxEqualizer = BoolPref("fxEqualizer", false) // 均衡器(默认关: 染色明显)
     private val eqBandLevels = StringPref("eqBandLevels", "") // 如 "-200,0,300,0,-100"
+    /** v5.4.0: 当前 EQ 预设名（设备系统预设或「自定义」） */
+    private val eqPreset = StringPref("eqPreset", "自定义")
     private val pageScale = FloatPref("pageScale", 1.0f)
     private val selectedMainPage = IntPref("selectedMainPage", 0)
 
@@ -147,6 +149,7 @@ object ZtvPrefs {
     val fxLoudnessGainFlow: StateFlow<Int> get() = fxLoudnessGain.flow
     val fxEqualizerFlow: StateFlow<Boolean> get() = fxEqualizer.flow
     val eqBandLevelsFlow: StateFlow<String> get() = eqBandLevels.flow
+    val eqPresetFlow: StateFlow<String> get() = eqPreset.flow
     val pageScaleFlow: StateFlow<Float> get() = pageScale.flow
     val selectedMainPageFlow: StateFlow<Int> get() = selectedMainPage.flow
 
@@ -241,6 +244,7 @@ object ZtvPrefs {
     fun setFxEqualizer(v: Boolean) = fxEqualizer.set(v)
     fun setEqBandLevels(levels: List<Int>) =
         eqBandLevels.set(levels.joinToString(",") { it.coerceIn(-1500, 1500).toString() })
+    fun setEqPreset(v: String) = eqPreset.set(v)
     fun setEpListLayout(v: Boolean) = epListLayout.set(v)
     fun setPageScale(v: Float) = pageScale.set(v)
     fun setSelectedMainPage(v: Int) = selectedMainPage.set(v)

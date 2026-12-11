@@ -1,20 +1,20 @@
 package com.zysher.ztv.ui.component
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -22,38 +22,43 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zysher.ztv.ZtvPrefs
 import com.zysher.ztv.ui.util.AudioFx
 import com.zysher.ztv.ui.util.Haptics
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * 音效增强面板（v5.3.0，"杜比风格"音效调节）：均衡器（设备段数动态竖滑条）
- * + 环绕声/低音增强/响度增强三个开关与强度滑条。
+ * 音效增强面板（v5.3.0 起，v5.4.0 加预设）：
  *
- * - 设置 → 声音设置 与 播放器内音效弹层 共用本组件；
- * - 均衡器段数/电平范围/中心频率运行时从设备读取（jellyfin/canopas 开源
- *   同款做法）：临时 Equalizer(0, outputMix) 只读元数据后立即 release；
- * - 拖动中经 [AudioFx.applyEqBand] 实时应用（播放器内即时听感），
- *   松手落盘 SharedPreferences；
- * - 电平单位 dB×100（mB），存储为逗号分隔字符串，段数按设备 coerce 兜底。
+ * - 均衡器：**设备系统预设**（Normal/Classical/Dance/Flat/Folk/Heavy Metal/
+ *   Hip Hop/Jazz/Pop/Rock——开源播放器同款来源，OEM 按设备实际段数配好的
+ *   值）+ 「自定义」手动微调各频段；
+ * - 元数据来源：优先播放器实时会话（[AudioFx.eqMeta]），无播放器时临时
+ *   Equalizer(0, 0) 读全局混音（需 MODIFY_AUDIO_SETTINGS 权限，v5.4.0 已
+ *   补——v5.3.0 缺权限导致部分设备直接显示「不支持」）；
+ * - 选预设：临时 EQ usePreset 后回读电平落盘 → 播放器挂载的 EQ 经 prefs
+ *   观察自动应用；拖滑条 → 自动切「自定义」；
+ * - 环绕声/低音增强/响度增强：开关 + 强度滑条。
+ *
+ * 设置 → 声音设置 与 播放器内音效弹层 共用本组件。
  */
 @Composable
 fun AudioFxPanel(modifier: Modifier = Modifier) {
@@ -88,7 +93,7 @@ fun AudioFxPanel(modifier: Modifier = Modifier) {
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        "分段调节各频段增益",
+                        "预设一键切换，或拖动频段自定义",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -107,6 +112,7 @@ fun AudioFxPanel(modifier: Modifier = Modifier) {
                     onClick = {
                         Haptics.tap()
                         ZtvPrefs.setEqBandLevels(List(10) { 0 })
+                        ZtvPrefs.setEqPreset("自定义")
                     },
                     modifier = Modifier.padding(start = 8.dp, bottom = 4.dp),
                 ) { Text("重置为平直") }
@@ -170,7 +176,7 @@ private fun FxRow(
     onValueFinished: (Int) -> Unit,
     last: Boolean = false,
 ) {
-    var sliderPos by remember(value) { androidx.compose.runtime.mutableFloatStateOf(value.toFloat()) }
+    var sliderPos by remember(value) { mutableFloatStateOf(value.toFloat()) }
     Column(
         Modifier
             .fillMaxWidth()
@@ -212,22 +218,46 @@ private fun FxRow(
     }
 }
 
-/** EQ 元数据（段数/电平范围/中心频率），临时实例只读后 release */
-private data class EqMeta(val bands: Int, val range: IntRange, val freqs: List<Int>)
+/**
+ * 读取 EQ 元数据：播放器实时会话优先，无播放器时临时挂全局混音
+ * （session 0，需 MODIFY_AUDIO_SETTINGS 权限）读后立即释放。
+ */
+private fun readEqMeta(): AudioFx.EqMeta? {
+    AudioFx.eqMeta?.let { return it }
+    return runCatching {
+        val eq = android.media.audiofx.Equalizer(0, 0)
+        val bands = eq.numberOfBands.toInt()
+        val meta = if (bands <= 0) null else AudioFx.EqMeta(
+            bands = bands,
+            minLevel = eq.bandLevelRange[0].toInt(),
+            maxLevel = eq.bandLevelRange[1].toInt(),
+            freqs = (0 until bands).map { eq.getCenterFreq(it.toShort()).toInt() },
+            presetNames = (0 until eq.numberOfPresets).map { eq.getPresetName(it.toShort()) },
+        )
+        eq.release()
+        meta
+    }.getOrNull()
+}
+
+/**
+ * 应用设备系统预设并回读电平：临时 EQ usePreset 后 getBandLevel 逐段
+ * 回读（预设即一组段电平，跨会话等价），落盘后播放器 EQ 自动应用。
+ */
+private fun presetLevels(presetIndex: Int, bands: Int): List<Int>? = runCatching {
+    val eq = android.media.audiofx.Equalizer(0, 0)
+    eq.usePreset(presetIndex.toShort())
+    val levels = (0 until bands).map { eq.getBandLevel(it.toShort()).toInt() }
+    eq.release()
+    levels
+}.getOrNull()
 
 @Composable
 private fun EqualizerBands() {
-    val meta = remember {
-        runCatching {
-            val eq = android.media.audiofx.Equalizer(0, 0)
-            val bands = eq.numberOfBands.toInt()
-            val r = eq.bandLevelRange // short[]! 必须 toInt() 才能构 IntRange
-            val freqs = (0 until bands).map { eq.getCenterFreq(it.toShort()).toInt() }
-            eq.release()
-            EqMeta(bands, r[0].toInt()..r[1].toInt(), freqs)
-        }.getOrNull()
-    }
-    val savedLevels = remember { parseLevels(ZtvPrefs.eqBandLevelsFlow.value) }
+    // 元数据：面板组合时读一次（eqOn 开关/弹层每次打开都会重组）
+    val meta = remember { readEqMeta() }
+    // 电平必须观察 Flow——选预设/重置后滑条要跟着走（v5.3.0 remember 一次性快照是 bug）
+    val levelsRaw by ZtvPrefs.eqBandLevelsFlow.collectAsState()
+    val currentPreset by ZtvPrefs.eqPresetFlow.collectAsState()
     if (meta == null || meta.bands <= 0) {
         Text(
             "当前设备不支持均衡器",
@@ -237,6 +267,35 @@ private fun EqualizerBands() {
         )
         return
     }
+    // ---- 预设行：设备系统预设 + 自定义（v5.4.0） ----
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier.padding(bottom = 2.dp),
+    ) {
+        items(meta.presetNames.size + 1) { i ->
+            val isCustom = i == meta.presetNames.size
+            val name = if (isCustom) "自定义" else meta.presetNames[i]
+            PresetChip(
+                label = name,
+                selected = currentPreset == name,
+                onClick = {
+                    Haptics.tick()
+                    if (isCustom) {
+                        ZtvPrefs.setEqPreset("自定义")
+                    } else {
+                        val lv = presetLevels(i, meta.bands)
+                        if (lv != null) {
+                            ZtvPrefs.setEqBandLevels(lv)
+                            ZtvPrefs.setEqPreset(name)
+                        }
+                    }
+                },
+            )
+        }
+    }
+    // ---- 频段滑条 ----
+    val savedLevels = parseLevels(levelsRaw)
     Row(
         Modifier
             .fillMaxWidth()
@@ -248,10 +307,38 @@ private fun EqualizerBands() {
             BandSlider(
                 band = band,
                 level = level,
-                range = meta.range,
+                range = meta.minLevel..meta.maxLevel,
                 freqLabel = freqLabel(meta.freqs.getOrNull(band) ?: 0),
             )
         }
+    }
+}
+
+/** 预设胶囊 chip（选自设备系统预设或自定义） */
+@Composable
+private fun PresetChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    val primary = MaterialTheme.colorScheme.primary
+    val onPrimary = MaterialTheme.colorScheme.onPrimary
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(50))
+            .background(if (selected) primary else primary.copy(alpha = 0.10f))
+            .border(
+                width = 1.dp,
+                color = if (selected) primary else primary.copy(alpha = 0.30f),
+                shape = RoundedCornerShape(50),
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 13.dp, vertical = 6.dp),
+    ) {
+        Text(
+            label,
+            color = if (selected) onPrimary else primary,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -280,10 +367,11 @@ private fun BandSlider(
                     detectVerticalDragGestures(
                         onDragEnd = {
                             Haptics.tick()
-                            // 落盘全部段（当前段新值 + 其余原值）
+                            // 落盘全部段（当前段新值 + 其余原值）；手动微调 → 切自定义
                             val cur = parseLevels(ZtvPrefs.eqBandLevelsFlow.value)
                             val out = (0..9).map { if (it == band) levelState else cur.getOrNull(it) ?: 0 }
                             ZtvPrefs.setEqBandLevels(out)
+                            ZtvPrefs.setEqPreset("自定义")
                         },
                     ) { change, dragAmount ->
                         val h = size.height.toFloat()
@@ -310,7 +398,7 @@ private fun BandSlider(
                     )
                     // 填充块：增益从中心向上，衰减从中心向下（draw 阶段读 state 自动重绘）
                     val frac = (levelState - range.first).toFloat() / (range.last - range.first)
-                    val blockH = kotlin.math.abs(frac - 0.5f) * size.height
+                    val blockH = abs(frac - 0.5f) * size.height
                     if (blockH >= 0.5f) {
                         val top = if (frac >= 0.5f) cy - blockH else cy
                         drawRect(

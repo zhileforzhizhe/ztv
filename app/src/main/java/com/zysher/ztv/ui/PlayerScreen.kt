@@ -485,9 +485,25 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
             runCatching {
                 eq = android.media.audiofx.Equalizer(0, audioSessionId).apply { enabled = true }
                 eqRef = eq
+                // v5.4.0: 发布实时元数据（段数/电平范围/中心频率/设备预设名）——
+                // 面板（设置页/播放器弹层）优先读这里，全局混音兜底设备会抛异常
+                eq?.let { e ->
+                    com.zysher.ztv.ui.util.AudioFx.eqMeta = com.zysher.ztv.ui.util.AudioFx.EqMeta(
+                        bands = e.numberOfBands.toInt(),
+                        minLevel = e.bandLevelRange[0].toInt(),
+                        maxLevel = e.bandLevelRange[1].toInt(),
+                        freqs = (0 until e.numberOfBands).map {
+                            e.getCenterFreq(it.toShort()).toInt()
+                        },
+                        presetNames = (0 until e.numberOfPresets).map {
+                            e.getPresetName(it.toShort())
+                        },
+                    )
+                }
             }
         }
         onDispose {
+            com.zysher.ztv.ui.util.AudioFx.eqMeta = null
             runCatching { eq?.release() }
             if (eqRef === eq) eqRef = null
         }

@@ -1,9 +1,18 @@
-name: Build APK
+name: Cloud Build
+
+# 云端编译管线（v5.4.0 起）：
+#   1. push 代码后打 tag（git tag v5.x.0 && git push origin v5.x.0）
+#      → 云端构建正式包 + debug 重签升级包
+#   2. dex 字节级品牌验证（大师兄/破解/反编译/逆向 零命中才放行）
+#   3. 自动创建 GitHub Release 并上传双 APK
+#   手动触发（workflow_dispatch）只构建不发布，APK 在 Artifacts 里。
+# 密钥全部走 Actions Secrets（KEYSTORE_B64/KEYSTORE_PASSWORD/KEY_ALIAS/
+#   KEY_PASSWORD/DEBUG_KEYSTORE_B64），不入库。
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
+  push:
+    tags: ['v*']
 
 jobs:
   build:
@@ -16,25 +25,71 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 21
+          java-version: '21'
 
-      - name: Setup Gradle cache
-        uses: gradle/actions/setup-gradle@v4
-
-      - name: Grant execute permission for gradlew
-        run: chmod +x gradlew
-
-      - name: Build debug APK
-        run: ./gradlew assembleDebug --stacktrace --no-daemon
-
-      - name: Dump resolved dependency versions
+      - name: Restore keystores
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          DEBUG_KEYSTORE_B64: ${{ secrets.DEBUG_KEYSTORE_B64 }}
         run: |
-          ./gradlew :app:dependencies --configuration debugRuntimeClasspath --no-daemon -q 2>/dev/null | \
-            grep -E "androidx.compose.ui:ui|androidx.compose.foundation:foundation|androidx.compose.material3:material3|haze|kotlin-stdlib|kotlinx-coroutines" | sort -u || true
+          echo "$KEYSTORE_B64" | base64 -d > ztv-release.jks
+          echo "$DEBUG_KEYSTORE_B64" | base64 -d > debug.keystore
+          {
+            echo "storeFile=ztv-release.jks"
+            echo "storePassword=$KEYSTORE_PASSWORD"
+            echo "keyAlias=$KEY_ALIAS"
+            echo "keyPassword=$KEY_PASSWORD"
+          } > keystore.properties
 
-      - name: Upload APK artifact
+      - name: Build
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon
+
+      - name: DEX brand check
+        run: |
+          python3 - <<'PY'
+          import zipfile, sys
+          banned = ["大师兄".encode(), "破解".encode(), "反编译".encode(), "逆向".encode()]
+          bad = set()
+          with zipfile.ZipFile("app/build/outputs/apk/release/app-release.apk") as z:
+              for n in z.namelist():
+                  if n.endswith(".dex"):
+                      data = z.read(n)
+                      for b in banned:
+                          if b in data:
+                              bad.add(f"{n}:{b.decode()}")
+          if bad:
+              print("DEX_DIRTY " + ",".join(sorted(bad)))
+              sys.exit(1)
+          print("DEX_CLEAN 大师兄/破解/反编译/逆向 零命中")
+          PY
+
+      - name: Sign upgrade package + rename
+        run: |
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          VERSION=$(sed -n 's/.*versionName = "\(.*\)"/\1/p' app/build.gradle.kts | head -1)
+          cp app/build/outputs/apk/release/app-release.apk "ZTV-v${VERSION}.apk"
+          cp "ZTV-v${VERSION}.apk" "ZTV-v${VERSION}-upgrade.apk"
+          "$APKSIGNER" sign --ks debug.keystore --ks-pass pass:android \
+            --ks-key-alias androiddebugkey --key-pass pass:android \
+            "ZTV-v${VERSION}-upgrade.apk"
+          "$APKSIGNER" verify --print-certs "ZTV-v${VERSION}.apk" | grep SHA-256 | head -1
+          "$APKSIGNER" verify --print-certs "ZTV-v${VERSION}-upgrade.apk" | grep SHA-256 | head -1
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: ztv-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
+          name: ZTV-v${{ env.VERSION }}
+          path: ZTV-v*.apk
+
+      - name: Create release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: ZTV-v*.apk

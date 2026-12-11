@@ -131,10 +131,8 @@ object WaveStyle {
     )
 
     /**
-     * 退场加速比：reverseTransitionDuration = duration/returnSpeed。
-     * v5.2.0: 1.45→1.0（原 2.50s 退场比 3.62s 进场快 45%，且曲线
-     * 「静止→加速扫屏」——用户反馈退出去"突然变快、不柔和、比进来怪"）。
-     * 改 1.0 后退场与进场同长同节奏，观感一致。
+     * （v5.4.0 起退场不再使用——退场改为与进场同斜率线性时间轴。
+     * 保留字段防历史笔记检索断链，无代码引用。）
      */
     const val returnSpeed = 1.0f
 
@@ -802,34 +800,16 @@ fun WaveTransitionOverlay(controller: WaveTransitionController) {
             }
             progress = 1f
         } else {
-            // 退场（v5.3.0 补完整形变期）：
-            //   阶段1 聚拢(anticipation 0.5s): progress 0→0.138, 画面由正常
-            //          形变鼓包——与进场同款"形变过程"(用户反馈退场首帧直接
-            //          发射、"没有形变的过程、动画不完整")
-            //   阶段2 收回(exitSec): 原 xD 反解公式, progress 0.138→0.768
-            //          τ   = elapsed/(duration/returnSpeed)
-            //          xD  = clamp((duration·(1-e(τ)) - anticipation)/travel, 0, 1)
-            //          xZ  = e.inverse(1 - e(xD))
-            //          progress = (xZ·travel + anticipation)/duration
-            // 总时长 anticipation + duration/returnSpeed = 0.5 + 3.62 = 4.12s
-            val easing = WaveStyle.easing
-            val gatherSec = WaveStyle.anticipation
-            val exitSec = st.durationSec / WaveStyle.returnSpeed
-            val totalSec = gatherSec + exitSec
+            // 退场（v5.4.0 重写）：与进场同一条线性时间轴——progress 以与
+            // 进场完全相同的斜率走 0→endP：先聚拢形变(0.5s)，再扫屏收回。
+            // v5.3.0 曾用 inverse 反解曲线：扫屏段比进场慢 1.6 倍，且曲线
+            // 「静止→加速」——用户反馈"速率跟进去时不一样、不连贯"。
+            // 同斜率后进/出每个阶段速率观感完全一致；endP(≈0.768)后波已
+            // 全屏越过（粒子灭、辉光归零），冻结尾巴零开销。
             val endP = (WaveStyle.travel + WaveStyle.anticipation) / WaveStyle.duration
             while (true) {
-                val elapsed = (System.nanoTime() - st.startNanos) / 1e9f
-                if (elapsed >= totalSec) break
-                val p = if (elapsed < gatherSec) {
-                    // 聚拢期：线性走完形变段（waveFront 内 gathered 是 smoothstep）
-                    (elapsed / gatherSec) * (WaveStyle.anticipation / st.durationSec)
-                } else {
-                    val tau = (elapsed - gatherSec) / exitSec
-                    val xD = ((st.durationSec * (1f - easing(tau)) - WaveStyle.anticipation) /
-                        WaveStyle.travel).coerceIn(0f, 1f)
-                    (easing.inverse(1f - easing(xD)) * WaveStyle.travel +
-                        WaveStyle.anticipation) / st.durationSec
-                }
+                val p = (System.nanoTime() - st.startNanos) / (st.durationSec * 1e9f)
+                if (p >= endP) break
                 if (p != progress) progress = p
                 withFrameNanos { }
             }
