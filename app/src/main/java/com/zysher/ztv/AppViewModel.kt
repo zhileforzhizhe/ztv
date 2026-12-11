@@ -448,7 +448,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             !ZtvPrefs.autoSwitchSourceFlow.value ->
                 _session.update { it?.copy(state = PlayState.Failed(msg)) }
             s.userPicked ->
-                _switchPrompt.value = s.source.name.ifBlank { "线路 ${s.sourceIndex + 1}" }
+                _switchPrompt.value = com.zysher.ztv.data.SourceNames.display(
+                    s.source.name, s.source.code, s.sourceIndex,
+                    com.zysher.ztv.ZtvPrefs.sourceNamesFlow.value,
+                )
             else -> autoAdvanceSource()
         }
     }
@@ -466,7 +469,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val next = (s.sourceIndex + 1) % d.sources.size
         val src = d.sources.getOrNull(next) ?: return
         val ei = if (s.index in src.episodes.indices) s.index else 0
-        _switchNotice.value = src.name.ifBlank { "线路 ${next + 1}" }
+        _switchNotice.value = com.zysher.ztv.data.SourceNames.display(
+            src.name, src.code, next,
+            com.zysher.ztv.ZtvPrefs.sourceNamesFlow.value,
+        )
         _session.value = s.copy(
             source = src, sourceIndex = next, episodes = src.episodes, index = ei,
             state = PlayState.Resolving, autoTries = s.autoTries + 1,

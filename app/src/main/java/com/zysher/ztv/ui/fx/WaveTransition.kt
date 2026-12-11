@@ -130,8 +130,13 @@ object WaveStyle {
         particleLife,
     )
 
-    /** dsh-go 路由退场加速比（DistortionWaveStyle 原值）：reverseTransitionDuration = duration/returnSpeed ≈ 2.4966s */
-    const val returnSpeed = 1.45f
+    /**
+     * 退场加速比：reverseTransitionDuration = duration/returnSpeed。
+     * v5.2.0: 1.45→1.0（原 2.50s 退场比 3.62s 进场快 45%，且曲线
+     * 「静止→加速扫屏」——用户反馈退出去"突然变快、不柔和、比进来怪"）。
+     * 改 1.0 后退场与进场同长同节奏，观感一致。
+     */
+    const val returnSpeed = 1.0f
 
     val easing = WaveEasing(0.22f, 1f, 0.36f, 1f)   // 主缓动（扫屏）
     val rimEasing = WaveEasing(0.42f, 0f, 0.58f, 1f) // 后发波缓动

@@ -90,6 +90,8 @@ object ZtvPrefs {
     private val monetBg = BoolPref("monetBg", true)
     /** v5.1.0: 播放失败自动换源（默认开：首次进入自动跳活线直到能播；手动选的线路失败先询问；关=不干预） */
     private val autoSwitchSource = BoolPref("autoSwitchSource", true)
+    /** v5.2.0: 线路名中文化（TX→腾讯/QY→爱奇艺，识别不出保留原名；默认开，设置可关） */
+    private val sourceNames = BoolPref("sourceNames", true)
 
     /** m3u8 分片下载并发线程数（1-64，设置页键盘输入） */
     private val downloadThreads = IntPref("downloadThreads", 16)
@@ -124,6 +126,7 @@ object ZtvPrefs {
     val pagerInterceptionModeFlow: StateFlow<Int> get() = pagerInterceptionMode.flow
     val monetBgFlow: StateFlow<Boolean> get() = monetBg.flow
     val autoSwitchSourceFlow: StateFlow<Boolean> get() = autoSwitchSource.flow
+    val sourceNamesFlow: StateFlow<Boolean> get() = sourceNames.flow
     val downloadThreadsFlow: StateFlow<Int> get() = downloadThreads.flow
     val epListLayoutFlow: StateFlow<Boolean> get() = epListLayout.flow
     val monetFlowSpeedFlow: StateFlow<Int> get() = monetFlowSpeed.flow
@@ -210,6 +213,7 @@ object ZtvPrefs {
     fun setPagerInterceptionMode(v: Int) = pagerInterceptionMode.set(v)
     fun setMonetBg(v: Boolean) = monetBg.set(v)
     fun setAutoSwitchSource(v: Boolean) = autoSwitchSource.set(v)
+    fun setSourceNames(v: Boolean) = sourceNames.set(v)
     fun setDownloadThreads(v: Int) = downloadThreads.set(v.coerceIn(1, 64))
     fun getActiveApiBase(): Int = activeApiBase.flow.value
     fun setActiveApiBase(v: Int) = activeApiBase.set(v)

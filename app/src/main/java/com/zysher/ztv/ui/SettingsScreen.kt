@@ -191,6 +191,17 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
                             ZtvPrefs.setAutoSwitchSource(it)
                         },
                     )
+                    // v5.2.0: 线路名中文化（TX→腾讯/QY→爱奇艺，识别不出保留原名）
+                    val sourceNamesZh by ZtvPrefs.sourceNamesFlow.collectAsState()
+                    SwitchPreference(
+                        title = "线路中文名",
+                        summary = "TX 显示为腾讯、QY 显示为爱奇艺等；识别不出的线路显示原名",
+                        checked = sourceNamesZh,
+                        onCheckedChange = {
+                            com.zysher.ztv.ui.util.Haptics.tick()
+                            ZtvPrefs.setSourceNames(it)
+                        },
+                    )
                     ArrowPreference(
                         title = "声音设置",
                         summary = "声道偏好 · 音效增强 · 播放器音量 · 静音",

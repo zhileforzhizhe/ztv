@@ -1240,6 +1240,8 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
 
                     // 固定区 2: 线路(多线路换行, 摆不下进第二行/第三行)
                     val sources = detail.detail?.sources.orEmpty()
+                    // v5.2.0: 线路名中文化（TX→腾讯/QY→爱奇艺，识别不出保留原名；设置可关）
+                    val sourceNamesZh by com.zysher.ztv.ZtvPrefs.sourceNamesFlow.collectAsState()
                     if (sources.size > 1) {
                         StaggerIn(1) {
                             FlowRow(
@@ -1251,7 +1253,9 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                             ) {
                                 sources.forEachIndexed { i, src ->
                                     SourceChip(
-                                        text = src.name.ifBlank { "线路${i + 1}" },
+                                    text = com.zysher.ztv.data.SourceNames.display(
+                                        src.name, src.code, i, sourceNamesZh,
+                                    ),
                                         selected = i == s.sourceIndex,
                                         onClick = { vm.switchSource(i) },
                                     )
@@ -1531,6 +1535,8 @@ private fun EpisodeSheet(
 ) {
     val gridState = rememberLazyGridState()
     LaunchedEffect(Unit) { runCatching { gridState.scrollToItem(s.index) } }
+    // v5.2.0: 线路名中文化（与竖屏线路区同款开关）
+    val sourceNamesZh by com.zysher.ztv.ZtvPrefs.sourceNamesFlow.collectAsState()
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.heightIn(max = 460.dp)) {
             if (sources.size > 1) {
@@ -1544,7 +1550,9 @@ private fun EpisodeSheet(
                 ) {
                     sources.forEachIndexed { i, src ->
                         SourceChip(
-                            text = src.name.ifBlank { "线路${i + 1}" },
+                            text = com.zysher.ztv.data.SourceNames.display(
+                                src.name, src.code, i, sourceNamesZh,
+                            ),
                             selected = i == s.sourceIndex,
                             onClick = { vm.switchSource(i) },
                         )

@@ -154,7 +154,8 @@ private fun FilterRow(
         Text(
             label,
             style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            // v5.2.0: 浅色模式 onSurfaceVariant 是浅灰看不清 → onSurface
+            color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.padding(start = 16.dp),
         )
         LazyRow(

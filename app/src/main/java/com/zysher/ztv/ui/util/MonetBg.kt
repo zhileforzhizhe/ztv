@@ -113,24 +113,39 @@ fun monetBarTint(): Color {
 }
 
 /**
- * v5.1.0: 无玻璃顶栏底色（设备不支持 RenderEffect / 关模糊时的回退）。
- * 旧逻辑直接把半透明 [monetBarTint] 画在 TopAppBar 上——内容从底下透出来，
- * 即用户所见「难看且半透明」。这里把 tint 与 surface 做源覆盖合成，得到
- * 视觉上同色相的**不透明**底色：顶栏干净不透字，颜色仍跟随莫奈渐变。
- * 有玻璃（blur 活跃）的设备不走这——玻璃层 BlendColor 自带质感。
+ * v5.2.0: 无玻璃顶栏底色（背景融合版，重设计）。
+ * v5.1.0 首版只是 tint 与 surface 合成——顶栏仍是一块独立"色块"浮在
+ * 渐变背景上，用户反馈"还是不好看"。本版让顶栏底色 == 页面渐变在顶栏
+ * 区域的渲染色（同 boost 变换、同 alpha、同 background 底、同 3500ms
+ * 匀速过渡）——顶栏与背景完全融合、边界消失，只留标题文字，iOS 大标题
+ * 同款观感。取色为空/开关关闭时回退主题 background。
+ * 有玻璃（blur 活跃）设备不走这——玻璃层 BlendColor 自带质感。
  */
 @Composable
 fun monetBarSolid(): Color {
-    val tint = monetBarTint()
-    val surface = MiuixTheme.colorScheme.surface
-    if (tint.alpha < 0.01f) return surface
-    val a = tint.alpha
-    return Color(
-        red = tint.red * a + surface.red * (1 - a),
-        green = tint.green * a + surface.green * (1 - a),
-        blue = tint.blue * a + surface.blue * (1 - a),
-        alpha = 1f,
-    )
+    val dark = isInDarkTheme()
+    val enabled = monetEnabled()
+    val pair by MonetBg.pairFlow.collectAsState()
+    val bg = MiuixTheme.colorScheme.background
+    val blended = if (enabled && pair != null) {
+        val (a, _) = pair ?: (0 to 0)
+        val tint = Color(Monet.boostForGradient(a, dark))
+        // 与 monetGradient 顶部完全同款 alpha——顶栏渲染色 == 背景顶部渲染色
+        val alpha = if (dark) 0.45f else 0.50f
+        Color(
+            red = tint.red * alpha + bg.red * (1 - alpha),
+            green = tint.green * alpha + bg.green * (1 - alpha),
+            blue = tint.blue * alpha + bg.blue * (1 - alpha),
+            alpha = 1f,
+        )
+    } else {
+        bg
+    }
+    return animateColorAsState(
+        blended,
+        tween(3500, easing = LinearEasing),
+        label = "monetBarSolid",
+    ).value
 }
 
 /**
