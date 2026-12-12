@@ -58,13 +58,14 @@ fun BlurredBar(
 }
 
 /**
- * v5.4.7 推送页沉浸顶栏（iOS 式由上至下渐变高斯模糊）：
- * 系统状态栏已全局隐藏（AppStatusBar 自绘时间/电量），本组件补两件事：
- * ① 顶部留出 app 状态栏高度（原 statusBarsPadding 在 insets 归零后失效）
- * ② 标题栏区域用 progressiveTextureBlur——模糊顶部最重、往下渐无，
- *   内容滚动到标题栏后面被渐进虚化（苹果毛玻璃导航栏同款观感）。
- * 取样本页 backdrop（调用方每屏自建, 顶栏在 layerBackdrop 内容之外, 无自引用）。
- * 无 blur 支持回退半透明雾底。
+ * v5.4.8 推送页沉浸顶栏（回归 v5.4.5 全透明）：
+ * v5.4.7 曾在此加 progressiveTextureBlur 渐变模糊带——用户实测在主题设置/
+ * 声音设置/搜索历史/下载管理等推送页与背景形成**色块断层**（模糊带与
+ * 透出的页面背景色不一致）。这些页面背景是静态渐变（无滚动内容穿过顶栏），
+ * 模糊没有信息价值只有色差，全部回归全透明：
+ * 只补 app 状态栏沉浸占位（系统状态栏已全局隐藏），标题直接浮在背景上。
+ * backdrop/tint 参数保留只是兼容既有调用点签名，不再使用。
+ * 渐变模糊带只保留在主屏 MainApp（那里才有滚动内容需要渐进虚化）。
  */
 @Composable
 fun TopImmersiveBar(
@@ -72,31 +73,9 @@ fun TopImmersiveBar(
     tint: Color? = null,
     content: @Composable () -> Unit,
 ) {
-    val statusH = LocalImmersiveStatusHeight.current
-    val surface = MiuixTheme.colorScheme.surface
     Column(Modifier.fillMaxWidth()) {
-        // app 自绘状态栏占位（此区域内滚动内容被下方模糊带的满强度段虚化）
-        Spacer(Modifier.height(statusH))
-        if (backdrop != null && isRenderEffectSupported()) {
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .progressiveTextureBlur(
-                        backdrop = backdrop,
-                        shape = RectangleShape,
-                        blurRadius = 30f,
-                        gradient = ProgressiveBlur.Top,
-                        colors = BlurColors(
-                            blendColors = listOf(
-                                BlendColorEntry(color = (tint ?: surface).copy(alpha = 0.35f)),
-                            ),
-                        ),
-                    ),
-            ) { content() }
-        } else {
-            // 无 blur 支持: 半透明雾底兜底（内容仍可读, 顶栏有分层）
-            Box(Modifier.fillMaxWidth().background(surface.copy(alpha = 0.80f))) { content() }
-        }
+        Spacer(Modifier.height(LocalImmersiveStatusHeight.current))
+        content()
     }
 }
 

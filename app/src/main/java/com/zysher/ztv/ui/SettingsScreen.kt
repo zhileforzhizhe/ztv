@@ -81,8 +81,8 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
         WavePalette.from(waveBase, waveDark)
     }
     fun openAbout() {
-        // v5.4.7: 进应用信息页——重震感确认（页面级导航）
-        com.zysher.ztv.ui.util.Haptics.heavy()
+        // v5.4.8: 按钮震感统一清脆（原 heavy 档取消）
+        com.zysher.ztv.ui.util.Haptics.tap()
         val activity = context as? android.app.Activity
         if (activity != null) {
             waveScope.launch { wave.enter(activity, wavePalette) { navigator.push(Route.About) } }

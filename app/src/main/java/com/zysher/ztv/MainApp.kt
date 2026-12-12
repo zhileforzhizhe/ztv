@@ -126,6 +126,18 @@ fun MainScreen(
         mainPagerState.syncPage()
     }
 
+    // v5.4.8: 滑动切页落位——齿轮清脆震感（与 tab 点击同款 tick）;
+    // 首帧不震(冷启动); 700ms 内的页变化视为 tab 点击驱动(BottomBar 已震), 不重复
+    var lastSettledPage by remember { mutableIntStateOf(currentPage) }
+    LaunchedEffect(currentPage) {
+        if (currentPage != lastSettledPage) {
+            lastSettledPage = currentPage
+            if (android.os.SystemClock.uptimeMillis() - mainPagerState.lastClickAtMs > 700) {
+                com.zysher.ztv.ui.util.Haptics.tick()
+            }
+        }
+    }
+
     MainScreenBackHandler(mainPagerState, navigator)
 
     CompositionLocalProvider(
@@ -219,6 +231,10 @@ fun MainScreen(
                             shape = androidx.compose.ui.graphics.RectangleShape,
                             blurRadius = 32f,
                             gradient = ProgressiveBlur.Top,
+                            // v5.4.8: 渐变遮罩默认带 0.0045 噪声颗粒(苹果式 dither),
+                            // 内容滚动时颗粒闪烁=用户所见"衔接处闪动"; 置 0 得
+                            // 纯净渐变遮罩, 模糊↔清晰过渡平滑无闪
+                            noiseCoefficient = 0f,
                             colors = BlurColors(
                                 blendColors = listOf(
                                     BlendColorEntry(color = surfaceColor.copy(alpha = 0.30f)),

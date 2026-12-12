@@ -64,12 +64,18 @@ class MainPagerState(
     var isNavigating by mutableStateOf(false)
         private set
 
+    /** v5.4.8: 最近一次 tab 点击时刻（uptimeMs）——滑动落位震感据此抑制，
+     *  避免「点击 tick + 落位 tick」双震 */
+    var lastClickAtMs = 0L
+        private set
+
     private var navJob: Job? = null
 
     fun animateToPage(targetIndex: Int) {
         if (targetIndex == selectedPage) return
 
         navJob?.cancel()
+        lastClickAtMs = android.os.SystemClock.uptimeMillis()
 
         selectedPage = targetIndex
         isNavigating = true
@@ -161,7 +167,8 @@ fun BottomBar(
                             label = item.label,
                             selected = mainState.selectedPage == index,
                             onClick = {
-                                com.zysher.ztv.ui.util.Haptics.tap()
+                                // v5.4.8: tab 切换改齿轮清脆震感（tick 短促档位感）
+                                com.zysher.ztv.ui.util.Haptics.tick()
                                 mainState.animateToPage(index)
                             },
                             badge = navigationBadgeFor(index, navigationBadge),
@@ -189,7 +196,8 @@ fun BottomBar(
                 FloatingBottomBarItem(
                     selected = mainState.selectedPage == index,
                     onClick = {
-                        com.zysher.ztv.ui.util.Haptics.tap()
+                        // v5.4.8: tab 切换改齿轮清脆震感（tick 短促档位感）
+                        com.zysher.ztv.ui.util.Haptics.tick()
                         activateTab(index)
                     },
                     modifier = Modifier.defaultMinSize(minWidth = 76.dp)

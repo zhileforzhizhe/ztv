@@ -250,6 +250,10 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
     var controllerVisible by remember { mutableStateOf(true) }
     var barScrubbing by remember { mutableStateOf(false) } // 底栏进度条拖动中
     var barScrubPos by remember { mutableStateOf(0L) }
+    // v5.4.8: 松手后位置保持——seekTo 后 positionMs 要过一拍才跟上, 直接回读
+    // 会先闪回旧进度再跳到目标(用户实测"拖动松手闪一下再回去"); 用 pending
+    // 托住显示, 直到真实位置追上目标(±1.2s)或 1.5s 超时兜底(起播缓冲等)
+    var barPendingSeek by remember { mutableStateOf<Long?>(null) }
     var scrubbing by remember { mutableStateOf(false) }
     var scrubPos by remember { mutableStateOf(0L) }
     var scrubForward by remember { mutableStateOf(true) }
@@ -1230,8 +1234,22 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                         ),
                 ) {
                     // v5.0.3: 投屏中进度条直接控电视(拖动 Seek 电视), 不投屏控本机
+                    // v5.4.8: pending 保持的退出条件——真实位置追上目标(±1.2s)即释放;
+                    // 1.5s 超时兜底(缓冲中位置不推进); 换视频清空
+                    LaunchedEffect(barPendingSeek, positionMs, cast.posSec) {
+                        val p = barPendingSeek ?: return@LaunchedEffect
+                        val now = if (cast.active) cast.posSec * 1000 else positionMs
+                        if (kotlin.math.abs(now - p) < 1200) barPendingSeek = null
+                    }
+                    LaunchedEffect(barPendingSeek, readyUrl) {
+                        if (barPendingSeek != null) {
+                            kotlinx.coroutines.delay(1500)
+                            barPendingSeek = null
+                        }
+                    }
                     BiliProgress(
-                        positionMs = if (cast.active) cast.posSec * 1000 else positionMs,
+                        // v5.4.8: 位置优先读 pending(松手后托住显示防闪回)
+                        positionMs = barPendingSeek ?: (if (cast.active) cast.posSec * 1000 else positionMs),
                         durationMs = if (cast.active) cast.durSec * 1000 else durationMs,
                         bufferedMs = if (cast.active) 0L else bufferedMs,
                         accent = monetAccent,
@@ -1248,6 +1266,8 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                         },
                         onScrubEnd = { pos ->
                             barScrubbing = false
+                            // v5.4.8: 托住目标位置显示, 防松手闪回旧进度
+                            barPendingSeek = pos
                             // v5.4.6: 拖动进度条松手=定位成功震感（本机/投屏同款）
                             com.zysher.ztv.ui.util.Haptics.tap()
                             if (cast.active) {
@@ -1290,7 +1310,8 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                             )
                         }
                         Text(
-                            "${fmtTime(if (barScrubbing) barScrubPos else (if (cast.active) cast.posSec * 1000 else positionMs))} / " +
+                            // v5.4.8: 时间文本同步 pending 托住(与进度条一致, 防松手闪回旧时间)
+                            "${fmtTime(if (barScrubbing) barScrubPos else (barPendingSeek ?: (if (cast.active) cast.posSec * 1000 else positionMs)))} / " +
                                 "${fmtTime(if (cast.active) cast.durSec * 1000 else durationMs)}",
                             color = Color.White.copy(alpha = 0.95f),
                             fontSize = 12.sp,
@@ -1315,8 +1336,8 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                                 showAudioFxSheet = true
                             }
                             IconButton(onClick = {
-                                // v5.1.0: 全屏切换属重操作——触感升级 heavy 档
-                                com.zysher.ztv.ui.util.Haptics.heavy()
+                                // v5.4.8: 按钮震感统一清脆（原 heavy 档取消）
+                                com.zysher.ztv.ui.util.Haptics.tap()
                                 toggleFullscreen()
                             }) {
                                 Icon(
@@ -1343,8 +1364,8 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                                 if (fullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
                                 "全屏",
                             ) {
-                                // v5.1.0: 全屏切换属重操作——触感升级 heavy 档
-                                com.zysher.ztv.ui.util.Haptics.heavy()
+                                // v5.4.8: 按钮震感统一清脆（原 heavy 档取消）
+                                com.zysher.ztv.ui.util.Haptics.tap()
                                 toggleFullscreen()
                             }
                         }

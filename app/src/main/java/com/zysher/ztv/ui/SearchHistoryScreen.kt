@@ -187,7 +187,8 @@ fun SearchHistoryScreen(vm: AppViewModel, onBack: () -> Unit) {
             text = { Text("确定删除全部 ${history.size} 条搜索记录？此操作不可恢复。") },
             confirmButton = {
                 TextButton(onClick = {
-                    com.zysher.ztv.ui.util.Haptics.heavy()
+                    // v5.4.8: 按钮震感统一清脆（原 heavy 档取消）
+                    com.zysher.ztv.ui.util.Haptics.tap()
                     vm.clearHistory()
                     showClearDialog = false
                 }) { Text("删除") }
