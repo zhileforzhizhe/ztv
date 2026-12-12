@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyRow
@@ -34,6 +35,11 @@ import com.zysher.ztv.data.NavItem
 import com.zysher.ztv.data.VideoItem
 import com.zysher.ztv.ui.theme.LocalEnableBlur
 import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.blur.BlurColors
+import top.yukonga.miuix.kmp.blur.BlendColorEntry
+import top.yukonga.miuix.kmp.blur.ProgressiveBlur
+import top.yukonga.miuix.kmp.blur.progressiveTextureBlur
 import com.zysher.ztv.ui.util.FloatingPanelSettle
 import com.zysher.ztv.ui.util.GlassChip
 import com.zysher.ztv.ui.util.GlassPanel
@@ -85,23 +91,25 @@ fun CategoryScreen(
             // v5.4.4 教训保留: miuix Scaffold slot 多元素会被全部 place(0,0) 叠放,
             // 必须包成单元素
             Box(Modifier.fillMaxSize()) {
-                // v5.4.9: 悬浮面板状态 + 网格滚动状态(收起/出现/吸附都靠它)
-                val panelState = rememberFloatingPanelState()
+                // v5.4.10: 分类页反向模式（用户设计）——初始隐藏,
+                // 往下浏览内容→筛选器出现, 回到顶部→筛选器消失
+                val panelState = rememberFloatingPanelState(initialHide = 1f)
                 val gridState: LazyGridState = rememberLazyGridState()
                 val atTop by remember {
                     derivedStateOf {
                         gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset < 8
                     }
                 }
-                FloatingPanelSettle(panelState, gridState.isScrollInProgress, atTop)
+                FloatingPanelSettle(panelState, gridState.isScrollInProgress, atTop, reversed = true)
+                val statusH = LocalImmersiveStatusHeight.current
                 // 内容(封面流)整体喂给本页 backdrop——悬浮玻璃筛选器取样真实封面流;
                 // 面板在 layerBackdrop 内容层之外(下方兄弟覆盖层), 无自引用
                 Box(
                     Modifier
                         .fillMaxSize()
                         .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)
-                        // v5.4.9: 滚动驱动面板收/放(含 fling)
-                        .floatingPanelScroll(panelState),
+                        // v5.4.10: 反向滚动驱动(往下浏览→面板出现/回顶→消失, 含 fling)
+                        .floatingPanelScroll(panelState, reverse = true),
                 ) {
                     // v5.4.9: 封面流从状态栏下开始(不再从玻璃筛选器下开始),
                     // 面板悬浮覆盖其上, 滚动时封面从玻璃后穿过
@@ -135,9 +143,30 @@ fun CategoryScreen(
                         }
                     }
                 }
-                // ---- v5.4.9 悬浮大玻璃筛选器: 向下滑动收出到屏外/向上滑动出现 ----
+                // v5.4.10: 顶栏渐变模糊带（同主屏 noiseCoefficient=0 纯净渐变,
+                // 封面滚过顶部被渐进虚化）——筛选器浮在它上面(z 序在其上)
+                if (backdrop != null && top.yukonga.miuix.kmp.shader.isRenderEffectSupported()) {
+                    Box(
+                        Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .height(statusH + TopFadeExtra)
+                            .progressiveTextureBlur(
+                                backdrop = backdrop,
+                                shape = androidx.compose.ui.graphics.RectangleShape,
+                                blurRadius = 32f,
+                                gradient = ProgressiveBlur.Top,
+                                noiseCoefficient = 0f,
+                                colors = BlurColors(
+                                    blendColors = listOf(
+                                        BlendColorEntry(color = MiuixTheme.colorScheme.surface.copy(alpha = 0.30f)),
+                                    ),
+                                ),
+                            ),
+                    )
+                }
+                // ---- v5.4.10 反向悬浮大玻璃筛选器: 往下浏览出现/回顶消失 ----
                 var panelH by remember { mutableIntStateOf(0) }
-                val statusH = LocalImmersiveStatusHeight.current
                 Box(
                     Modifier
                         .align(Alignment.TopCenter)

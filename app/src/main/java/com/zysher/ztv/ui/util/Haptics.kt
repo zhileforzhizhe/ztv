@@ -54,8 +54,9 @@ object Haptics {
         }
     }
 
-    /** 常规点按：短促清晰 */
-    fun tap() = pulse(36, 255)
+    /** 常规点按：v5.4.10 起与 tick 同款——用户指定「所有震感统一为
+     *  设置里『线路中文名』开关的震感效果」，即 24ms 清脆档位震 */
+    fun tap() = tick()
 
     /** 轻一档：开关拨动/滑条档位/次级确认（45ms 节流） */
     fun tick() {
@@ -65,22 +66,9 @@ object Haptics {
         pulse(24, 255)
     }
 
-    /** 重一档：长按/全屏切换/重要确认 */
-    fun heavy() = pulse(55, 255)
+    /** 重一档：v5.4.10 起与 tick 同款（统一震感，不再分档） */
+    fun heavy() = tick()
 
-    /** 成功反馈：双脉冲（操作完成确认） */
-    fun success() {
-        if (!enabled) return
-        val v = vibrator ?: return
-        runCatching {
-            val timings = longArrayOf(0, 28, 60, 28)
-            v.vibrate(
-                if (v.hasAmplitudeControl()) {
-                    VibrationEffect.createWaveform(timings, intArrayOf(0, 255, 0, 255), -1)
-                } else {
-                    VibrationEffect.createWaveform(timings, -1)
-                },
-            )
-        }
-    }
+    /** 成功反馈：v5.4.10 起与 tick 同款（用户指定所有震感统一清脆档） */
+    fun success() = tick()
 }

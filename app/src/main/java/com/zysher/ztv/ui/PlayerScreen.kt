@@ -834,11 +834,14 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
         }
     }
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .background(Color.Black),
-    ) {
+    // v5.4.10: 进播放页过渡粒子改**全屏层**（根 Column 外包 Box，粒子铺满整屏，
+    // 不只画面区）；设置「粒子特效」可关
+    Box(Modifier.fillMaxSize()) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black),
+        ) {
         // ---- 画面区 ----
         Box(
             Modifier
@@ -1422,10 +1425,6 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                 }
             }
 
-            // v5.4.9: 进播放页过渡粒子(点击封面进入时画面区一次性中心爆散,
-            // 700ms; 设置「粒子特效」可关)——放最后=最上层绘制, 不消费触摸
-            EntranceBurst(accent = monetAccent, enabled = particleFxOn)
-
         }
 
         // ---- 竖屏: 详情信息卡 + 线路 + 选集（奈飞式播放详情页） ----
@@ -1554,6 +1553,10 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
         }
     }
 
+    // v5.4.10: 进播放页全屏过渡粒子——慢动作大粒子半透光斑铺满整屏（根层，
+    // 在 Column 之上、弹层之下），设置「粒子特效」可关
+    EntranceBurst(accent = monetAccent, enabled = particleFxOn)
+
     // ---- 投屏弹层 ----
     if (showCastSheet) {
         CastSheet(
@@ -1613,6 +1616,7 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
             onDismiss = { showEpSheet = false },
         )
     }
+    } // v5.4.10: 关闭全屏粒子层外层 Box
 }
 
 // ---- 子组件 ----
@@ -2207,20 +2211,23 @@ private class SeekParticle(
     val color: Color,
 )
 
-/** v5.4.9 过渡粒子种子（进播放页中心爆散, 参数化绘制——每帧由动画进度
- *  直接推位置, 无逐帧状态写入; 一次性动画结束后全透明静止） */
+/** v5.4.10 过渡粒子种子（进播放页全屏慢动作光斑，参数化绘制——每帧由动画
+ *  进度直接推位置，无逐帧状态写入；一次性动画结束后全透明静止） */
 private class BurstSeed(
     val angle: Float, // 飞出方向（弧度）
     val speed: Float, // 归一化位移速度
-    val radiusDp: Float, // 粒子半径 dp
-    val delay: Float, // 出场延迟（0~0.25 归一化, 爆散有层次感）
+    val radiusDp: Float, // 粒子半径 dp（大光斑）
+    val delay: Float, // 出场延迟（0~0.3 归一化，慢动作有层次）
+    val alpha: Float, // 半透基色透明度
     val color: Color,
 )
 
 /**
- * v5.4.9 进播放页过渡粒子：点击封面进入播放页时，画面区中心一次性
- * 爆散粒子（~700ms，二次缓出减速 + 渐隐 + 微上飘），
- * 颜色跟随本视频莫奈取色（无取色回退官方粉），35% 白色粒子提亮。
+ * v5.4.10 进播放页全屏过渡粒子（用户设计稿：全屏/慢动作/大粒子/半透）：
+ * 点击封面进入播放页时，画面区中心向**全屏**散开大号半透光斑——
+ * ~1.6s 慢动作缓出（慢启速+长尾），颜色跟随本视频莫奈取色（回退官方粉），
+ * 30% 白色光斑提亮；粒子半径 5~13dp，alpha 0.18~0.4 渐隐。
+ * 挂在 PlayerScreen 根部（全屏 Canvas），不消费触摸。
  * 设置「粒子特效」总开关可关（enabled=false 直接不组合）。
  */
 @Composable
@@ -2228,34 +2235,44 @@ private fun EntranceBurst(accent: Color, enabled: Boolean, modifier: Modifier = 
     if (!enabled) return
     val progress = remember { Animatable(0f) }
     val seeds = remember(accent) {
-        List(30) {
-            val white = Math.random() < 0.35
+        List(26) {
+            val white = Math.random() < 0.30
             BurstSeed(
                 angle = (Math.random() * Math.PI * 2).toFloat(),
-                speed = (0.35f + Math.random() * 0.4f).toFloat(),
-                radiusDp = (1.6f + Math.random() * 2.4f).toFloat(),
-                delay = (Math.random() * 0.25f).toFloat(),
+                speed = (0.30f + Math.random() * 0.60f).toFloat(),
+                radiusDp = (5f + Math.random() * 8f).toFloat(),
+                delay = (Math.random() * 0.3f).toFloat(),
+                alpha = (0.18f + Math.random() * 0.22f).toFloat(),
                 color = if (white) Color.White else accent,
             )
         }
     }
     LaunchedEffect(Unit) {
-        progress.animateTo(1f, tween(700, easing = CubicBezierEasing(0f, 0f, 0.58f, 1f)))
+        // 慢动作：1.6s，先缓后长尾的减速曲线
+        progress.animateTo(1f, tween(1600, easing = CubicBezierEasing(0.05f, 0.55f, 0.12f, 1f)))
     }
     Canvas(modifier.fillMaxSize()) {
         val t = progress.value
         if (t <= 0f || t >= 1f) return@Canvas
-        val maxDist = size.minDimension * 0.55f
+        // 爆散源点=画面区中心（竖屏画面区约在屏幕上部 28% 高度处）
+        val ox = size.width * 0.5f
+        val oy = size.height * 0.24f
+        val maxDist = size.maxDimension * 0.85f
         for (s in seeds) {
             val lt = ((t - s.delay) / (1f - s.delay)).coerceIn(0f, 1f)
             if (lt <= 0f) continue
-            val eased = 1f - (1f - lt) * (1f - lt) // 二次缓出: 先快后慢
+            // 慢动作缓出：起步慢-中段快-长尾缓停（easeInOutBack 弱化版）
+            val eased = if (lt < 0.35f) {
+                (lt / 0.35f).let { it * it * 0.35f } // 慢启动
+            } else {
+                0.35f + (1f - (1f - (lt - 0.35f) / 0.65f) * (1f - (lt - 0.35f) / 0.65f)) * 0.65f // 二次缓出长尾
+            }
             val dist = maxDist * s.speed * eased
-            val cx = center.x + kotlin.math.cos(s.angle) * dist
-            val cy = center.y + kotlin.math.sin(s.angle) * dist - lt * 26f // 微上飘
+            val cx = ox + kotlin.math.cos(s.angle) * dist
+            val cy = oy + kotlin.math.sin(s.angle) * dist - lt * 40f // 微上飘
             drawCircle(
-                color = s.color.copy(alpha = (1f - lt) * 0.9f),
-                radius = s.radiusDp.dp.toPx() * (1f - lt * 0.35f),
+                color = s.color.copy(alpha = s.alpha * (1f - lt)),
+                radius = s.radiusDp.dp.toPx() * (1f + lt * 0.5f), // 光斑随扩散微涨
                 center = Offset(cx, cy),
             )
         }
@@ -2393,14 +2410,8 @@ private fun BiliProgress(
                 drawRect(Color.White.copy(alpha = 0.30f), topLeft = Offset(0f, y0), size = Size(size.width * bufFrac, barH))
                 drawRect(accent, topLeft = Offset(0f, y0), size = Size(size.width * frac, barH))
             }
-            // 进度前沿光晕（胶囊外溢一点，点睛）
-            if (frac > 0.002f) {
-                drawCircle(
-                    color = accent.copy(alpha = if (scrubbing) 0.40f else 0.22f),
-                    radius = barH * (if (scrubbing) 1.05f else 0.85f),
-                    center = Offset(size.width * frac, (y0 + y1) / 2),
-                )
-            }
+            // v5.4.10: 移除进度前沿圆形光晕（用户要求播放条头上不要加圆形）,
+            // 进度填充到哪前沿就是哪, 胶囊直角推进
             // 粒子（拖动时喷发）
             for (p in particles) {
                 drawCircle(

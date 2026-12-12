@@ -58,11 +58,16 @@ import com.zysher.ztv.data.VideoItem
 import com.zysher.ztv.ui.fx.ParticleField
 import com.zysher.ztv.ui.theme.LocalEnableBlur
 import com.zysher.ztv.ui.util.rememberBlurBackdrop
+import top.yukonga.miuix.kmp.shader.isRenderEffectSupported
 import com.zysher.ztv.ui.util.Haptics
 import com.zysher.ztv.ui.util.LocalImmersiveStatusHeight
 import com.zysher.ztv.ui.util.TopFadeExtra
 import com.zysher.ztv.ui.util.monetGradient
 import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.BlurColors
+import top.yukonga.miuix.kmp.blur.BlendColorEntry
+import top.yukonga.miuix.kmp.blur.ProgressiveBlur
+import top.yukonga.miuix.kmp.blur.progressiveTextureBlur
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -117,17 +122,10 @@ fun SearchScreen(
             },
             popupHost = { },
         ) { innerPadding ->
-            // 内容整体喂给本页 backdrop——topBar 在范围外, 无自引用
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier),
-            ) {
+            Box(Modifier.fillMaxSize()) {
                 AnimatedContent(
                     targetState = centered,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(top = innerPadding.calculateTopPadding()),
+                    modifier = Modifier.fillMaxSize(),
                     transitionSpec = {
                         if (targetState) {
                             // 回初始态：整体下移淡入
@@ -187,35 +185,34 @@ fun SearchScreen(
                         }
                     }
                 } else {
-                    // ---- 结果态: 搜索框在顶部, 结果铺满 ----
-                    Column(
-                        Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 16.dp),
-                    ) {
-                        SearchField(
-                            query = query,
-                            onQueryChange = { query = it },
-                            onSubmit = { submit(it) },
-                            onClear = {
-                                Haptics.tap()
-                                query = ""
-                                vm.search("") // 重置 → 回初始态
-                                focusManager.clearFocus()
-                                keyboard?.hide()
-                            },
-                        )
-                        Box(Modifier.fillMaxSize()) {
+                    // ---- v5.4.10 结果态: 长封面流——从状态栏铺到最底穿过搜索框,
+                    // 搜索框悬浮其上(背后渐变模糊带), 封面滚动从框后穿过 ----
+                    val statusH = LocalImmersiveStatusHeight.current
+                    Box(Modifier.fillMaxSize()) {
+                        // 封面流喂给本页 backdrop——渐变模糊带取样真实封面流;
+                        // 模糊带在 layerBackdrop 内容层之外(兄弟覆盖层), 无自引用
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier),
+                        ) {
                             when {
-                                ui.loading && ui.items.isEmpty() -> ShimmerGrid()
+                                ui.loading && ui.items.isEmpty() ->
+                                    Box(Modifier.fillMaxSize().padding(top = statusH + 76.dp)) { ShimmerGrid() }
                                 ui.error != null && ui.items.isEmpty() ->
-                                    ErrorBox(ui.error ?: "") { vm.search(query) }
+                                    Box(Modifier.fillMaxSize().padding(top = statusH + 76.dp)) {
+                                        ErrorBox(ui.error ?: "") { vm.search(query) }
+                                    }
                                 ui.items.isEmpty() && ui.submitted != null && !ui.loading ->
-                                    EmptyBox("没有找到「${ui.submitted}」相关内容")
+                                    Box(Modifier.fillMaxSize().padding(top = statusH + 76.dp)) {
+                                        EmptyBox("没有找到「${ui.submitted}」相关内容")
+                                    }
                                 else -> VideoGrid(
                                     ui.items,
                                     onLoadMore = { vm.loadSearch(reset = false) },
                                     bottomPadding = 24.dp + bottomInnerPadding,
+                                    // v5.4.10: 封面流从状态栏下开始铺满(穿过悬浮搜索框)
+                                    topPadding = statusH,
                                     onClick = onOpenDetail,
                                 )
                             }
@@ -226,6 +223,51 @@ fun SearchScreen(
                                         .padding(16.dp),
                                 )
                             }
+                        }
+                        // v5.4.10: 搜索框背后顶栏渐变模糊带(同主屏纯净渐变),
+                        // 搜索框浮在模糊带上
+                        if (backdrop != null && top.yukonga.miuix.kmp.shader.isRenderEffectSupported()) {
+                            Box(
+                                Modifier
+                                    .align(Alignment.TopCenter)
+                                    .fillMaxWidth()
+                                    .height(statusH + 76.dp)
+                                    .progressiveTextureBlur(
+                                        backdrop = backdrop,
+                                        shape = androidx.compose.ui.graphics.RectangleShape,
+                                        blurRadius = 32f,
+                                        gradient = ProgressiveBlur.Top,
+                                        noiseCoefficient = 0f,
+                                        colors = BlurColors(
+                                            blendColors = listOf(
+                                                BlendColorEntry(
+                                                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.30f),
+                                                ),
+                                            ),
+                                        ),
+                                    ),
+                            )
+                        }
+                        // 悬浮搜索框(在模糊带之上)
+                        Column(
+                            Modifier
+                                .align(Alignment.TopCenter)
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp),
+                        ) {
+                            Spacer(Modifier.height(statusH + 6.dp))
+                            SearchField(
+                                query = query,
+                                onQueryChange = { query = it },
+                                onSubmit = { submit(it) },
+                                onClear = {
+                                    Haptics.tap()
+                                    query = ""
+                                    vm.search("") // 重置 → 回初始态
+                                    focusManager.clearFocus()
+                                    keyboard?.hide()
+                                },
+                            )
                         }
                     }
                 }

@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyRow
@@ -30,6 +31,11 @@ import com.zysher.ztv.AppViewModel
 import com.zysher.ztv.data.VideoItem
 import com.zysher.ztv.ui.theme.LocalEnableBlur
 import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.blur.BlurColors
+import top.yukonga.miuix.kmp.blur.BlendColorEntry
+import top.yukonga.miuix.kmp.blur.ProgressiveBlur
+import top.yukonga.miuix.kmp.blur.progressiveTextureBlur
 import com.zysher.ztv.ui.util.FloatingPanelSettle
 import com.zysher.ztv.ui.util.GlassChip
 import com.zysher.ztv.ui.util.GlassPanel
@@ -90,6 +96,7 @@ fun RankScreen(
                     }
                 }
                 FloatingPanelSettle(panelState, gridState.isScrollInProgress, atTop)
+                val statusH = LocalImmersiveStatusHeight.current
                 // 内容(封面流)整体喂给本页 backdrop——悬浮玻璃面板取样真实封面流;
                 // 面板在 layerBackdrop 内容层之外(下方兄弟覆盖层), 无自引用
                 Box(
@@ -131,9 +138,30 @@ fun RankScreen(
                         }
                     }
                 }
+                // v5.4.10: 顶栏渐变模糊带（同主屏 noiseCoefficient=0 纯净渐变,
+                // 封面滚过顶部被渐进虚化）——面板浮在它上面(z 序在面板之下)
+                if (backdrop != null && top.yukonga.miuix.kmp.shader.isRenderEffectSupported()) {
+                    Box(
+                        Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .height(statusH + TopFadeExtra)
+                            .progressiveTextureBlur(
+                                backdrop = backdrop,
+                                shape = androidx.compose.ui.graphics.RectangleShape,
+                                blurRadius = 32f,
+                                gradient = ProgressiveBlur.Top,
+                                noiseCoefficient = 0f,
+                                colors = BlurColors(
+                                    blendColors = listOf(
+                                        BlendColorEntry(color = MiuixTheme.colorScheme.surface.copy(alpha = 0.30f)),
+                                    ),
+                                ),
+                            ),
+                    )
+                }
                 // ---- v5.4.9 悬浮玻璃胶囊面板: 向下滑动收出到屏外/向上滑动出现 ----
                 var panelH by remember { mutableIntStateOf(0) }
-                val statusH = LocalImmersiveStatusHeight.current
                 Box(
                     Modifier
                         .align(Alignment.TopCenter)
