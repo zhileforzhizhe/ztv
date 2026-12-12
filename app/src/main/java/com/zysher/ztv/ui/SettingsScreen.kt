@@ -52,6 +52,7 @@ import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.TopAppBar
+import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -69,8 +70,10 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
     val search by vm.search.collectAsState()
     val themeMode by ZtvPrefs.themeModeFlow.collectAsState()
     val scrollBehavior = MiuixScrollBehavior()
-    // v5.4.2: 真实内容层 backdrop（封面流）+ 顶栏纯透明（渐变画在 Scaffold 后）
-    val backdrop = com.zysher.ztv.LocalContentBackdrop.current
+    // v5.4.2 修复: 本页自建 backdrop——渐变+内容喂给它(下方 layerBackdrop),
+    // 顶栏玻璃取样真实内容; 不能用 MainApp 全局 backdrop(顶栏在其内容层内
+    // → RenderEffect 自引用 → RenderThread 爆栈闪退)
+    val backdrop = rememberBlurBackdrop(LocalEnableBlur.current)
     val monetOn = monetActive()
     val barTint = monetBarTint()
     // v5.0.3: 扭曲波过渡 —— 「应用信息」入口进详情页(dsh-go 同款波浪过场)
@@ -119,8 +122,6 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
     var lineSel by remember { mutableStateOf(com.zysher.ztv.net.Protocol.currentLine()) }
 
     Box(Modifier.fillMaxSize()) {
-        // v5.4.2: 渐变画在 Scaffold 后面（含顶栏区域）——顶栏透明后颜色统一
-        Box(Modifier.matchParentSize().monetGradient())
         Scaffold(
             containerColor = Color.Transparent,
             topBar = {
@@ -134,15 +135,24 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
             },
             popupHost = { },
         ) { innerPadding ->
-        LazyColumn(
+        // v5.4.2: 渐变+内容整体喂给本页 backdrop——顶栏玻璃取样真实内容;
+        // topBar 在此范围外, 无自引用
+        Box(
             Modifier
                 .fillMaxSize()
-                .scrollEndHaptic()
-                .overScrollVertical()
-                .nestedScroll(scrollBehavior.nestedScrollConnection)
-                .padding(horizontal = 12.dp),
-            contentPadding = innerPadding,
+                .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier),
         ) {
+            // 渐变画在 Scaffold 后面（含顶栏区域）——顶栏透明后颜色统一
+            Box(Modifier.matchParentSize().monetGradient())
+            LazyColumn(
+                Modifier
+                    .fillMaxSize()
+                    .scrollEndHaptic()
+                    .overScrollVertical()
+                    .nestedScroll(scrollBehavior.nestedScrollConnection)
+                    .padding(horizontal = 12.dp),
+                contentPadding = innerPadding,
+            ) {
             item {
                 Spacer(Modifier.height(12.dp))
 
@@ -332,6 +342,7 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
                 }
 
                 Spacer(Modifier.height(24.dp + bottomInnerPadding))
+            }
             }
         }
         }

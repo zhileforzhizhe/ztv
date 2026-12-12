@@ -42,7 +42,6 @@ import com.zysher.ztv.ui.util.rememberBlurBackdrop
 import com.zysher.ztv.ui.util.rememberContentReady
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Scaffold
-import top.yukonga.miuix.kmp.blur.LayerBackdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -59,14 +58,11 @@ sealed interface AppState {
 
 val LocalMainPagerState = staticCompositionLocalOf<MainPagerState> { error("LocalMainPagerState not provided") }
 
-/**
- * v5.4.2: 主 tab 层的真实内容层 backdrop（封面流）——主 App 内容包在
- * layerBackdrop(blurBackdrop) 里（本来只供底栏取样），经此 Local 下发给
- * 各屏顶栏/玻璃 chips/筛选器，全部取样真实封面流（此前各屏自造的
- * rememberBlurBackdrop 没有内容层喂数据，"玻璃"只是模糊纯色 = 死色块，
- * 顶栏发深、玻璃感全无的根因）。null = 设备不支持 blur。
- */
-val LocalContentBackdrop = staticCompositionLocalOf<LayerBackdrop?> { null }
+// v5.4.2 教训: 曾加 LocalContentBackdrop 把 MainApp 的 blurBackdrop 下发给各屏
+// 顶栏玻璃取样——但顶栏自己就在这个 backdrop 的 layerBackdrop 内容层里,
+// RenderEffect 自引用 → hwui RenderThread 递归爆栈启动闪退。已全部回退为
+// 每屏自建 backdrop + 本页内容 layerBackdrop 喂给自己(顶栏在取样范围外)。
+// 不要再引入全局 backdrop 下发!
 
 /**
  * 主屏（prelook MainScreen / KernelSU 同款结构）：
@@ -126,7 +122,6 @@ fun MainScreen(
 
     CompositionLocalProvider(
         LocalMainPagerState provides mainPagerState,
-        LocalContentBackdrop provides blurBackdrop,
     ) {
         val contentReady = rememberContentReady()
 

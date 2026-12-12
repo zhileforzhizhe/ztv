@@ -56,12 +56,15 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.zysher.ztv.AppViewModel
 import com.zysher.ztv.data.VideoItem
 import com.zysher.ztv.ui.fx.ParticleField
+import com.zysher.ztv.ui.theme.LocalEnableBlur
 import com.zysher.ztv.ui.util.BlurredBar
+import com.zysher.ztv.ui.util.rememberBlurBackdrop
 import com.zysher.ztv.ui.util.Haptics
 import com.zysher.ztv.ui.util.monetActive
 import com.zysher.ztv.ui.util.monetBarTint
 import com.zysher.ztv.ui.util.monetGradient
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
+import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -88,8 +91,11 @@ fun SearchScreen(
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val scrollBehavior = MiuixScrollBehavior()
-    // v5.4.2: 真实内容层 backdrop（封面流），顶栏玻璃取样它（自造 backdrop 无内容 = 死色块）
-    val backdrop = com.zysher.ztv.LocalContentBackdrop.current
+    // v5.4.2 修复: 本页自建 backdrop——渐变+内容喂给它(下方 layerBackdrop),
+    // 顶栏玻璃取样真实内容; 不能用 MainApp 全局 backdrop(顶栏在其内容层内
+    // → RenderEffect 自引用 → RenderThread 爆栈闪退)
+    val enableBlur = LocalEnableBlur.current
+    val backdrop = rememberBlurBackdrop(enableBlur)
     val navigator = com.zysher.ztv.ui.navigation.LocalNavigator.current
     // v5.0.3: 全页莫奈渐变背景；v5.4.2: 渐变提升到 Scaffold 后面 + 顶栏纯透明
     val monetOn = monetActive()
@@ -107,8 +113,6 @@ fun SearchScreen(
     }
 
     Box(Modifier.fillMaxSize()) {
-        // 全屏莫奈渐变（画在 Scaffold 之外 → 顶栏/状态栏后面同色）
-        Box(Modifier.matchParentSize().monetGradient())
         Scaffold(
             containerColor = Color.Transparent,
             topBar = {
@@ -122,25 +126,34 @@ fun SearchScreen(
             },
             popupHost = { },
         ) { innerPadding ->
-            AnimatedContent(
-                targetState = centered,
-                modifier = Modifier
+            // v5.4.2: 渐变+内容整体喂给本页 backdrop——顶栏玻璃取样真实内容;
+            // topBar 在此范围外, 无自引用
+            Box(
+                Modifier
                     .fillMaxSize()
-                    .padding(top = innerPadding.calculateTopPadding())
-                    .nestedScroll(scrollBehavior.nestedScrollConnection),
-                transitionSpec = {
-                    if (targetState) {
-                        // 回初始态：整体下移淡入
-                        (fadeIn(tween(280)) + slideInVertically(tween(280)) { it / 4 })
-                            .togetherWith(fadeOut(tween(180)))
-                    } else {
-                        // 进结果态：整体上移淡入
-                        (fadeIn(tween(280)) + slideInVertically(tween(280)) { -it / 6 })
-                            .togetherWith(fadeOut(tween(180)) + slideOutVertically(tween(180)) { it / 8 })
-                    }
-                },
-                label = "searchStage",
-            ) { isCentered ->
+                    .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier),
+            ) {
+                // 全屏莫奈渐变（画在 Scaffold 之外 → 顶栏/状态栏后面同色）
+                Box(Modifier.matchParentSize().monetGradient())
+                AnimatedContent(
+                    targetState = centered,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(top = innerPadding.calculateTopPadding())
+                        .nestedScroll(scrollBehavior.nestedScrollConnection),
+                    transitionSpec = {
+                        if (targetState) {
+                            // 回初始态：整体下移淡入
+                            (fadeIn(tween(280)) + slideInVertically(tween(280)) { it / 4 })
+                                .togetherWith(fadeOut(tween(180)))
+                        } else {
+                            // 进结果态：整体上移淡入
+                            (fadeIn(tween(280)) + slideInVertically(tween(280)) { -it / 6 })
+                                .togetherWith(fadeOut(tween(180)) + slideOutVertically(tween(180)) { it / 8 })
+                        }
+                    },
+                    label = "searchStage",
+                ) { isCentered ->
                 if (isCentered) {
                     // ---- 初始态: 搜索框 + 多行历史居中, 粒子背景 ----
                     Box(Modifier.fillMaxSize()) {
@@ -227,6 +240,7 @@ fun SearchScreen(
                         }
                     }
                 }
+            }
             }
         }
     }

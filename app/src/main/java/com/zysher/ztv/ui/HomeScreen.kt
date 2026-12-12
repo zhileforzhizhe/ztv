@@ -32,6 +32,7 @@ import com.zysher.ztv.ui.util.monetBarSolid
 import com.zysher.ztv.ui.util.monetGradient
 import com.zysher.ztv.ui.util.rememberBlurBackdrop
 import top.yukonga.miuix.kmp.basic.TopAppBar
+import top.yukonga.miuix.kmp.blur.layerBackdrop
 
 /** 首页 — KSU HomePagerMiuix 结构: Scaffold + GlassTopAppBar + LazyColumn（v5.4.2 全屏贯通改版） */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -46,8 +47,11 @@ fun HomeScreen(
     val history by com.zysher.ztv.history.WatchHistory.entries.collectAsState()
     val navigator = com.zysher.ztv.ui.navigation.LocalNavigator.current
     val scrollBehavior = MiuixScrollBehavior()
-    // v5.4.2: 真实内容层 backdrop（封面流），顶栏玻璃取样它
-    val backdrop = com.zysher.ztv.LocalContentBackdrop.current
+    // v5.4.2 修复: 本页自建 backdrop——渐变+内容喂给它(下方 layerBackdrop),
+    // 顶栏玻璃取样真实封面流; 不能用 MainApp 全局 backdrop(顶栏在其内容层
+    // 内 → RenderEffect 自引用 → RenderThread 爆栈闪退)
+    val enableBlur = LocalEnableBlur.current
+    val backdrop = rememberBlurBackdrop(enableBlur)
 
     // ---- 整页莫奈背景(v5.0.3 全局化): 首页轮播取色写入 MonetBg 单例 ----
     // 五个主 tab + 所有推入页共用同一组渐变色(monetGradient), 跨页视觉连续。
@@ -86,7 +90,6 @@ fun HomeScreen(
 
     // v5.4.2: 渐变画在 Scaffold 后面（含顶栏/状态栏区域）——顶栏透明后颜色全屏统一
     Box(Modifier.fillMaxSize()) {
-        Box(Modifier.matchParentSize().monetGradient())
         Scaffold(
             containerColor = androidx.compose.ui.graphics.Color.Transparent,
             topBar = {
@@ -101,11 +104,19 @@ fun HomeScreen(
             },
             popupHost = { },
         ) { innerPadding ->
-            PullToRefreshBox(
-                isRefreshing = home.refreshing,
-                onRefresh = { vm.refreshHome(pull = true) },
-                modifier = Modifier.fillMaxSize(),
+            // v5.4.2: 渐变+内容整体喂给本页 backdrop——顶栏玻璃取样真实封面流;
+            // topBar 在此范围外, 无自引用
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier),
             ) {
+                Box(Modifier.matchParentSize().monetGradient())
+                PullToRefreshBox(
+                    isRefreshing = home.refreshing,
+                    onRefresh = { vm.refreshHome(pull = true) },
+                    modifier = Modifier.fillMaxSize(),
+                ) {
                 when {
                     home.loading -> {
                         androidx.compose.foundation.layout.Column(Modifier.fillMaxSize()) {
@@ -159,6 +170,7 @@ fun HomeScreen(
                     // 底部留出底栏空间, 内容从玻璃下透出
                     item { Spacer(Modifier.height(24.dp + bottomInnerPadding)) }
                 }
+            }
             }
         }
     }
