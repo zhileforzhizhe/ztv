@@ -214,21 +214,26 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
     var speed by remember { mutableStateOf(1f) }
     var audioSessionId by remember { mutableStateOf(0) } // v5.1.0: 音频会话 id(音效增强挂载点)
 
-    // v5.4.2: 音效不生效根治——预生成音频会话显式设给播放器。此前只被动等
-    // onAudioSessionIdChanged 回调：部分 OEM 设备 sink 起播前不回调/回调
-    // 不可靠，audioSessionId 一直是 0 → 四个效果器一个都没挂上，播放中
-    // 开关/调参自然毫无效果（且全程静默无报错）。预生成会话在起播前就把
-    // 效果器挂好；失败仍回退监听器路径。
+    // v5.4.5: 音效不生效真根治（v5.4.2 预生成方案有致命守卫漏洞，设备实测踩坑）。
+    // 字节码实锤（media3-exoplayer 1.4.1 ExoPlayerImpl 构造器）：build() 时就急切
+    // 生成会话（Util.generateAudioSessionIdV21），player.audioSessionId 立即非 0
+    // 且就是轨道实际使用的会话。v5.4.2 预生成的守卫 `player.audioSessionId == 0`
+    // 因此恒 false → audioSessionId 状态永远 0 → 下面四个效果器挂载
+    // `if (audioSessionId > 0 && …)` 一次都没执行过——设备实测铁证：音频轨道
+    // 跑在 session 16945 上，整个播放窗口 logcat 零 createEffect（效果器从未
+    // 创建），开关怎么切自然毫无声音变化。
+    // 修法：直接采用播放器构造时自带的会话（= 轨道实际会话）；仅当异常地为 0
+    // 才预生成兜底。效果器在轨道出现前挂上会话即注册（Android 12+ 按会话注册，
+    // 轨道加入自动生效，17033 会话实测注册成功）。
     LaunchedEffect(player) {
-        if (audioSessionId == 0) {
-            runCatching {
+        runCatching {
+            var sid = player.audioSessionId
+            if (sid == 0) {
                 val am = context.getSystemService(android.media.AudioManager::class.java)
-                val sid = am?.generateAudioSessionId() ?: android.media.AudioManager.ERROR
-                if (sid != android.media.AudioManager.ERROR && player.audioSessionId == 0) {
-                    player.setAudioSessionId(sid)
-                    audioSessionId = sid
-                }
+                sid = am?.generateAudioSessionId() ?: 0
+                if (sid != 0) player.setAudioSessionId(sid)
             }
+            if (sid != 0) audioSessionId = sid
         }
     }
 

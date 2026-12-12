@@ -11,7 +11,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import top.yukonga.miuix.kmp.blur.BlendColorEntry
@@ -37,34 +36,15 @@ fun rememberBlurBackdrop(enableBlur: Boolean): LayerBackdrop? {
 fun BlurredBar(
     backdrop: LayerBackdrop?,
     blurActive: Boolean = true,
-    /** v5.0.3: 顶栏跟随莫奈背景着色——玻璃模糊层上再叠一层主色，顶栏随背景渐变 */
+    /** 保留参数兼容调用点（v5.4.5 起顶栏完全透明，不再着色） */
     tint: Color? = null,
     content: @Composable () -> Unit,
 ) {
-    Box(
-        modifier = if (blurActive && backdrop != null) {
-            Modifier.textureBlur(
-                backdrop = backdrop,
-                shape = RectangleShape,
-                blurRadius = 25f,
-                colors = BlurColors(
-                    blendColors = listOf(
-                        // v5.4.4: 0.87→0.60——白雾太厚把顶栏染成独立色块（与
-                        // 内容区颜色不统一的根因之一），降雾透出下方渐变/封面
-                        BlendColorEntry(color = MiuixTheme.colorScheme.surface.copy(0.60f)),
-                    ),
-                ),
-            )
-        } else {
-            Modifier
-        },
-    ) {
-        // 玻璃上叠莫奈主色（半透明）：玻璃质感保留，颜色跟随背景渐变
-        if (tint != null && blurActive && backdrop != null) {
-            Box(Modifier.matchParentSize().background(tint))
-        }
-        content()
-    }
+    // v5.4.5: 顶栏**完全透明**——去掉 textureBlur 模糊 + surface 雾化 + tint
+    // 着色三层，背景（渐变）直接透过，顶栏只剩文字浮在背景上。
+    // (用户实测反馈: 模糊+雾化层让顶栏颜色总比背景深一截, 干脆全透)
+    // backdrop/tint 参数保留只是兼容既有调用点签名, 不再使用。
+    content()
 }
 
 /**
