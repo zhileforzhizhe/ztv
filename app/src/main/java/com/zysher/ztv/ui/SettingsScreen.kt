@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.FilterChip
@@ -40,18 +41,13 @@ import com.zysher.ztv.ui.navigation.Route
 import com.zysher.ztv.ui.theme.ColorMode
 import com.zysher.ztv.ui.theme.LocalEnableBlur
 import com.zysher.ztv.ui.theme.isInDarkTheme
-import com.zysher.ztv.ui.util.BlurredBar
-import com.zysher.ztv.ui.util.monetActive
-import com.zysher.ztv.ui.util.monetBarTint
 import com.zysher.ztv.ui.util.monetBarSolid
 import com.zysher.ztv.ui.util.monetGradient
 import com.zysher.ztv.ui.util.monetWaveColor
 import com.zysher.ztv.ui.util.rememberBlurBackdrop
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
-import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
@@ -69,13 +65,10 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
     val navigator = LocalNavigator.current
     val search by vm.search.collectAsState()
     val themeMode by ZtvPrefs.themeModeFlow.collectAsState()
-    val scrollBehavior = MiuixScrollBehavior()
-    // v5.4.2 修复: 本页自建 backdrop——渐变+内容喂给它(下方 layerBackdrop),
-    // 顶栏玻璃取样真实内容; 不能用 MainApp 全局 backdrop(顶栏在其内容层内
+    // v5.4.2 修复: 本页自建 backdrop——渐变+内容喂给它(下方 layerBackdrop);
+    // 不能用 MainApp 全局 backdrop(玻璃层在其内容层内
     // → RenderEffect 自引用 → RenderThread 爆栈闪退)
     val backdrop = rememberBlurBackdrop(LocalEnableBlur.current)
-    val monetOn = monetActive()
-    val barTint = monetBarTint()
     // v5.0.3: 扭曲波过渡 —— 「应用信息」入口进详情页(dsh-go 同款波浪过场)
     val wave = LocalWaveTransition.current
     val waveScope = rememberCoroutineScope()
@@ -126,14 +119,9 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
         Box(Modifier.matchParentSize().monetGradient())
         Scaffold(
             containerColor = Color.Transparent,
+            // v5.4.6: 去顶栏——topBar 只占状态栏+10dp 间距
             topBar = {
-                BlurredBar(backdrop, tint = if (monetOn) barTint else null) {
-                    TopAppBar(
-                        color = Color.Transparent,
-                        title = "设置",
-                        scrollBehavior = scrollBehavior,
-                    )
-                }
+                Spacer(Modifier.statusBarsPadding().height(10.dp))
             },
             popupHost = { },
         ) { innerPadding ->
@@ -149,7 +137,6 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
                     .fillMaxSize()
                     .scrollEndHaptic()
                     .overScrollVertical()
-                    .nestedScroll(scrollBehavior.nestedScrollConnection)
                     .padding(horizontal = 12.dp),
                 contentPadding = innerPadding,
             ) {

@@ -4,8 +4,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -20,16 +23,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.zysher.ztv.AppViewModel
 import com.zysher.ztv.data.VideoItem
 import com.zysher.ztv.ui.theme.LocalEnableBlur
-import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
-import com.zysher.ztv.ui.util.BlurredBar
 import com.zysher.ztv.ui.util.GlassChip
-import com.zysher.ztv.ui.util.monetActive
-import com.zysher.ztv.ui.util.monetBarTint
 import com.zysher.ztv.ui.util.monetGradient
 import com.zysher.ztv.ui.util.rememberBlurBackdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
-import top.yukonga.miuix.kmp.basic.TopAppBar
 
 /**
  * 榜单页（v5.4.2 全屏贯通重设计）：
@@ -48,15 +46,12 @@ fun RankScreen(
     bottomInnerPadding: Dp = 0.dp,
 ) {
     val ui by vm.rank.collectAsStateWithLifecycle()
-    val scrollBehavior = MiuixScrollBehavior()
     // v5.4.2 修复: 本页自建 backdrop——渐变+封面流喂给它(下方 layerBackdrop),
-    // 顶栏/玻璃 chips 取样真实封面流; **不能用 MainApp 的全局 backdrop**:
-    // 那层的 layerBackdrop 包着整个 pager, 顶栏自己也在里面 → RenderEffect
+    // 玻璃 chips 取样真实封面流; **不能用 MainApp 的全局 backdrop**:
+    // 那层的 layerBackdrop 包着整个 pager, 玻璃层自己也在里面 → RenderEffect
     // 自引用 → hwui RenderThread 递归爆栈闪退(v5.4.2 首发崩溃根因)
     val enableBlur = LocalEnableBlur.current
     val backdrop = rememberBlurBackdrop(enableBlur)
-    val monetOn = monetActive()
-    val barTint = monetBarTint()
 
     Box(Modifier.fillMaxSize()) {
         // v5.4.4: 渐变移回最外层全屏（含顶栏/状态栏区域）——顶栏区域与内容区
@@ -65,18 +60,11 @@ fun RankScreen(
         Scaffold(
             containerColor = Color.Transparent,
             topBar = {
-                // v5.4.4: miuix Scaffold 会把 topBar slot 里多个元素全部
-                // place(0,0) 叠放（榜单按钮飞进状态栏的根因）——必须用
-                // Column 包成单元素：TopAppBar 占状态栏+标题，chips 行在其下
+                // v5.4.6: 去顶栏——状态栏+8dp 间距，其下直接是榜单玻璃胶囊行
+                // （v5.4.4 教训保留: miuix Scaffold topBar slot 多元素会被全部
+                // place(0,0) 叠放，必须 Column 包成单元素）
                 Column {
-                    BlurredBar(backdrop, tint = if (monetOn) barTint else null) {
-                        TopAppBar(
-                            color = Color.Transparent,
-                            title = "榜单",
-                            scrollBehavior = scrollBehavior,
-                        )
-                    }
-                    // 玻璃胶囊行（v5.4.4: chips 已去 textureBlur，纯半透明+描边）
+                    Spacer(Modifier.statusBarsPadding().height(8.dp))
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),

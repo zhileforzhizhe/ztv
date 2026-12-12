@@ -181,7 +181,13 @@ fun AudioSettingsScreen(onBack: () -> Unit) {
                         )
                         Slider(
                             value = sliderPos,
-                            onValueChange = { sliderPos = it },
+                            onValueChange = {
+                                // v5.4.6: 拖动每 5% 一档震感（40ms 节流）
+                                if ((it * 20f).toInt() != (sliderPos * 20f).toInt()) {
+                                    com.zysher.ztv.ui.util.Haptics.tick()
+                                }
+                                sliderPos = it
+                            },
                             onValueChangeFinished = {
                                 com.zysher.ztv.ui.util.Haptics.tick()
                                 ZtvPrefs.setPlayerVolume(sliderPos)

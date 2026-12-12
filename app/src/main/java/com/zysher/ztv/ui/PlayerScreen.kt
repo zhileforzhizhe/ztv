@@ -885,6 +885,7 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
 
                                 // 双击播放/暂停 (左右分区双击快进快退已按需求移除)
                                 override fun onDoubleTap(e: android.view.MotionEvent): Boolean {
+                                    com.zysher.ztv.ui.util.Haptics.tap()
                                     if (player.isPlaying) player.pause() else player.play()
                                     return true
                                 }
@@ -979,6 +980,8 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                                             axisLocked = true
                                             if (abs(dx) > abs(dy)) {
                                                 isHorizontalSeek = true
+                                                // v5.4.6: 拖动快进起手震感
+                                                com.zysher.ztv.ui.util.Haptics.tick()
                                                 seekStartPositionMs = player.currentPosition
                                                 scrubbing = true
                                                 scrubPos = seekStartPositionMs
@@ -1002,7 +1005,11 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                                 android.view.MotionEvent.ACTION_CANCEL,
                                 -> {
                                     if (ev.actionMasked == android.view.MotionEvent.ACTION_UP) {
-                                        if (isHorizontalSeek) player.seekTo(scrubPos)
+                                        if (isHorizontalSeek) {
+                                            // v5.4.6: 松手快进成功震感
+                                            com.zysher.ztv.ui.util.Haptics.tap()
+                                            player.seekTo(scrubPos)
+                                        }
                                         // 松手恢复原速 (SpeedController.stopOverride 同款)
                                         if (speedBoost) {
                                             speedBoost = false
@@ -1200,10 +1207,21 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                         positionMs = if (cast.active) cast.posSec * 1000 else positionMs,
                         durationMs = if (cast.active) cast.durSec * 1000 else durationMs,
                         bufferedMs = if (cast.active) 0L else bufferedMs,
-                        onScrubStart = { barScrubbing = true },
-                        onScrubMove = { barScrubPos = it },
+                        onScrubStart = {
+                            com.zysher.ztv.ui.util.Haptics.tick()
+                            barScrubbing = true
+                        },
+                        onScrubMove = { pos ->
+                            // v5.4.6: 拖动每 30s 一档震感（40ms 节流）
+                            if (pos / 30_000L != barScrubPos / 30_000L) {
+                                com.zysher.ztv.ui.util.Haptics.tick()
+                            }
+                            barScrubPos = pos
+                        },
                         onScrubEnd = { pos ->
                             barScrubbing = false
+                            // v5.4.6: 拖动进度条松手=定位成功震感（本机/投屏同款）
+                            com.zysher.ztv.ui.util.Haptics.tap()
                             if (cast.active) {
                                 com.zysher.ztv.dlna.DlnaCast.seek(pos / 1000)
                             } else {
@@ -1847,7 +1865,7 @@ private fun SourceChip(text: String, selected: Boolean, onClick: () -> Unit) {
                 color = if (selected) solid else solid.copy(alpha = 0.30f),
                 shape = RoundedCornerShape(50),
             )
-            .clickable { com.zysher.ztv.ui.util.Haptics.tick(); onClick() }
+            .clickable { com.zysher.ztv.ui.util.Haptics.tap(); onClick() }
             .padding(horizontal = 14.dp, vertical = 7.dp),
     ) {
         Text(
@@ -2388,8 +2406,16 @@ private fun CastSheet(
                 }
                 Slider(
                     value = posF,
-                    onValueChange = { scrub = it },
+                    onValueChange = {
+                        // v5.4.6: 拖动中每 30s 一档震感（格子感）
+                        val old = scrub ?: posF
+                        if ((it / 30f).toInt() != (old / 30f).toInt()) {
+                            com.zysher.ztv.ui.util.Haptics.tick()
+                        }
+                        scrub = it
+                    },
                     onValueChangeFinished = {
+                        com.zysher.ztv.ui.util.Haptics.tap()
                         scrub?.let { onSeek(it.toLong()) }
                         scrub = null
                     },

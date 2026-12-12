@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -26,17 +27,12 @@ import com.zysher.ztv.AppViewModel
 import com.zysher.ztv.data.NavItem
 import com.zysher.ztv.data.VideoItem
 import com.zysher.ztv.ui.theme.LocalEnableBlur
-import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
-import com.zysher.ztv.ui.util.BlurredBar
 import com.zysher.ztv.ui.util.GlassChip
 import com.zysher.ztv.ui.util.GlassPanel
-import com.zysher.ztv.ui.util.monetActive
-import com.zysher.ztv.ui.util.monetBarTint
 import com.zysher.ztv.ui.util.monetGradient
 import com.zysher.ztv.ui.util.rememberBlurBackdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
-import top.yukonga.miuix.kmp.basic.TopAppBar
 
 /**
  * 分类页（v5.4.2 全屏贯通重设计）：
@@ -57,14 +53,11 @@ fun CategoryScreen(
 ) {
     val ui by vm.category.collectAsStateWithLifecycle()
     val nav = ui.nav.firstOrNull { it.typeId == ui.selectedType }
-    val scrollBehavior = MiuixScrollBehavior()
     // v5.4.2 修复: 本页自建 backdrop——渐变+封面流喂给它(下方 layerBackdrop),
-    // 顶栏/玻璃筛选器取样真实封面流; 不能用 MainApp 全局 backdrop(顶栏在
+    // 玻璃筛选器取样真实封面流; 不能用 MainApp 全局 backdrop(玻璃层在
     // 其内容层内 → RenderEffect 自引用 → RenderThread 爆栈闪退)
     val enableBlur = LocalEnableBlur.current
     val backdrop = rememberBlurBackdrop(enableBlur)
-    val monetOn = monetActive()
-    val barTint = monetBarTint()
 
     Box(Modifier.fillMaxSize()) {
         // v5.4.4: 渐变移回最外层全屏（含顶栏/状态栏区域）——颜色统一
@@ -72,18 +65,11 @@ fun CategoryScreen(
         Scaffold(
             containerColor = Color.Transparent,
             topBar = {
-                // v5.4.4: miuix Scaffold 把 topBar slot 多元素全部 place(0,0)
-                // 叠放（顶栏被筛选器盖住/筛选器粘状态栏的根因）——Column 包
-                // 成单元素：TopAppBar 占状态栏+标题，筛选器在其下方
+                // v5.4.6: 去顶栏——状态栏+8dp 间距，其下直接是玻璃筛选器
+                // （v5.4.4 教训保留: miuix Scaffold topBar slot 多元素全部
+                // place(0,0) 叠放，Column 包成单元素）
                 Column {
-                    BlurredBar(backdrop, tint = if (monetOn) barTint else null) {
-                        TopAppBar(
-                            color = Color.Transparent,
-                            title = "分类",
-                            scrollBehavior = scrollBehavior,
-                        )
-                    }
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.statusBarsPadding().height(8.dp))
                     // ---- 大玻璃圆角矩形筛选器（不触屏幕边缘, 背景透出模糊封面流）----
                     GlassPanel(
                         backdrop = backdrop,

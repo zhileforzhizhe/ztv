@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -46,7 +47,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
@@ -57,16 +57,11 @@ import com.zysher.ztv.AppViewModel
 import com.zysher.ztv.data.VideoItem
 import com.zysher.ztv.ui.fx.ParticleField
 import com.zysher.ztv.ui.theme.LocalEnableBlur
-import com.zysher.ztv.ui.util.BlurredBar
 import com.zysher.ztv.ui.util.rememberBlurBackdrop
 import com.zysher.ztv.ui.util.Haptics
-import com.zysher.ztv.ui.util.monetActive
-import com.zysher.ztv.ui.util.monetBarTint
 import com.zysher.ztv.ui.util.monetGradient
-import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.basic.Scaffold
-import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
@@ -90,16 +85,12 @@ fun SearchScreen(
     var query by remember { mutableStateOf(ui.submitted ?: "") }
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
-    val scrollBehavior = MiuixScrollBehavior()
-    // v5.4.2 修复: 本页自建 backdrop——渐变+内容喂给它(下方 layerBackdrop),
-    // 顶栏玻璃取样真实内容; 不能用 MainApp 全局 backdrop(顶栏在其内容层内
+    // v5.4.2 修复: 本页自建 backdrop——渐变+内容喂给它(下方 layerBackdrop);
+    // 不能用 MainApp 全局 backdrop(玻璃层在其内容层内
     // → RenderEffect 自引用 → RenderThread 爆栈闪退)
     val enableBlur = LocalEnableBlur.current
     val backdrop = rememberBlurBackdrop(enableBlur)
     val navigator = com.zysher.ztv.ui.navigation.LocalNavigator.current
-    // v5.0.3: 全页莫奈渐变背景；v5.4.2: 渐变提升到 Scaffold 后面 + 顶栏纯透明
-    val monetOn = monetActive()
-    val barTint = monetBarTint()
 
     // 初始居中态 = 尚未提交搜索（清空按钮触发 vm.search("") 重置即回此态）
     val centered = ui.submitted == null
@@ -117,19 +108,13 @@ fun SearchScreen(
         Box(Modifier.matchParentSize().monetGradient())
         Scaffold(
             containerColor = Color.Transparent,
+            // v5.4.6: 去顶栏——topBar 只占状态栏+10dp 间距
             topBar = {
-                BlurredBar(backdrop, tint = if (monetOn) barTint else null) {
-                    TopAppBar(
-                        color = Color.Transparent,
-                        title = "搜索",
-                        scrollBehavior = scrollBehavior,
-                    )
-                }
+                Spacer(Modifier.statusBarsPadding().height(10.dp))
             },
             popupHost = { },
         ) { innerPadding ->
-            // 内容整体喂给本页 backdrop——顶栏玻璃取样真实内容;
-            // topBar 在此范围外, 无自引用
+            // 内容整体喂给本页 backdrop——topBar 在范围外, 无自引用
             Box(
                 Modifier
                     .fillMaxSize()
@@ -139,8 +124,7 @@ fun SearchScreen(
                     targetState = centered,
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(top = innerPadding.calculateTopPadding())
-                        .nestedScroll(scrollBehavior.nestedScrollConnection),
+                        .padding(top = innerPadding.calculateTopPadding()),
                     transitionSpec = {
                         if (targetState) {
                             // 回初始态：整体下移淡入
@@ -165,9 +149,9 @@ fun SearchScreen(
                             Modifier
                                 .fillMaxSize()
                                 .padding(horizontal = 16.dp)
-                                // v5.4.4: 底部留白 40→130dp——搜索框组从"屏幕正中"
-                                // 上移约 90dp（视觉黄金位，不与顶栏挤）
-                                .padding(bottom = 130.dp),
+                                // v5.4.6: 底部留白 130→250dp——搜索框组再上移
+                                // 约 60dp（组中心落在屏高 38% 黄金位附近）
+                                .padding(bottom = 250.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center,
                         ) {

@@ -1,5 +1,8 @@
 package com.zysher.ztv.ui.component
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -73,8 +76,16 @@ fun AudioFxPanel(modifier: Modifier = Modifier) {
     Column(modifier = modifier.fillMaxWidth()) {
 
         // ---- 均衡器 ----
+        // v5.4.6: animateContentSize——开关 EQ 时频段区/预设行展开收起平滑过渡
         androidx.compose.material3.Card(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .animateContentSize(
+                    spring(
+                        stiffness = Spring.StiffnessMediumLow,
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                    ),
+                ),
             colors = androidx.compose.material3.CardDefaults.cardColors(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.6f),
             ),
@@ -180,6 +191,13 @@ private fun FxRow(
     Column(
         Modifier
             .fillMaxWidth()
+            // v5.4.6: 开关展开/收起强度滑条时平滑过渡（不再"直接凸出来"）
+            .animateContentSize(
+                spring(
+                    stiffness = Spring.StiffnessMediumLow,
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                ),
+            )
             .padding(horizontal = 16.dp)
             .padding(top = 12.dp, bottom = if (last) 14.dp else 4.dp),
     ) {
@@ -202,8 +220,18 @@ private fun FxRow(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Slider(
                     value = sliderPos,
-                    onValueChange = { sliderPos = it },
-                    onValueChangeFinished = { onValueFinished(sliderPos.roundToInt()) },
+                    onValueChange = {
+                        // v5.4.6: 拖动分档震感（每 10% 一档，40ms 节流）
+                        val step = maxValue / 10f
+                        if (step > 0f && (it / step).toInt() != (sliderPos / step).toInt()) {
+                            Haptics.tick()
+                        }
+                        sliderPos = it
+                    },
+                    onValueChangeFinished = {
+                        Haptics.tick()
+                        onValueFinished(sliderPos.roundToInt())
+                    },
                     valueRange = 0f..maxValue.toFloat(),
                     modifier = Modifier.weight(1f),
                 )
@@ -394,6 +422,8 @@ private fun BandSlider(
                             val new = (levelState + delta).coerceIn(range.first, range.last)
                             if (new != levelState) {
                                 levelState = new
+                                // v5.4.6: 频段拖动震感（40ms 节流防连震）
+                                Haptics.tick()
                                 // 播放器内实时听感（无播放器时为空操作）
                                 AudioFx.applyEqBand?.invoke(band, new)
                             }
