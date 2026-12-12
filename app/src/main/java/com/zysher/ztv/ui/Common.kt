@@ -142,9 +142,11 @@ fun VideoGrid(
     bottomPadding: Dp = 104.dp,
     /** v5.4.2: 顶部预留（顶栏+玻璃 chips 浮层高度）——网格本体仍全屏铺满，滚动时封面从浮层后穿过 */
     topPadding: Dp = 10.dp,
+    /** v5.4.9: 外部注入滚动状态（榜单/分类悬浮玻璃面板的下滑收起/上滑出现依赖它） */
+    scrollState: LazyGridState? = null,
     onClick: (VideoItem) -> Unit,
 ) {
-    val state: LazyGridState = rememberLazyGridState()
+    val state: LazyGridState = scrollState ?: rememberLazyGridState()
     if (onLoadMore != null) {
         val shouldLoadMore by remember {
             derivedStateOf {

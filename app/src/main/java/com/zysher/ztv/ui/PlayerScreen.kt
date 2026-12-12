@@ -633,6 +633,8 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
     }
     // v5.4.7: 播放条颜色 = 本视频莫奈取色主色（无取色回退官方粉）
     val monetAccent = monetRaw?.firstOrNull() ?: BiliPink
+    // v5.4.9: 粒子特效总开关（拖动粒子 + 进播放页过渡粒子）
+    val particleFxOn by com.zysher.ztv.ZtvPrefs.particleFxFlow.collectAsState()
 
     // 倍速
     LaunchedEffect(speed) { player.setPlaybackSpeed(speed) }
@@ -1253,6 +1255,8 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                         durationMs = if (cast.active) cast.durSec * 1000 else durationMs,
                         bufferedMs = if (cast.active) 0L else bufferedMs,
                         accent = monetAccent,
+                        // v5.4.9: 拖动粒子特效开关（设置「粒子特效」）
+                        particlesEnabled = particleFxOn,
                         onScrubStart = {
                             com.zysher.ztv.ui.util.Haptics.tick()
                             barScrubbing = true
@@ -1417,6 +1421,10 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                     drawRect(monetAccent, size = Size(size.width * f, h))
                 }
             }
+
+            // v5.4.9: 进播放页过渡粒子(点击封面进入时画面区一次性中心爆散,
+            // 700ms; 设置「粒子特效」可关)——放最后=最上层绘制, 不消费触摸
+            EntranceBurst(accent = monetAccent, enabled = particleFxOn)
 
         }
 
@@ -2199,6 +2207,61 @@ private class SeekParticle(
     val color: Color,
 )
 
+/** v5.4.9 过渡粒子种子（进播放页中心爆散, 参数化绘制——每帧由动画进度
+ *  直接推位置, 无逐帧状态写入; 一次性动画结束后全透明静止） */
+private class BurstSeed(
+    val angle: Float, // 飞出方向（弧度）
+    val speed: Float, // 归一化位移速度
+    val radiusDp: Float, // 粒子半径 dp
+    val delay: Float, // 出场延迟（0~0.25 归一化, 爆散有层次感）
+    val color: Color,
+)
+
+/**
+ * v5.4.9 进播放页过渡粒子：点击封面进入播放页时，画面区中心一次性
+ * 爆散粒子（~700ms，二次缓出减速 + 渐隐 + 微上飘），
+ * 颜色跟随本视频莫奈取色（无取色回退官方粉），35% 白色粒子提亮。
+ * 设置「粒子特效」总开关可关（enabled=false 直接不组合）。
+ */
+@Composable
+private fun EntranceBurst(accent: Color, enabled: Boolean, modifier: Modifier = Modifier) {
+    if (!enabled) return
+    val progress = remember { Animatable(0f) }
+    val seeds = remember(accent) {
+        List(30) {
+            val white = Math.random() < 0.35
+            BurstSeed(
+                angle = (Math.random() * Math.PI * 2).toFloat(),
+                speed = (0.35f + Math.random() * 0.4f).toFloat(),
+                radiusDp = (1.6f + Math.random() * 2.4f).toFloat(),
+                delay = (Math.random() * 0.25f).toFloat(),
+                color = if (white) Color.White else accent,
+            )
+        }
+    }
+    LaunchedEffect(Unit) {
+        progress.animateTo(1f, tween(700, easing = CubicBezierEasing(0f, 0f, 0.58f, 1f)))
+    }
+    Canvas(modifier.fillMaxSize()) {
+        val t = progress.value
+        if (t <= 0f || t >= 1f) return@Canvas
+        val maxDist = size.minDimension * 0.55f
+        for (s in seeds) {
+            val lt = ((t - s.delay) / (1f - s.delay)).coerceIn(0f, 1f)
+            if (lt <= 0f) continue
+            val eased = 1f - (1f - lt) * (1f - lt) // 二次缓出: 先快后慢
+            val dist = maxDist * s.speed * eased
+            val cx = center.x + kotlin.math.cos(s.angle) * dist
+            val cy = center.y + kotlin.math.sin(s.angle) * dist - lt * 26f // 微上飘
+            drawCircle(
+                color = s.color.copy(alpha = (1f - lt) * 0.9f),
+                radius = s.radiusDp.dp.toPx() * (1f - lt * 0.35f),
+                center = Offset(cx, cy),
+            )
+        }
+    }
+}
+
 /** 胶囊粗进度条（v5.4.7 重做）：
  *  - 整条粗胶囊形轨道（静置 12dp / 拖动 16dp），进度填充为**直角**矩形
  *    （clip 进胶囊轮廓——胶囊形整体 + 直角进度，滑动仍是连续的左右拖动）
@@ -2211,6 +2274,8 @@ private fun BiliProgress(
     durationMs: Long,
     bufferedMs: Long,
     accent: Color,
+    // v5.4.9: 粒子特效开关（设置「粒子特效」，关=纯进度条无粒子）
+    particlesEnabled: Boolean = true,
     onScrubStart: () -> Unit,
     onScrubMove: (Long) -> Unit,
     onScrubEnd: (Long) -> Unit,
@@ -2290,8 +2355,8 @@ private fun BiliProgress(
                         val f = (change.position.x / size.width).coerceIn(0f, 1f)
                         scrubPos = (f * durationMs).toLong()
                         onScrubMove(scrubPos)
-                        // 粒子喷发：进度前沿（限流 36 个）
-                        if (particles.size < 36) {
+                        // 粒子喷发：进度前沿（限流 36 个; 设置可关）
+                        if (particlesEnabled && particles.size < 36) {
                             val px = change.position.x.coerceIn(0f, size.width.toFloat())
                             val barTop = size.height - (if (scrubbing) 16.dp.toPx() else 12.dp.toPx()) - 3.dp.toPx()
                             repeat(if (particles.size < 6) 2 else 1) {

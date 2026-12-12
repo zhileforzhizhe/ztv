@@ -2,20 +2,27 @@ package com.zysher.ztv.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -23,22 +30,25 @@ import com.zysher.ztv.AppViewModel
 import com.zysher.ztv.data.VideoItem
 import com.zysher.ztv.ui.theme.LocalEnableBlur
 import top.yukonga.miuix.kmp.basic.Scaffold
+import com.zysher.ztv.ui.util.FloatingPanelSettle
 import com.zysher.ztv.ui.util.GlassChip
 import com.zysher.ztv.ui.util.GlassPanel
 import com.zysher.ztv.ui.util.LocalImmersiveStatusHeight
 import com.zysher.ztv.ui.util.TopFadeExtra
+import com.zysher.ztv.ui.util.floatingPanelScroll
 import com.zysher.ztv.ui.util.monetGradient
 import com.zysher.ztv.ui.util.rememberBlurBackdrop
+import com.zysher.ztv.ui.util.rememberFloatingPanelState
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 
 /**
- * 榜单页（v5.4.2 全屏贯通重设计）：
- * - 封面流从状态栏一直贯通到小白条（网格 contentPadding 只挪 item 位，
- *   网格本体全屏铺满，滚动时封面从顶栏/玻璃 chips 后面穿过）
- * - 顶栏完全透明（渐变画在 Scaffold 后面，颜色与页面统一，无独立色块）
- * - 日榜/周榜切换改**液态玻璃胶囊**：textureBlur 取样封面流，
- *   按钮背景透出模糊的封面流（本页自建 backdrop 的真实内容层，
- *   v5.4.0 前自造 backdrop 无内容可取样 = 死色块）
+ * 榜单页（v5.4.9 悬浮面板重设计）：
+ * - 封面流从状态栏下开始（内容铺满，滚动时从玻璃面板底下穿过）
+ * - 玻璃胶囊面板改**悬浮层**：向下滑动内容→收出到屏幕外，
+ *   向上滑动→回到视野；滚动停止按 0.5 阈值+顶部判断弹性吸附
+ * - 玻璃面板取样真实封面流（本页自建 backdrop；面板在 layerBackdrop
+ *   内容层之外=兄弟覆盖层，无 RenderEffect 自引用——v5.4.2 崩溃教训）
+ * - 顶栏完全透明（渐变画在 Scaffold 后面，颜色与页面统一）
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -62,16 +72,81 @@ fun RankScreen(
         Scaffold(
             containerColor = Color.Transparent,
             topBar = {
-                // v5.4.6: 去顶栏——状态栏+8dp 间距，其下直接是榜单玻璃胶囊行
-                // （v5.4.4 教训保留: miuix Scaffold topBar slot 多元素会被全部
-                // place(0,0) 叠放，必须 Column 包成单元素）
-                Column {
-                    Spacer(Modifier.height(LocalImmersiveStatusHeight.current + TopFadeExtra + 8.dp))
-                    // v5.4.7: 榜单切换胶囊行包进大玻璃圆角矩形（同分类页 GlassPanel,
-                    // 封面流滚动穿过玻璃层透出模糊）
+                // v5.4.9: 只留沉浸占位——封面流从状态栏下开始,
+                // 玻璃面板改悬浮层(见内容区覆盖层), 不再占布局位
+                Spacer(Modifier.height(LocalImmersiveStatusHeight.current))
+            },
+            popupHost = { },
+        ) { innerPadding ->
+            // v5.4.4 教训保留: miuix Scaffold slot 多元素会被全部 place(0,0) 叠放,
+            // 必须包成单元素
+            Box(Modifier.fillMaxSize()) {
+                // v5.4.9: 悬浮面板状态 + 网格滚动状态(收起/出现/吸附都靠它)
+                val panelState = rememberFloatingPanelState()
+                val gridState: LazyGridState = rememberLazyGridState()
+                val atTop by remember {
+                    derivedStateOf {
+                        gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset < 8
+                    }
+                }
+                FloatingPanelSettle(panelState, gridState.isScrollInProgress, atTop)
+                // 内容(封面流)整体喂给本页 backdrop——悬浮玻璃面板取样真实封面流;
+                // 面板在 layerBackdrop 内容层之外(下方兄弟覆盖层), 无自引用
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)
+                        // v5.4.9: 滚动驱动面板收/放(含 fling)
+                        .floatingPanelScroll(panelState),
+                ) {
+                    // v5.4.9: 封面流从状态栏下开始(不再从玻璃面板下开始),
+                    // 面板悬浮覆盖其上, 滚动时封面从玻璃后穿过
+                    val topPad = innerPadding.calculateTopPadding()
+                    Box(Modifier.fillMaxSize()) {
+                        when {
+                            ui.loading && ui.items.isEmpty() ->
+                                Box(Modifier.fillMaxSize().padding(top = topPad)) { ShimmerGrid() }
+                            ui.error != null && ui.items.isEmpty() ->
+                                Box(Modifier.fillMaxSize().padding(top = topPad)) {
+                                    ErrorBox(ui.error ?: "") { vm.loadRank(reset = true) }
+                                }
+                            ui.items.isEmpty() && !ui.loading -> Box(Modifier.fillMaxSize().padding(top = topPad)) {
+                                EmptyBox("暂无榜单内容")
+                            }
+                            else -> VideoGrid(
+                                ui.items,
+                                onLoadMore = { vm.loadRank(reset = false) },
+                                bottomPadding = 24.dp + bottomInnerPadding,
+                                topPadding = topPad,
+                                scrollState = gridState,
+                                onClick = onOpenDetail,
+                            )
+                        }
+                        if (ui.loading && ui.items.isNotEmpty()) {
+                            CircularProgressIndicator(
+                                Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(16.dp),
+                            )
+                        }
+                    }
+                }
+                // ---- v5.4.9 悬浮玻璃胶囊面板: 向下滑动收出到屏外/向上滑动出现 ----
+                var panelH by remember { mutableIntStateOf(0) }
+                val statusH = LocalImmersiveStatusHeight.current
+                Box(
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .graphicsLayer {
+                            translationY = statusH.toPx() -
+                                panelState.hide.value * (panelH + 24.dp.toPx())
+                        },
+                ) {
                     GlassPanel(
                         backdrop = backdrop,
-                        modifier = Modifier.padding(horizontal = 12.dp),
+                        modifier = Modifier
+                            .padding(horizontal = 12.dp)
+                            .onSizeChanged { panelH = it.height },
                     ) {
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -85,46 +160,6 @@ fun RankScreen(
                                 )
                             }
                         }
-                    }
-                }
-            },
-            popupHost = { },
-        ) { innerPadding ->
-            // 顶栏+chips 行整体喂给本页 backdrop——顶栏玻璃取样真实封面流;
-            // topBar 在此范围外, 无自引用
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier),
-            ) {
-                // v5.4.4: 顶栏+chips 高度作为网格顶部 contentPadding + 6dp 间距
-                // （不与玻璃行粘连）; 网格本体全屏贯通，滚动时封面穿过玻璃层
-                val topPad = innerPadding.calculateTopPadding() + 6.dp
-                Box(Modifier.fillMaxSize()) {
-                    when {
-                        ui.loading && ui.items.isEmpty() ->
-                            Box(Modifier.fillMaxSize().padding(top = topPad)) { ShimmerGrid() }
-                        ui.error != null && ui.items.isEmpty() ->
-                            Box(Modifier.fillMaxSize().padding(top = topPad)) {
-                                ErrorBox(ui.error ?: "") { vm.loadRank(reset = true) }
-                            }
-                        ui.items.isEmpty() && !ui.loading -> Box(Modifier.fillMaxSize().padding(top = topPad)) {
-                            EmptyBox("暂无榜单内容")
-                        }
-                        else -> VideoGrid(
-                            ui.items,
-                            onLoadMore = { vm.loadRank(reset = false) },
-                            bottomPadding = 24.dp + bottomInnerPadding,
-                            topPadding = topPad,
-                            onClick = onOpenDetail,
-                        )
-                    }
-                    if (ui.loading && ui.items.isNotEmpty()) {
-                        CircularProgressIndicator(
-                            Modifier
-                                .align(Alignment.BottomCenter)
-                                .padding(16.dp),
-                        )
                     }
                 }
             }

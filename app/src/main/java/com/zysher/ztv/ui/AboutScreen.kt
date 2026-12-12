@@ -35,6 +35,7 @@ import com.zysher.ztv.ui.util.monetWaveColor
 import com.zysher.ztv.ui.util.rememberBlurBackdrop
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Card
+import com.zysher.ztv.ui.util.GlassCard
 import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
 import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
@@ -125,7 +126,7 @@ fun AboutScreen(onBack: () -> Unit) {
                 Spacer(Modifier.height(12.dp))
 
                 // ---- 应用卡：名称 + 一句话 ----
-                Card(modifier = Modifier.fillMaxWidth()) {
+                GlassCard(modifier = Modifier.fillMaxWidth()) {
                     Column(
                         Modifier
                             .fillMaxWidth()
@@ -146,7 +147,7 @@ fun AboutScreen(onBack: () -> Unit) {
                 }
 
                 // ---- 版本信息卡 ----
-                Card(
+                GlassCard(
                     modifier = Modifier
                         .padding(top = 12.dp)
                         .fillMaxWidth(),
@@ -166,7 +167,7 @@ fun AboutScreen(onBack: () -> Unit) {
                 }
 
                 // ---- 个人主页卡 ----
-                Card(
+                GlassCard(
                     modifier = Modifier
                         .padding(top = 12.dp)
                         .fillMaxWidth(),

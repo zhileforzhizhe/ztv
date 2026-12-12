@@ -46,6 +46,7 @@ import com.zysher.ztv.ui.util.monetBarSolid
 import com.zysher.ztv.ui.util.monetGradient
 import com.zysher.ztv.ui.util.rememberBlurBackdrop
 import top.yukonga.miuix.kmp.basic.Card
+import com.zysher.ztv.ui.util.GlassCard
 import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
 import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
@@ -133,7 +134,7 @@ fun HistoryScreen(vm: AppViewModel, onBack: () -> Unit) {
             contentPadding = innerPadding,
         ) {
             items(entries, key = { it.vodId }) { e ->
-                Card(
+                GlassCard(
                     modifier = Modifier
                         .padding(top = 10.dp)
                         .fillMaxWidth(),

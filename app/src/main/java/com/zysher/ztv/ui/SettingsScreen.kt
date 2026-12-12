@@ -219,6 +219,17 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
                             ZtvPrefs.setSourceNames(it)
                         },
                     )
+                    // v5.4.9: 粒子特效总开关（播放条拖动粒子 + 进播放页过渡粒子）
+                    val particleFxOn by ZtvPrefs.particleFxFlow.collectAsState()
+                    SwitchPreference(
+                        title = "粒子特效",
+                        summary = "播放条拖动粒子与进入播放页的过渡粒子；关闭后全部停用",
+                        checked = particleFxOn,
+                        onCheckedChange = {
+                            com.zysher.ztv.ui.util.Haptics.tick()
+                            ZtvPrefs.setParticleFx(it)
+                        },
+                    )
                     ArrowPreference(
                         title = "声音设置",
                         summary = "声道偏好 · 音效增强 · 播放器音量 · 静音",

@@ -94,6 +94,8 @@ object ZtvPrefs {
     private val sourceNames = BoolPref("sourceNames", true)
     /** v5.4.2: 全局震动反馈主开关（默认开；关 = 所有震感静音） */
     private val hapticsEnabled = BoolPref("hapticsEnabled", true)
+    /** v5.4.9: 粒子特效总开关（播放条拖动粒子 + 进播放页过渡粒子，默认开） */
+    private val particleFx = BoolPref("particleFx", true)
 
     /** m3u8 分片下载并发线程数（1-64，设置页键盘输入） */
     private val downloadThreads = IntPref("downloadThreads", 16)
@@ -140,6 +142,7 @@ object ZtvPrefs {
     val autoSwitchSourceFlow: StateFlow<Boolean> get() = autoSwitchSource.flow
     val sourceNamesFlow: StateFlow<Boolean> get() = sourceNames.flow
     val hapticsEnabledFlow: StateFlow<Boolean> get() = hapticsEnabled.flow
+    val particleFxFlow: StateFlow<Boolean> get() = particleFx.flow
     val downloadThreadsFlow: StateFlow<Int> get() = downloadThreads.flow
     val epListLayoutFlow: StateFlow<Boolean> get() = epListLayout.flow
     val monetFlowSpeedFlow: StateFlow<Int> get() = monetFlowSpeed.flow
@@ -234,6 +237,7 @@ object ZtvPrefs {
     fun setAutoSwitchSource(v: Boolean) = autoSwitchSource.set(v)
     fun setSourceNames(v: Boolean) = sourceNames.set(v)
     fun setHapticsEnabled(v: Boolean) = hapticsEnabled.set(v)
+    fun setParticleFx(v: Boolean) = particleFx.set(v)
     fun setDownloadThreads(v: Int) = downloadThreads.set(v.coerceIn(1, 64))
     fun getActiveApiBase(): Int = activeApiBase.flow.value
     fun setActiveApiBase(v: Int) = activeApiBase.set(v)
