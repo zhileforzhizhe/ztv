@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -25,6 +24,9 @@ import com.zysher.ztv.data.VideoItem
 import com.zysher.ztv.ui.theme.LocalEnableBlur
 import top.yukonga.miuix.kmp.basic.Scaffold
 import com.zysher.ztv.ui.util.GlassChip
+import com.zysher.ztv.ui.util.GlassPanel
+import com.zysher.ztv.ui.util.LocalImmersiveStatusHeight
+import com.zysher.ztv.ui.util.TopFadeExtra
 import com.zysher.ztv.ui.util.monetGradient
 import com.zysher.ztv.ui.util.rememberBlurBackdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
@@ -64,18 +66,24 @@ fun RankScreen(
                 // （v5.4.4 教训保留: miuix Scaffold topBar slot 多元素会被全部
                 // place(0,0) 叠放，必须 Column 包成单元素）
                 Column {
-                    Spacer(Modifier.statusBarsPadding().height(8.dp))
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    Spacer(Modifier.height(LocalImmersiveStatusHeight.current + TopFadeExtra + 8.dp))
+                    // v5.4.7: 榜单切换胶囊行包进大玻璃圆角矩形（同分类页 GlassPanel,
+                    // 封面流滚动穿过玻璃层透出模糊）
+                    GlassPanel(
+                        backdrop = backdrop,
+                        modifier = Modifier.padding(horizontal = 12.dp),
                     ) {
-                        items(ui.ranks.size) { i ->
-                            val r = ui.ranks[i]
-                            GlassChip(
-                                selected = r.id == ui.selectedRank,
-                                onClick = { vm.selectRank(r.id) },
-                                label = r.name,
-                            )
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            items(ui.ranks.size) { i ->
+                                val r = ui.ranks[i]
+                                GlassChip(
+                                    selected = r.id == ui.selectedRank,
+                                    onClick = { vm.selectRank(r.id) },
+                                    label = r.name,
+                                )
+                            }
                         }
                     }
                 }

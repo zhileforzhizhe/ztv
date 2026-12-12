@@ -26,7 +26,7 @@ import com.zysher.ztv.ui.fx.LocalWaveTransition
 import com.zysher.ztv.ui.fx.WavePalette
 import com.zysher.ztv.ui.theme.LocalEnableBlur
 import com.zysher.ztv.ui.theme.isInDarkTheme
-import com.zysher.ztv.ui.util.BlurredBar
+import com.zysher.ztv.ui.util.TopImmersiveBar
 import com.zysher.ztv.ui.util.monetActive
 import com.zysher.ztv.ui.util.monetBarTint
 import com.zysher.ztv.ui.util.monetBarSolid
@@ -72,6 +72,8 @@ fun AboutScreen(onBack: () -> Unit) {
 
     // 退出 = 反向波收走本页（返回键/顶栏返回同路径）
     fun exitWithWave() {
+        // v5.4.7: 退出应用信息页震感（进出成对）
+        com.zysher.ztv.ui.util.Haptics.tap()
         val activity = context as? android.app.Activity
         if (activity != null) {
             scope.launch { wave.exit(activity, wavePalette) { onBack() } }
@@ -93,7 +95,7 @@ fun AboutScreen(onBack: () -> Unit) {
         Scaffold(
             containerColor = Color.Transparent,
             topBar = {
-                BlurredBar(backdrop, tint = if (monetOn) barTint else null) {
+                TopImmersiveBar(backdrop, tint = if (monetOn) barTint else null) {
                     TopAppBar(
                         color = Color.Transparent,
                         title = "应用信息",

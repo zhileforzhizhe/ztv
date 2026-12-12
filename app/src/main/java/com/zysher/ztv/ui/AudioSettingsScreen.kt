@@ -27,13 +27,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.zysher.ztv.ZtvPrefs
 import com.zysher.ztv.ui.theme.LocalEnableBlur
-import com.zysher.ztv.ui.util.BlurredBar
+import com.zysher.ztv.ui.util.TopImmersiveBar
 import com.zysher.ztv.ui.util.monetActive
 import com.zysher.ztv.ui.util.monetBarTint
 import com.zysher.ztv.ui.util.monetBarSolid
 import com.zysher.ztv.ui.util.monetGradient
 import com.zysher.ztv.ui.util.rememberBlurBackdrop
 import top.yukonga.miuix.kmp.basic.Card
+import com.zysher.ztv.ui.util.GlassCard
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.TopAppBar
@@ -74,7 +75,7 @@ fun AudioSettingsScreen(onBack: () -> Unit) {
         Scaffold(
             containerColor = androidx.compose.ui.graphics.Color.Transparent,
             topBar = {
-                BlurredBar(backdrop, tint = if (monetOn) barTint else null) {
+                TopImmersiveBar(backdrop, tint = if (monetOn) barTint else null) {
                     TopAppBar(
                         color = androidx.compose.ui.graphics.Color.Transparent,
                         title = "声音设置",
@@ -112,7 +113,7 @@ fun AudioSettingsScreen(onBack: () -> Unit) {
                 Spacer(Modifier.height(12.dp))
 
                 // ---- 播放 ----
-                Card(modifier = Modifier.fillMaxWidth()) {
+                GlassCard(modifier = Modifier.fillMaxWidth()) {
                     // 声道偏好: 经 media3 TrackSelector 选轨(多声道源按偏好降选)
                     Column(
                         Modifier

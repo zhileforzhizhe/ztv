@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -30,6 +29,8 @@ import com.zysher.ztv.ui.theme.LocalEnableBlur
 import top.yukonga.miuix.kmp.basic.Scaffold
 import com.zysher.ztv.ui.util.GlassChip
 import com.zysher.ztv.ui.util.GlassPanel
+import com.zysher.ztv.ui.util.LocalImmersiveStatusHeight
+import com.zysher.ztv.ui.util.TopFadeExtra
 import com.zysher.ztv.ui.util.monetGradient
 import com.zysher.ztv.ui.util.rememberBlurBackdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
@@ -69,7 +70,7 @@ fun CategoryScreen(
                 // （v5.4.4 教训保留: miuix Scaffold topBar slot 多元素全部
                 // place(0,0) 叠放，Column 包成单元素）
                 Column {
-                    Spacer(Modifier.statusBarsPadding().height(8.dp))
+                    Spacer(Modifier.height(LocalImmersiveStatusHeight.current + TopFadeExtra + 8.dp))
                     // ---- 大玻璃圆角矩形筛选器（不触屏幕边缘, 背景透出模糊封面流）----
                     GlassPanel(
                         backdrop = backdrop,

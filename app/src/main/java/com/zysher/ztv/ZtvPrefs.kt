@@ -119,7 +119,9 @@ object ZtvPrefs {
     private val eqBandLevels = StringPref("eqBandLevels", "") // 如 "-200,0,300,0,-100"
     /** v5.4.0: 当前 EQ 预设名（设备系统预设或「自定义」） */
     private val eqPreset = StringPref("eqPreset", "自定义")
-    private val pageScale = FloatPref("pageScale", 1.0f)
+    // v5.4.7: 键名 pageScale→uiScale + 默认 1.0→1.1（界面缩放默认调大一档）;
+    // 换键保证老安装(可能存过旧默认 1.0)也吃到新默认
+    private val pageScale = FloatPref("uiScale", 1.1f)
     private val selectedMainPage = IntPref("selectedMainPage", 0)
 
     // ---- Flow 暴露（ColorPaletteScreen / MainActivity collect）----

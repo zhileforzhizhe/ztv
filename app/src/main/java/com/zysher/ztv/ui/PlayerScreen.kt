@@ -50,7 +50,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -65,8 +64,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.CastConnected
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Forward10
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Replay10
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
@@ -91,10 +95,12 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -105,6 +111,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
@@ -113,6 +121,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -252,6 +261,8 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
     val epListLayout by com.zysher.ztv.ZtvPrefs.epListLayoutFlow.collectAsState() // 选集布局: 方格/列表
     val flowSpeed by com.zysher.ztv.ZtvPrefs.monetFlowSpeedFlow.collectAsState() // 详情莫奈背景飘动速度: 0低/1中/2高(默认中, 常开)
     var monetColors by remember { mutableStateOf<List<Color>?>(null) } // 封面取色染层
+    // v5.4.7: 原始(未压 alpha)取色——胶囊进度条/迷你条颜色追随本视频莫奈取色
+    var monetRaw by remember { mutableStateOf<List<Color>?>(null) }
     val detailListState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     var portraitFull by androidx.compose.runtime.saveable.rememberSaveable {
@@ -346,6 +357,8 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
             player.release()
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             setSystemBarsHidden(activity, false)
+            // v5.4.7: 播放页销毁——恢复自绘状态栏
+            com.zysher.ztv.ui.util.AppStatusBarState.visible = true
             // 恢复系统亮度：播放器内手动调的亮度不能泄漏到其他页面
             activity?.window?.attributes = activity?.window?.attributes?.apply {
                 screenBrightness = android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
@@ -360,7 +373,13 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
     }
 
     val fullscreen = landscape || portraitFull
-    LaunchedEffect(fullscreen) { setSystemBarsHidden(activity, fullscreen) }
+    // v5.4.7: 全屏时摘掉根部自绘状态栏(AppStatusBar), 退全屏恢复;
+    // 系统状态栏已全局隐藏, setSystemBarsHidden 只控导航栏
+    val statusH = com.zysher.ztv.ui.util.LocalImmersiveStatusHeight.current
+    LaunchedEffect(fullscreen) {
+        setSystemBarsHidden(activity, fullscreen)
+        com.zysher.ztv.ui.util.AppStatusBarState.visible = !fullscreen
+    }
 
     // v5.1.0: 画中画模式已移除——按 Home 退后台即暂停（MainActivity.onStop），无小窗
     val fullscreenOrPip = fullscreen
@@ -597,15 +616,19 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
     val monetPic = detail.detail?.pic
     LaunchedEffect(monetPic, monetDark) {
         monetColors = null
+        monetRaw = null
         if (monetPic.isNullOrBlank()) return@LaunchedEffect
         val (a, b) = com.zysher.ztv.ui.util.Monet.twoColors(context, monetPic)
             ?: return@LaunchedEffect
+        monetRaw = listOf(Color(a), Color(b))
         monetColors = if (monetDark) {
             listOf(Color(a).copy(alpha = 0.38f), Color(b).copy(alpha = 0.20f))
         } else {
             listOf(Color(a).copy(alpha = 0.18f), Color(b).copy(alpha = 0.09f))
         }
     }
+    // v5.4.7: 播放条颜色 = 本视频莫奈取色主色（无取色回退官方粉）
+    val monetAccent = monetRaw?.firstOrNull() ?: BiliPink
 
     // 倍速
     LaunchedEffect(speed) { player.setPlaybackSpeed(speed) }
@@ -818,10 +841,9 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                     if (fullscreenOrPip) {
                         Modifier.fillMaxSize()
                     } else {
-                        // 竖屏: 画面从状态栏下开始再往下沉 28dp(靠屏幕中央一点, 长屏机好够到)
+                        // 竖屏: 画面从自绘状态栏下开始再往下沉 28dp(靠屏幕中央一点, 长屏机好够到)
                         Modifier
-                            .statusBarsPadding()
-                            .padding(top = 28.dp)
+                            .padding(top = statusH + 28.dp)
                             .aspectRatio(16f / 9f)
                     },
                 ),
@@ -1149,7 +1171,12 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                             ),
                         ),
                 ) {
-                    PlayerTopBar(s, onBackOut, castActive = cast.active, onCast = { showCastSheet = true })
+                    PlayerTopBar(
+                        s, onBackOut, castActive = cast.active,
+                        onCast = { showCastSheet = true },
+                        // v5.4.7: 竖屏补自绘状态栏占位(全屏 0, 顶到屏边)
+                        topInset = if (fullscreen) 0.dp else statusH,
+                    )
                 }
             }
 
@@ -1158,8 +1185,8 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                 Row(
                     Modifier
                         .align(Alignment.TopCenter)
-                        .statusBarsPadding()
-                        .padding(top = 54.dp)
+                        // v5.4.7: 竖屏补自绘状态栏高度(全屏时 AppStatusBar 已摘除, 顶到边)
+                        .padding(top = if (fullscreen) 54.dp else statusH + 54.dp)
                         .clip(RoundedCornerShape(50))
                         .background(Color.Black.copy(alpha = 0.45f))
                         .clickable { com.zysher.ztv.ui.util.Haptics.tap(); showCastSheet = true }
@@ -1207,6 +1234,7 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                         positionMs = if (cast.active) cast.posSec * 1000 else positionMs,
                         durationMs = if (cast.active) cast.durSec * 1000 else durationMs,
                         bufferedMs = if (cast.active) 0L else bufferedMs,
+                        accent = monetAccent,
                         onScrubStart = {
                             com.zysher.ztv.ui.util.Haptics.tick()
                             barScrubbing = true
@@ -1271,35 +1299,54 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                             style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
                         )
                         Spacer(Modifier.weight(1f))
-                        // v5.0.3: 投屏中倍速由电视自己决定, 本机倍速按钮隐藏
-                        if (!cast.active) {
-                            BiliTextBtn(if (speed != 1f) "${speed}x" else "倍速") { showSpeedSheet = true }
-                        }
-                        BiliTextBtn("选集") {
-                            if (fullscreen) showEpSheet = true
-                            else {
+                        // v5.4.7: 非全屏(竖屏 16:9)宽度有限——功能钮全改紧凑图标,
+                        // 防全屏钮被挤出屏幕右侧; 全屏后宽度充裕恢复中文文本按钮
+                        if (fullscreen) {
+                            // v5.0.3: 投屏中倍速由电视自己决定, 本机倍速按钮隐藏
+                            if (!cast.active) {
+                                BiliTextBtn(if (speed != 1f) "${speed}x" else "倍速") { showSpeedSheet = true }
+                            }
+                            BiliTextBtn("选集") { showEpSheet = true }
+                            BiliTextBtn("下载") { downloadCurrent() }
+                            BiliTextBtn("复制") { copyCurrent() }
+                            // v5.3.0: 播放器内音效调节（均衡器/环绕/低音/响度，实时生效）
+                            BiliTextBtn("音效") {
+                                com.zysher.ztv.ui.util.Haptics.tap()
+                                showAudioFxSheet = true
+                            }
+                            IconButton(onClick = {
+                                // v5.1.0: 全屏切换属重操作——触感升级 heavy 档
+                                com.zysher.ztv.ui.util.Haptics.heavy()
+                                toggleFullscreen()
+                            }) {
+                                Icon(
+                                    if (fullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
+                                    contentDescription = "全屏",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(24.dp),
+                                )
+                            }
+                        } else {
+                            // ---- 竖屏紧凑图标组(点击同文本钮, 行为一致) ----
+                            if (!cast.active) {
+                                BiliIconBtn(Icons.Filled.Speed, "倍速") { showSpeedSheet = true }
+                            }
+                            BiliIconBtn(Icons.Filled.PlaylistPlay, "选集") {
                                 // 竖屏: 介绍/线路固定后集数区就在头部, 滚到集数列表顶即可
                                 scope.launch { detailListState.animateScrollToItem(0) }
                             }
-                        }
-                        BiliTextBtn("下载") { downloadCurrent() }
-                        BiliTextBtn("复制") { copyCurrent() }
-                        // v5.3.0: 播放器内音效调节（均衡器/环绕/低音/响度，实时生效）
-                        BiliTextBtn("音效") {
-                            com.zysher.ztv.ui.util.Haptics.tap()
-                            showAudioFxSheet = true
-                        }
-                        IconButton(onClick = {
-                            // v5.1.0: 全屏切换属重操作——触感升级 heavy 档
-                            com.zysher.ztv.ui.util.Haptics.heavy()
-                            toggleFullscreen()
-                        }) {
-                            Icon(
+                            BiliIconBtn(Icons.Filled.Download, "下载") { downloadCurrent() }
+                            BiliIconBtn(Icons.Filled.ContentCopy, "复制") { copyCurrent() }
+                            // v5.3.0: 播放器内音效调节（均衡器/环绕/低音/响度，实时生效）
+                            BiliIconBtn(Icons.Filled.GraphicEq, "音效") { showAudioFxSheet = true }
+                            BiliIconBtn(
                                 if (fullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
-                                contentDescription = "全屏",
-                                tint = Color.White,
-                                modifier = Modifier.size(24.dp),
-                            )
+                                "全屏",
+                            ) {
+                                // v5.1.0: 全屏切换属重操作——触感升级 heavy 档
+                                com.zysher.ztv.ui.util.Haptics.heavy()
+                                toggleFullscreen()
+                            }
                         }
                     }
                 }
@@ -1345,7 +1392,8 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                     val f = if (dur > 0) (pos.toFloat() / dur).coerceIn(0f, 1f) else 0f
                     val h = 1.5.dp.toPx()
                     drawRect(Color.White.copy(alpha = 0.25f), size = Size(size.width, h))
-                    drawRect(BiliPink, size = Size(size.width * f, h))
+                    // v5.4.7: 迷你条颜色同主进度条——追随本视频莫奈取色
+                    drawRect(monetAccent, size = Size(size.width * f, h))
                 }
             }
 
@@ -1544,6 +1592,8 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
 @Composable
 private fun PlayerSkeleton(onBack: () -> Unit) {
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    // v5.4.7: 系统状态栏已全局隐藏, 竖屏占位改读自绘状态栏高度
+    val statusH = com.zysher.ztv.ui.util.LocalImmersiveStatusHeight.current
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         // 黑色画面区(含状态栏高度, 与正式播放器同构), 横屏则全屏黑
         Box(
@@ -1553,8 +1603,8 @@ private fun PlayerSkeleton(onBack: () -> Unit) {
                     if (landscape) {
                         Modifier.fillMaxSize().background(Color.Black)
                     } else {
-                        // background 在 statusBarsPadding 之前 → 黑色延伸到状态栏底下
-                        Modifier.background(Color.Black).statusBarsPadding().aspectRatio(16f / 9f)
+                        // background 在 padding 之前 → 黑色延伸到自绘状态栏底下
+                        Modifier.background(Color.Black).padding(top = statusH).aspectRatio(16f / 9f)
                     },
                 ),
         )
@@ -1562,7 +1612,8 @@ private fun PlayerSkeleton(onBack: () -> Unit) {
             onClick = onBack,
             modifier = Modifier
                 .align(Alignment.TopStart)
-                .statusBarsPadding(),
+                // 横屏全屏黑直接顶到边; 竖屏补自绘状态栏高度
+                .then(if (landscape) Modifier else Modifier.padding(top = statusH)),
         ) {
             Icon(Icons.Filled.ArrowBack, contentDescription = "返回", tint = Color.White)
         }
@@ -1576,13 +1627,14 @@ private fun PlayerTopBar(
     onBack: () -> Unit,
     castActive: Boolean = false,
     onCast: () -> Unit = {},
+    // v5.4.7: 竖屏=自绘状态栏高度, 全屏=0(原 statusBarsPadding 已随系统栏隐藏失效)
+    topInset: Dp = 0.dp,
     modifier: Modifier = Modifier,
 ) {
     Row(
         modifier
             .fillMaxWidth()
-            .statusBarsPadding()
-            .padding(top = 2.dp),
+            .padding(top = topInset + 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(onClick = {
@@ -1989,27 +2041,27 @@ private fun fmtTime(ms: Long): String {
 
 private fun setSystemBarsHidden(activity: Activity?, hide: Boolean) {
     activity ?: return
+    // v5.4.7: 状态栏已由 MainActivity 全局隐藏(AppStatusBar 自绘时间/电量),
+    // 这里只控导航栏(小白条)——全屏隐藏 / 非全屏恢复, 状态栏不再动
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
         val controller = activity.window.insetsController
         if (hide) {
-            controller?.hide(android.view.WindowInsets.Type.systemBars())
+            controller?.hide(android.view.WindowInsets.Type.navigationBars())
             // v5.1.0: 滑动只瞬时呼出系统栏(自动收回)——此前未设, 手势呼出后
             // 状态栏/小白条常驻不退, 即用户所见"全屏还在显示"
             controller?.systemBarsBehavior =
                 android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         } else {
-            controller?.show(android.view.WindowInsets.Type.systemBars())
+            controller?.show(android.view.WindowInsets.Type.navigationBars())
         }
     } else {
         @Suppress("DEPRECATION")
         activity.window.decorView.systemUiVisibility = if (hide) {
             (
                 View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                    or View.SYSTEM_UI_FLAG_FULLSCREEN
                     or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
                     or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
                     or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-                    or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
                 )
         } else {
             View.SYSTEM_UI_FLAG_VISIBLE
@@ -2017,8 +2069,12 @@ private fun setSystemBarsHidden(activity: Activity?, hide: Boolean) {
     }
 }
 
-/** 详情区莫奈取色背景: 封面主色半透明染层 + 8s 周期呼吸渐变
- *  (drawBehind 读动画相位 → 只重绘背景层, 不触发内容重组, 低开销) */
+/** 详情区莫奈取色背景（v5.4.7 苹果式有机律动版）:
+ *  v5.4.6 旧版两色对角匀速互换——用户实测"律动太线性, 没有苹果的感觉"。
+ *  新版: 双色斑各带独立周期/相位绕屏慢漂移(位置=sin(2π·相位), 匀速相位 +
+ *  正弦位置 = 端点天然缓入缓出, 无匀速换向的机械感), 半径随第三相位呼吸,
+ *  底铺两色对角渐变托底(端点也随相位缓慢摆动); 永不同步的三相位让背景
+ *  处于持续但极缓的"流动"状态。drawBehind 读动画相位 → 只重绘背景层。 */
 @Composable
 private fun MonetBackdrop(
     modifier: Modifier = Modifier,
@@ -2033,36 +2089,75 @@ private fun MonetBackdrop(
         LaunchedEffect(Unit) {
             reveal.animateTo(1f, tween(800))
         }
-        // 飘动周期按速度档: 低 6s / 中 3.5s / 高 2.2s(默认中)
-        val periodMs = when (flowSpeed) {
-            0 -> 6000
-            2 -> 2200
-            else -> 3500
+        // 飘动速度档: 低 0.6x / 中 1x(默认) / 高 1.6x
+        val sp = when (flowSpeed) {
+            0 -> 0.6f
+            2 -> 1.6f
+            else -> 1f
         }
-        val phase = rememberInfiniteTransition(label = "monet").animateFloat(
+        // 三个独立相位: 色斑A(13s) / 色斑B(18s) / 呼吸(11s)
+        val phaseA = rememberInfiniteTransition(label = "monetA").animateFloat(
             initialValue = 0f,
             targetValue = 1f,
-            animationSpec = infiniteRepeatable(tween(periodMs, easing = LinearEasing), RepeatMode.Reverse),
-            label = "monetPhase",
+            animationSpec = infiniteRepeatable(tween((13000 / sp).toInt(), easing = LinearEasing)),
+            label = "monetPhaseA",
         ).value
-        // 两色对角流动: 渐变两端颜色随 phase 互换(对角线方向), 背景可见地流动——
-        // 比旧版"整层 alpha 呼吸"明显得多
+        val phaseB = rememberInfiniteTransition(label = "monetB").animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween((18000 / sp).toInt(), easing = LinearEasing)),
+            label = "monetPhaseB",
+        ).value
+        val phaseC = rememberInfiniteTransition(label = "monetC").animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween((11000 / sp).toInt(), easing = LinearEasing)),
+            label = "monetPhaseC",
+        ).value
         val a = colors.first()
         val b = colors.getOrElse(1) { colors.first() }
-        val cTop = androidx.compose.ui.graphics.lerp(a, b, phase)
-        val cBottom = androidx.compose.ui.graphics.lerp(b, a, phase)
-        val rTop = cTop.copy(alpha = cTop.alpha * reveal.value)
-        val rBottom = cBottom.copy(alpha = cBottom.alpha * reveal.value)
+        val rv = reveal.value
         Box(
             modifier
                 .background(base)
                 .drawBehind {
+                    val w = size.width
+                    val h = size.height
+                    // 1. 托底: 两色对角渐变, 端点随相位缓慢摆动(不是死固定对角)
                     drawRect(
                         Brush.linearGradient(
-                            listOf(rTop, rBottom),
-                            start = Offset(0f, 0f),
-                            end = Offset(size.width, size.height),
+                            listOf(
+                                a.copy(alpha = a.alpha * 0.8f * rv),
+                                b.copy(alpha = b.alpha * 0.8f * rv),
+                            ),
+                            start = Offset(w * (0.1f + 0.15f * kotlin.math.sin(6.2831855f * phaseA)), 0f),
+                            end = Offset(w * (0.9f - 0.15f * kotlin.math.sin(6.2831855f * phaseA)), h),
                         ),
+                    )
+                    // 2. 色斑A: 主色大径向光斑绕上半屏漂移 + 半径呼吸
+                    val cAx = w * (0.35f + 0.30f * kotlin.math.sin(6.2831855f * phaseA + 0.7f))
+                    val cAy = h * (0.28f + 0.16f * kotlin.math.sin(6.2831855f * phaseA + 1.9f))
+                    drawRect(
+                        Brush.radialGradient(
+                            listOf(a.copy(alpha = a.alpha * rv), Color.Transparent),
+                            center = Offset(cAx, cAy),
+                            radius = w * (0.62f + 0.10f * kotlin.math.sin(6.2831855f * phaseC)),
+                        ),
+                    )
+                    // 3. 色斑B: 次色光斑绕下半屏反向漂移(周期/相位与A错开)
+                    val cBx = w * (0.65f + 0.28f * kotlin.math.sin(6.2831855f * phaseB + 2.6f))
+                    val cBy = h * (0.62f + 0.18f * kotlin.math.sin(6.2831855f * phaseB + 0.4f))
+                    drawRect(
+                        Brush.radialGradient(
+                            listOf(b.copy(alpha = b.alpha * 0.9f * rv), Color.Transparent),
+                            center = Offset(cBx, cBy),
+                            radius = w * (0.70f + 0.08f * kotlin.math.sin(6.2831855f * phaseC + 1.5f)),
+                        ),
+                    )
+                    // 4. 整层呼吸: 混合色极缓地亮暗(几乎不可察的"活"感)
+                    val breathe = 0.5f + 0.5f * kotlin.math.sin(6.2831855f * phaseC)
+                    drawRect(
+                        androidx.compose.ui.graphics.lerp(a, b, 0.5f).copy(alpha = 0.06f * breathe * rv),
                     )
                 },
         ) { content() }
@@ -2071,13 +2166,30 @@ private fun MonetBackdrop(
     }
 }
 
-/** 官方 bilibili 进度条: 2dp 粉轨(拖动 4dp) + 白圆点手柄 + 时间气泡
- *  (LQR video_seek_progress/video_seek_thumb 同构, 粉色 #FB7299) */
+/** v5.4.7 拖动粒子（粗胶囊进度条左右滑动时的粒子特效） */
+private class SeekParticle(
+    var x: Float,
+    var y: Float,
+    val vx: Float,
+    var vy: Float,
+    var lifeMs: Float,
+    val maxLifeMs: Float,
+    val radius: Float,
+    val color: Color,
+)
+
+/** 胶囊粗进度条（v5.4.7 重做）：
+ *  - 整条粗胶囊形轨道（静置 12dp / 拖动 16dp），进度填充为**直角**矩形
+ *    （clip 进胶囊轮廓——胶囊形整体 + 直角进度，滑动仍是连续的左右拖动）
+ *  - 拖动时进度前沿喷发粒子（上飞+微重力+渐隐，颜色 = 进度色/白混合）
+ *  - 颜色追随本视频莫奈取色（accent，无取色回退官方粉）
+ *  - 拖动时间气泡保留；触摸/拖动手势与旧版完全一致 */
 @Composable
 private fun BiliProgress(
     positionMs: Long,
     durationMs: Long,
     bufferedMs: Long,
+    accent: Color,
     onScrubStart: () -> Unit,
     onScrubMove: (Long) -> Unit,
     onScrubEnd: (Long) -> Unit,
@@ -2090,11 +2202,37 @@ private fun BiliProgress(
     val bufFrac = if (durationMs > 0) {
         (bufferedMs.toFloat() / durationMs).coerceIn(0f, 1f)
     } else 0f
+    // 粒子池（SnapshotStateList——变更即触发 Canvas 重绘）
+    val particles = remember { mutableStateListOf<SeekParticle>() }
+    // 粒子帧循环：拖动期间持续运转; 拖动结束后余粒子继续更新至排空
+    // (若在 scrubbing=false 时直接退出, 残留粒子会冻结在画面上)
+    LaunchedEffect(scrubbing) {
+        if (!scrubbing && particles.isEmpty()) return@LaunchedEffect
+        var last = withFrameNanos { it }
+        while (true) {
+            val now = withFrameNanos { it }
+            val dt = ((now - last) / 1_000_000f).coerceAtMost(48f)
+            last = now
+            if (particles.isNotEmpty()) {
+                val it2 = particles.iterator()
+                while (it2.hasNext()) {
+                    val p = it2.next()
+                    p.x += p.vx * dt
+                    p.y += p.vy * dt
+                    p.vy += 0.00045f * dt // 微重力（粒子升到顶缓缓回落）
+                    p.lifeMs -= dt
+                    if (p.lifeMs <= 0f) it2.remove()
+                }
+            }
+            // 非拖动且粒子已排空 → 退出循环(帧循环不常驻)
+            if (!scrubbing && particles.isEmpty()) break
+        }
+    }
     BoxWithConstraints(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp)
-            .height(26.dp)
+            .height(32.dp)
             .pointerInput(durationMs) {
                 detectTapGestures { pos ->
                     if (durationMs > 0) {
@@ -2131,44 +2269,62 @@ private fun BiliProgress(
                         val f = (change.position.x / size.width).coerceIn(0f, 1f)
                         scrubPos = (f * durationMs).toLong()
                         onScrubMove(scrubPos)
+                        // 粒子喷发：进度前沿（限流 36 个）
+                        if (particles.size < 36) {
+                            val px = change.position.x.coerceIn(0f, size.width.toFloat())
+                            val barTop = size.height - (if (scrubbing) 16.dp.toPx() else 12.dp.toPx()) - 3.dp.toPx()
+                            repeat(if (particles.size < 6) 2 else 1) {
+                                particles.add(
+                                    SeekParticle(
+                                        x = px + ((Math.random() - 0.5) * 6.dp.toPx()).toFloat(),
+                                        y = barTop + ((Math.random() - 0.5) * 2.dp.toPx()).toFloat(),
+                                        vx = ((Math.random() - 0.5) * 0.06f).toFloat(),
+                                        vy = (-0.18f - Math.random() * 0.16f).toFloat(),
+                                        lifeMs = (360f + Math.random() * 340f).toFloat(),
+                                        maxLifeMs = 700f,
+                                        radius = (3f + Math.random() * 5f).toFloat(), // px
+                                        color = if (Math.random() < 0.35f) Color.White else accent,
+                                    ),
+                                )
+                            }
+                        }
                     }
                 }
             },
     ) {
         val trackWidth = maxWidth
         Canvas(Modifier.fillMaxSize()) {
-            val y = size.height / 2f
-            val trackH = (if (scrubbing) 4.dp else 2.5.dp).toPx()
-            val r = CornerRadius(trackH / 2)
-            // 未播 (白 20%)
-            drawRoundRect(
-                Color.White.copy(alpha = 0.2f),
-                topLeft = Offset(0f, y - trackH / 2),
-                size = Size(size.width, trackH),
-                cornerRadius = r,
-            )
-            // 缓冲 (白 35%)
-            drawRoundRect(
-                Color.White.copy(alpha = 0.35f),
-                topLeft = Offset(0f, y - trackH / 2),
-                size = Size(size.width * bufFrac, trackH),
-                cornerRadius = r,
-            )
-            // 已播 (bilibili 粉)
-            drawRoundRect(
-                BiliPink,
-                topLeft = Offset(0f, y - trackH / 2),
-                size = Size(size.width * frac, trackH),
-                cornerRadius = r,
-            )
-            // 手柄 (白圆点, 拖动放大)
-            drawCircle(
-                color = Color.White,
-                radius = (if (scrubbing) 8.dp else 6.dp).toPx(),
-                center = Offset(size.width * frac, y),
-            )
+            val barH = (if (scrubbing) 16.dp else 12.dp).toPx()
+            val y0 = size.height - barH - 3.dp.toPx()
+            val y1 = y0 + barH
+            val r = CornerRadius(barH / 2)
+            val capsule = Path().apply {
+                addRoundRect(androidx.compose.ui.geometry.RoundRect(0f, y0, size.width, y1, r))
+            }
+            // 胶囊轮廓内：轨道(半透明白) → 缓冲 → 直角进度填充
+            clipPath(capsule) {
+                drawRect(Color.White.copy(alpha = 0.16f), topLeft = Offset(0f, y0), size = Size(size.width, barH))
+                drawRect(Color.White.copy(alpha = 0.30f), topLeft = Offset(0f, y0), size = Size(size.width * bufFrac, barH))
+                drawRect(accent, topLeft = Offset(0f, y0), size = Size(size.width * frac, barH))
+            }
+            // 进度前沿光晕（胶囊外溢一点，点睛）
+            if (frac > 0.002f) {
+                drawCircle(
+                    color = accent.copy(alpha = if (scrubbing) 0.40f else 0.22f),
+                    radius = barH * (if (scrubbing) 1.05f else 0.85f),
+                    center = Offset(size.width * frac, (y0 + y1) / 2),
+                )
+            }
+            // 粒子（拖动时喷发）
+            for (p in particles) {
+                drawCircle(
+                    color = p.color.copy(alpha = (p.lifeMs / p.maxLifeMs).coerceIn(0f, 1f)),
+                    radius = p.radius,
+                    center = Offset(p.x, p.y),
+                )
+            }
         }
-        // 拖动时间气泡 (跟手柄走)
+        // 拖动时间气泡 (跟进度前沿走)
         if (scrubbing) {
             Text(
                 fmtTime(scrubPos),
@@ -2248,6 +2404,29 @@ private fun BiliTextBtn(text: String, onClick: () -> Unit) {
             }
             .padding(horizontal = 10.dp, vertical = 8.dp),
     )
+}
+
+/** v5.4.7 紧凑图标控制钮（非全屏竖屏底栏用）——38dp 圆形热区 + 21dp 图标,
+ *  同一排可容纳全部功能且全屏钮不被挤出屏; 点击同文本钮震动反馈 */
+@Composable
+private fun BiliIconBtn(icon: androidx.compose.ui.graphics.vector.ImageVector, desc: String, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .size(38.dp)
+            .clip(RoundedCornerShape(50))
+            .clickable {
+                com.zysher.ztv.ui.util.Haptics.tap()
+                onClick()
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            icon,
+            contentDescription = desc,
+            tint = Color.White,
+            modifier = Modifier.size(21.dp),
+        )
+    }
 }
 
 /**

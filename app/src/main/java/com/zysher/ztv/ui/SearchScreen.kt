@@ -22,7 +22,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -59,6 +59,8 @@ import com.zysher.ztv.ui.fx.ParticleField
 import com.zysher.ztv.ui.theme.LocalEnableBlur
 import com.zysher.ztv.ui.util.rememberBlurBackdrop
 import com.zysher.ztv.ui.util.Haptics
+import com.zysher.ztv.ui.util.LocalImmersiveStatusHeight
+import com.zysher.ztv.ui.util.TopFadeExtra
 import com.zysher.ztv.ui.util.monetGradient
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.basic.Scaffold
@@ -110,7 +112,8 @@ fun SearchScreen(
             containerColor = Color.Transparent,
             // v5.4.6: 去顶栏——topBar 只占状态栏+10dp 间距
             topBar = {
-                Spacer(Modifier.statusBarsPadding().height(10.dp))
+                // v5.4.7: 沉浸占位(系统状态栏已隐藏) + 顶部渐变模糊带高度
+                Spacer(Modifier.height(LocalImmersiveStatusHeight.current + TopFadeExtra + 10.dp))
             },
             popupHost = { },
         ) { innerPadding ->
@@ -245,7 +248,9 @@ private fun SearchField(
         onValueChange = onQueryChange,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 6.dp),
+            .padding(vertical = 6.dp)
+            // v5.4.7: 白粗描边（iOS 搜索框同款醒目包边）
+            .border(2.dp, Color.White.copy(alpha = 0.9f), RoundedCornerShape(26.dp)),
         placeholder = {
             Text("搜索影片名 / 演员", color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
         },

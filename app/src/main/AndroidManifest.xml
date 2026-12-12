@@ -10,6 +10,11 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- v5.4.7: 震动反馈——v5.4.2 起 Vibrator.vibrate() 一直因缺此权限抛
+         SecurityException 被 runCatching 静默吞掉, 全部震感代码无声空转
+         (dumpsys vibrator_manager 实锤: 只有 miuix 组件的 performHapticFeedback
+         记录, 我们的 one-shot 一条都没有) -->
+    <uses-permission android:name="android.permission.VIBRATE" />
     <!-- DLNA 投屏: SSDP 搜索需组播锁(普通权限) -->
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
 

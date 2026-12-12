@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.FilterChip
@@ -42,11 +41,14 @@ import com.zysher.ztv.ui.theme.ColorMode
 import com.zysher.ztv.ui.theme.LocalEnableBlur
 import com.zysher.ztv.ui.theme.isInDarkTheme
 import com.zysher.ztv.ui.util.monetBarSolid
+import com.zysher.ztv.ui.util.LocalImmersiveStatusHeight
+import com.zysher.ztv.ui.util.TopFadeExtra
 import com.zysher.ztv.ui.util.monetGradient
 import com.zysher.ztv.ui.util.monetWaveColor
 import com.zysher.ztv.ui.util.rememberBlurBackdrop
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Card
+import com.zysher.ztv.ui.util.GlassCard
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.preference.ArrowPreference
@@ -79,6 +81,8 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
         WavePalette.from(waveBase, waveDark)
     }
     fun openAbout() {
+        // v5.4.7: 进应用信息页——重震感确认（页面级导航）
+        com.zysher.ztv.ui.util.Haptics.heavy()
         val activity = context as? android.app.Activity
         if (activity != null) {
             waveScope.launch { wave.enter(activity, wavePalette) { navigator.push(Route.About) } }
@@ -119,9 +123,9 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
         Box(Modifier.matchParentSize().monetGradient())
         Scaffold(
             containerColor = Color.Transparent,
-            // v5.4.6: 去顶栏——topBar 只占状态栏+10dp 间距
+            // v5.4.7: 沉浸占位(系统状态栏已隐藏) + 顶部渐变模糊带高度
             topBar = {
-                Spacer(Modifier.statusBarsPadding().height(10.dp))
+                Spacer(Modifier.height(LocalImmersiveStatusHeight.current + TopFadeExtra + 10.dp))
             },
             popupHost = { },
         ) { innerPadding ->
@@ -144,7 +148,7 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
                 Spacer(Modifier.height(12.dp))
 
                 // ---- 界面 ----
-                Card(modifier = Modifier.fillMaxWidth()) {
+                GlassCard(modifier = Modifier.fillMaxWidth()) {
                     ArrowPreference(
                         title = "主题设置",
                         summary = themeSummary,
@@ -179,7 +183,7 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
                 }
 
                 // ---- 播放 ----
-                Card(
+                GlassCard(
                     modifier = Modifier
                         .padding(top = 12.dp)
                         .fillMaxWidth(),
@@ -271,7 +275,7 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
                 }
 
                 // ---- 关于 (v5.0.4: 相关信息全部收进应用信息页, 这里只留一个入口) ----
-                Card(
+                GlassCard(
                     modifier = Modifier
                         .padding(top = 12.dp)
                         .fillMaxWidth(),
@@ -287,7 +291,7 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
                 }
 
                 // ---- 网络 (v5.0.2: 手动选线路, 自动容灾保留) ----
-                Card(
+                GlassCard(
                     modifier = Modifier
                         .padding(top = 12.dp)
                         .fillMaxWidth(),
@@ -304,7 +308,7 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
                 }
 
                 // ---- 下载 ----
-                Card(
+                GlassCard(
                     modifier = Modifier
                         .padding(top = 12.dp)
                         .fillMaxWidth(),

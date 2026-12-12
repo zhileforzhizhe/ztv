@@ -12,13 +12,15 @@ import android.os.Vibrator
  * 实测"tab 切换没震动"，尽管代码确实调了。本版改为**振幅可控的短脉冲**，
  * 任何马达都清晰可感、依然干脆：
  *
- * v5.4.6: 用户实测 v2 参数（tick 9ms/100、tap 14ms/160）在转子马达上
- * 依旧无感——9ms 连马达起转都不够。全面加长+满振幅：
+ * v5.4.7: 根因修复——v5.4.2 起一直缺 VIBRATE 权限, vibrate() 全被
+ * runCatching 吞掉静默失败, 全部震感从未生效过。本版:
+ * ① manifest 补权限(真正的修复) ② 参照系统可感知的预置震效(~80ms)
+ * 加长脉冲, 转子马达清晰可感:
  *
- * - tap()     常规点按（28ms / 振幅 255）
- * - tick()    轻拨确认（18ms / 振幅 255，40ms 节流防拖动连震）
- * - heavy()   重操作（45ms / 振幅 255）
- * - success() 成功双脉冲（24ms×2，间隔 60ms，振幅 255）
+ * - tap()     常规点按（36ms / 振幅 255）
+ * - tick()    轻拨确认（24ms / 振幅 255，40ms 节流防拖动连震）
+ * - heavy()   重操作（55ms / 振幅 255）
+ * - success() 成功双脉冲（28ms×2，间隔 60ms，振幅 255）
  *
  * 设备不支持振幅控制时自动退回 DEFAULT_AMPLITUDE。
  *
@@ -53,25 +55,25 @@ object Haptics {
     }
 
     /** 常规点按：短促清晰 */
-    fun tap() = pulse(28, 255)
+    fun tap() = pulse(36, 255)
 
-    /** 轻一档：开关拨动/滑条档位/次级确认（40ms 节流） */
+    /** 轻一档：开关拨动/滑条档位/次级确认（45ms 节流） */
     fun tick() {
         val now = android.os.SystemClock.uptimeMillis()
-        if (now - lastTickAt < 40L) return
+        if (now - lastTickAt < 45L) return
         lastTickAt = now
-        pulse(18, 255)
+        pulse(24, 255)
     }
 
     /** 重一档：长按/全屏切换/重要确认 */
-    fun heavy() = pulse(45, 255)
+    fun heavy() = pulse(55, 255)
 
     /** 成功反馈：双脉冲（操作完成确认） */
     fun success() {
         if (!enabled) return
         val v = vibrator ?: return
         runCatching {
-            val timings = longArrayOf(0, 24, 60, 24)
+            val timings = longArrayOf(0, 28, 60, 28)
             v.vibrate(
                 if (v.hasAmplitudeControl()) {
                     VibrationEffect.createWaveform(timings, intArrayOf(0, 255, 0, 255), -1)

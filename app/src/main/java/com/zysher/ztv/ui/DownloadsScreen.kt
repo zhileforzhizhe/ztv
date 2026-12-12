@@ -36,7 +36,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.zysher.ztv.download.DownloadStore
 import com.zysher.ztv.ui.theme.LocalEnableBlur
-import com.zysher.ztv.ui.util.BlurredBar
+import com.zysher.ztv.ui.util.TopImmersiveBar
 import com.zysher.ztv.ui.util.monetActive
 import com.zysher.ztv.ui.util.monetBarTint
 import com.zysher.ztv.ui.util.monetBarSolid
@@ -80,7 +80,7 @@ fun DownloadsScreen(onBack: () -> Unit) {
         Scaffold(
             containerColor = Color.Transparent,
             topBar = {
-                BlurredBar(backdrop, tint = if (monetOn) barTint else null) {
+                TopImmersiveBar(backdrop, tint = if (monetOn) barTint else null) {
                     TopAppBar(
                         color = Color.Transparent,
                         title = "下载管理",

@@ -1,8 +1,11 @@
 package com.zysher.ztv
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults.flingBehavior
 import androidx.compose.foundation.pager.PagerDefaults.pageNestedScrollConnection
@@ -37,11 +40,17 @@ import com.zysher.ztv.ui.navigation.Route
 import com.zysher.ztv.ui.theme.LocalEnableBlur
 import com.zysher.ztv.ui.theme.LocalEnableFloatingBottomBar
 import com.zysher.ztv.ui.theme.LocalEnableFloatingBottomBarBlur
+import com.zysher.ztv.ui.util.LocalImmersiveStatusHeight
+import com.zysher.ztv.ui.util.TopFadeExtra
 import com.zysher.ztv.ui.util.rememberBlurBackdrop
 import com.zysher.ztv.ui.util.rememberContentReady
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.blur.BlendColorEntry
+import top.yukonga.miuix.kmp.blur.BlurColors
+import top.yukonga.miuix.kmp.blur.ProgressiveBlur
 import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.progressiveTextureBlur
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.PagerGestureNestedScrollConnection
@@ -148,6 +157,11 @@ fun MainScreen(
             }
         }
 
+        // v5.4.7: iOS 式顶部渐变模糊带——由上至下高斯模糊, 顶部最重、往下渐无。
+        // 取样 blurBackdrop(内容=pager 五页, 本带在 layerBackdrop 内容层之外,
+        // 无 RenderEffect 自引用); 五页内容滚到顶部被渐进虚化。
+        val statusH = LocalImmersiveStatusHeight.current
+        Box(Modifier.fillMaxSize()) {
         Scaffold(bottomBar = bottomBar) { innerPadding ->
             val bottomInnerPadding = innerPadding.calculateBottomPadding()
             Box(modifier = if (blurBackdrop != null) Modifier.layerBackdrop(blurBackdrop) else Modifier) {
@@ -191,6 +205,44 @@ fun MainScreen(
                         }
                     }
                 }
+            }
+        }
+            // 顶部渐变模糊带（纯绘制层, 无点击消费, 触摸穿透到下面内容）
+            if (blurBackdrop != null && top.yukonga.miuix.kmp.shader.isRenderEffectSupported()) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .height(statusH + TopFadeExtra)
+                        .progressiveTextureBlur(
+                            backdrop = blurBackdrop,
+                            shape = androidx.compose.ui.graphics.RectangleShape,
+                            blurRadius = 32f,
+                            gradient = ProgressiveBlur.Top,
+                            colors = BlurColors(
+                                blendColors = listOf(
+                                    BlendColorEntry(color = surfaceColor.copy(alpha = 0.30f)),
+                                ),
+                            ),
+                        ),
+                )
+            } else {
+                // 无 blur 支持: 顶部雾化渐变兜底(滚动内容在状态栏区域不可读)
+                Box(
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .height(statusH + TopFadeExtra)
+                        .background(
+                            androidx.compose.ui.graphics.Brush.verticalGradient(
+                                listOf(
+                                    surfaceColor.copy(alpha = 0.90f),
+                                    surfaceColor.copy(alpha = 0.50f),
+                                    androidx.compose.ui.graphics.Color.Transparent,
+                                ),
+                            ),
+                        ),
+                )
             }
         }
     }

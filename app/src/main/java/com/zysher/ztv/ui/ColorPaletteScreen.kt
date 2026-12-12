@@ -72,7 +72,7 @@ import com.zysher.ztv.ui.component.miuix.ScaleDialog
 import com.zysher.ztv.ui.theme.ColorMode
 import com.zysher.ztv.ui.theme.LocalEnableBlur
 import com.zysher.ztv.ui.theme.keyColorOptions
-import com.zysher.ztv.ui.util.BlurredBar
+import com.zysher.ztv.ui.util.TopImmersiveBar
 import com.zysher.ztv.ui.util.monetActive
 import com.zysher.ztv.ui.util.monetBarTint
 import com.zysher.ztv.ui.util.monetBarSolid
@@ -81,6 +81,7 @@ import com.zysher.ztv.ui.util.rememberBlurBackdrop
 import com.zysher.ztv.ui.util.setEnableOnBackInvokedCallback
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Card
+import com.zysher.ztv.ui.util.GlassCard
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
@@ -130,7 +131,7 @@ fun ColorPaletteScreen(
     var enablePredictiveBack by remember { mutableStateOf(false) }
     var enableSwipeDismiss by remember { mutableStateOf(true) }
     var pagerInterceptionMode by remember { mutableStateOf(1) }
-    var pageScale by remember { mutableStateOf(1.0f) }
+    var pageScale by remember { mutableStateOf(1.1f) }
 
     androidx.compose.runtime.LaunchedEffect(Unit) { ZtvPrefs.themeModeFlow.collect { themeMode = it } }
     androidx.compose.runtime.LaunchedEffect(Unit) { ZtvPrefs.themeKeyColorFlow.collect { keyColor = it } }
@@ -161,7 +162,7 @@ fun ColorPaletteScreen(
         Scaffold(
             containerColor = Color.Transparent,
             topBar = {
-                BlurredBar(backdrop, tint = if (monetOn) barTint else null) {
+                TopImmersiveBar(backdrop, tint = if (monetOn) barTint else null) {
                     TopAppBar(
                         color = Color.Transparent,
                         title = "主题设置",
@@ -232,7 +233,7 @@ fun ColorPaletteScreen(
                         },
                     )
 
-                    Card(
+                    GlassCard(
                         modifier = Modifier
                             .padding(top = 12.dp)
                             .fillMaxWidth(),
@@ -347,7 +348,7 @@ fun ColorPaletteScreen(
                         }
                     }
 
-                    Card(
+                    GlassCard(
                         modifier = Modifier
                             .padding(top = 12.dp)
                             .fillMaxWidth(),
@@ -410,7 +411,7 @@ fun ColorPaletteScreen(
                         // 0.7.9：删除「导航栏角标」设置（本应用无授权/模块计数，恒为空壳，用户要求去掉）
                     }
 
-                    Card(
+                    GlassCard(
                         modifier = Modifier
                             .padding(top = 12.dp)
                             .fillMaxWidth(),
@@ -514,9 +515,9 @@ fun ColorPaletteScreen(
                                         pageScale = sliderValue
                                         ZtvPrefs.setPageScale(sliderValue)
                                     },
-                                    valueRange = 0.8f..1.1f,
+                                    valueRange = 0.8f..1.2f,
                                     showKeyPoints = true,
-                                    keyPoints = listOf(0.8f, 0.9f, 1f, 1.1f),
+                                    keyPoints = listOf(0.8f, 0.9f, 1f, 1.1f, 1.2f),
                                     magnetThreshold = 0.01f,
                                     hapticEffect = SliderDefaults.SliderHapticEffect.Step,
                                 )

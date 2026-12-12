@@ -35,6 +35,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -68,6 +69,9 @@ import com.zysher.ztv.ui.theme.LocalEnableFloatingBottomBar
 import com.zysher.ztv.ui.theme.LocalEnableFloatingBottomBarBlur
 import com.zysher.ztv.ui.theme.LocalEnableNavigationBadge
 import com.zysher.ztv.ui.util.ImeUtil
+import com.zysher.ztv.ui.util.AppStatusBar
+import com.zysher.ztv.ui.util.AppStatusBarState
+import com.zysher.ztv.ui.util.LocalImmersiveStatusHeight
 import com.zysher.ztv.ui.util.setEnableOnBackInvokedCallback
 import top.yukonga.miuix.kmp.nav.core.NavDisplay
 import top.yukonga.miuix.kmp.nav.core.NavDisplayEffects
@@ -82,6 +86,19 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= 29) {
             window.isNavigationBarContrastEnforced = false
             window.isStatusBarContrastEnforced = false
+        }
+        // v5.4.7: 全局沉浸——隐藏系统状态栏（时间/电量由 AppStatusBar 自绘）。
+        // 隐藏前捕获真实高度：隐藏后 WindowInsets.statusBars 归零，
+        // 各页顶栏占位改读 LocalImmersiveStatusHeight（布局与隐藏前一致）。
+        val immersiveStatusHeightDp = run {
+            val id = resources.getIdentifier("status_bar_height", "dimen", "android")
+            val px = if (id > 0) resources.getDimensionPixelSize(id) else 0
+            if (px > 0) px / resources.displayMetrics.density else 30f
+        }
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            hide(androidx.core.view.WindowInsetsCompat.Type.statusBars())
+            systemBarsBehavior =
+                androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
         // UI 偏好同步加载（SharedPreferences，冷启动同步读快照：首帧主题即正确）
         ZtvPrefs.init(this)
@@ -124,7 +141,7 @@ class MainActivity : ComponentActivity() {
             )
         }
         setContent {
-            App(snapshot)
+            App(snapshot, immersiveStatusHeightDp)
         }
     }
 
@@ -143,7 +160,7 @@ class MainActivity : ComponentActivity() {
  * NavDisplay（miuix-nav 预测返回导航）。
  */
 @Composable
-private fun App(snapshot: ZtvPrefs.Snapshot) {
+private fun App(snapshot: ZtvPrefs.Snapshot, immersiveStatusHeightDp: Float = 30f) {
     val context = LocalContext.current
     val vm: AppViewModel = viewModel()
 
@@ -227,6 +244,7 @@ private fun App(snapshot: ZtvPrefs.Snapshot) {
         LocalEnableFloatingBottomBar provides enableFloatingBottomBar,
         LocalEnableFloatingBottomBarBlur provides enableFloatingBottomBarBlur,
         LocalEnableNavigationBadge provides enableNavigationBadge,
+        LocalImmersiveStatusHeight provides immersiveStatusHeightDp.dp,
         LocalNavigator provides navigator,
         LocalWaveTransition provides waveController,
     ) {
@@ -354,6 +372,11 @@ private fun App(snapshot: ZtvPrefs.Snapshot) {
                 }
                 // v5.0.3: 扭曲波过渡悬浮层（盖在整个 NavDisplay 之上, 播完自动摘除）
                 WaveTransitionOverlay(waveController)
+                // v5.4.7: 自绘沉浸状态栏（系统状态栏已全局隐藏）——盖在一切页面之上，
+                // 播放器全屏沉浸时由 AppStatusBarState.visible 摘除
+                if (state == AppState.Main && AppStatusBarState.visible) {
+                    AppStatusBar()
+                }
                 // 启动遮罩覆盖层：state 离开 Splash 时以 300ms 渐隐淡出（反应快不拖沓）
                 AnimatedVisibility(
                     visible = !splashOut,
