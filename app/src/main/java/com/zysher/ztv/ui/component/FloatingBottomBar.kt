@@ -177,6 +177,7 @@ fun RowScope.FloatingBottomBarItem(
                 this.selected = selected
                 role = Role.Tab
                 onClick {
+                    com.zysher.ztv.ui.util.Haptics.tick()
                     onClick()
                     true
                 }

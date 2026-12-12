@@ -88,8 +88,10 @@ fun HomeScreen(
     val monetOn = com.zysher.ztv.ui.util.monetActive()
     val barTint = com.zysher.ztv.ui.util.monetBarTint()
 
-    // v5.4.2: 渐变画在 Scaffold 后面（含顶栏/状态栏区域）——顶栏透明后颜色全屏统一
+    // v5.4.4: 渐变移回最外层全屏（含顶栏/状态栏区域）——颜色统一;
+    // 内容整体喂给本页 backdrop 供顶栏玻璃取样（topBar 在范围外无自引用）
     Box(Modifier.fillMaxSize()) {
+        Box(Modifier.matchParentSize().monetGradient())
         Scaffold(
             containerColor = androidx.compose.ui.graphics.Color.Transparent,
             topBar = {
@@ -104,14 +106,11 @@ fun HomeScreen(
             },
             popupHost = { },
         ) { innerPadding ->
-            // v5.4.2: 渐变+内容整体喂给本页 backdrop——顶栏玻璃取样真实封面流;
-            // topBar 在此范围外, 无自引用
             Box(
                 Modifier
                     .fillMaxSize()
                     .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier),
             ) {
-                Box(Modifier.matchParentSize().monetGradient())
                 PullToRefreshBox(
                     isRefreshing = home.refreshing,
                     onRefresh = { vm.refreshHome(pull = true) },
@@ -131,9 +130,12 @@ fun HomeScreen(
                         Modifier
                             .fillMaxSize()
                             .nestedScroll(scrollBehavior.nestedScrollConnection),
-                        // v5.4.2: 顶部不留白——轮播从状态栏后面开始（封面流贯通到顶），
-                        // 顶栏透明叠加其上；底部只留底栏
-                        contentPadding = PaddingValues(bottom = innerPadding.calculateBottomPadding()),
+                        // v5.4.4: 顶部 contentPadding = 顶栏高度（轮播图完整露出
+                        // 顶栏下方，不再被挡上半截）; 滚动时内容仍从玻璃顶栏后穿过
+                        contentPadding = PaddingValues(
+                            top = innerPadding.calculateTopPadding(),
+                            bottom = innerPadding.calculateBottomPadding(),
+                        ),
                 ) {
                 // 奈飞式 Hero 轮播横幅（首页第一屏大图: 各精选分区首片轮播, 6s 自动换页）
                 if (heroes.isNotEmpty()) {

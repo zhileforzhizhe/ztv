@@ -1,6 +1,7 @@
 package com.zysher.ztv.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -80,7 +81,13 @@ fun AboutScreen(onBack: () -> Unit) {
     }
     BackHandler { exitWithWave() }
 
-    Box(Modifier.fillMaxSize()) {
+    // v5.4.4 残影修复: 根容器补实底（containerColor=Transparent 后半透明渐变下无实底,
+    // 推入页透出 MainApp 页面 = 用户看到的"上一页残影"）
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.background),
+    ) {
         // v5.4.2: 渐变画在 Scaffold 后 + 顶栏纯透明（颜色统一）
         Box(Modifier.matchParentSize().monetGradient())
         Scaffold(
@@ -166,6 +173,7 @@ fun AboutScreen(onBack: () -> Unit) {
                         title = "个人主页",
                         summary = "zhileforzhizhe.github.io",
                         onClick = {
+                            com.zysher.ztv.ui.util.Haptics.tap()
                             runCatching {
                                 context.startActivity(
                                     android.content.Intent(

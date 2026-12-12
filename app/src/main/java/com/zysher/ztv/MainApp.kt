@@ -17,7 +17,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.navigationevent.NavigationEventInfo
@@ -125,18 +124,14 @@ fun MainScreen(
     ) {
         val contentReady = rememberContentReady()
 
-        // 渐进预组合：逐帧扩 0→1→2→3→4，把五页首组合开销摊到多帧，
-        // 保证首次滑到任何一页都无需滑动中途组合。
+        // 渐进预组合（v5.4.4 性能收窄 4→1）：beyondViewportPageCount=4 会让
+        // 五页全部常驻组合——五份 backdrop/渐变动画/LaunchedEffect 同时活，
+        // 1.5G 低端机内存+GPU 常驻负担大。降为 1（相邻页预组合）：相邻切换
+        // 依然无缝，隔页切换现组合（一次性开销）。
         var precomposeCount by remember { mutableIntStateOf(0) }
         LaunchedEffect(contentReady) {
             if (contentReady) {
                 precomposeCount = 1
-                withFrameNanos { }
-                precomposeCount = 2
-                withFrameNanos { }
-                precomposeCount = 3
-                withFrameNanos { }
-                precomposeCount = 4
             }
         }
 

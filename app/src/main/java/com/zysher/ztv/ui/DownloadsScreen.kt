@@ -69,7 +69,13 @@ fun DownloadsScreen(onBack: () -> Unit) {
     val barTint = monetBarTint()
 
     // v5.4.2: 渐变画在 Scaffold 后 + 顶栏纯透明（颜色统一）；内容层喂 backdrop
-    Box(Modifier.fillMaxSize()) {
+    // v5.4.4 残影修复: 根容器补实底（containerColor=Transparent 后半透明渐变下无实底,
+    // 推入页透出 MainApp 页面 = 用户看到的"上一页残影"）
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(MiuixTheme.colorScheme.background),
+    ) {
         Box(Modifier.matchParentSize().monetGradient())
         Scaffold(
             containerColor = Color.Transparent,

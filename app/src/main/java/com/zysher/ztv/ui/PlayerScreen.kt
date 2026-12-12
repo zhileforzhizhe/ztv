@@ -1039,11 +1039,11 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                             OutlinedButton(onClick = vm::retryResolve) { Text("重试") }
                             if (s.index > 0) {
                                 Spacer(Modifier.width(10.dp))
-                                TextButton(onClick = { vm.playAdjacent(-1) }) { Text("上一集") }
+                                TextButton(onClick = { com.zysher.ztv.ui.util.Haptics.tap(); vm.playAdjacent(-1) }) { Text("上一集") }
                             }
                             if (s.index < s.episodes.size - 1) {
                                 Spacer(Modifier.width(10.dp))
-                                TextButton(onClick = { vm.playAdjacent(1) }) { Text("下一集") }
+                                TextButton(onClick = { com.zysher.ztv.ui.util.Haptics.tap(); vm.playAdjacent(1) }) { Text("下一集") }
                             }
                         }
                     }
@@ -1150,7 +1150,7 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                         .padding(top = 54.dp)
                         .clip(RoundedCornerShape(50))
                         .background(Color.Black.copy(alpha = 0.45f))
-                        .clickable { showCastSheet = true }
+                        .clickable { com.zysher.ztv.ui.util.Haptics.tap(); showCastSheet = true }
                         .padding(horizontal = 10.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -1290,7 +1290,7 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                         .padding(top = 52.dp, end = 12.dp)
                         .clip(RoundedCornerShape(50))
                         .background(Color.Black.copy(alpha = 0.45f))
-                        .clickable { resetZoom() }
+                        .clickable { com.zysher.ztv.ui.util.Haptics.tap(); resetZoom() }
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -1398,7 +1398,7 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
-                                .clickable { com.zysher.ztv.ZtvPrefs.setEpListLayout(!epListLayout) }
+                                .clickable { com.zysher.ztv.ui.util.Haptics.tick(); com.zysher.ztv.ZtvPrefs.setEpListLayout(!epListLayout) }
                                 .padding(horizontal = 10.dp, vertical = 4.dp),
                         )
                     }
@@ -1842,7 +1842,7 @@ private fun SourceChip(text: String, selected: Boolean, onClick: () -> Unit) {
                 color = if (selected) solid else solid.copy(alpha = 0.30f),
                 shape = RoundedCornerShape(50),
             )
-            .clickable(onClick = onClick)
+            .clickable { com.zysher.ztv.ui.util.Haptics.tick(); onClick() }
             .padding(horizontal = 14.dp, vertical = 7.dp),
     ) {
         Text(

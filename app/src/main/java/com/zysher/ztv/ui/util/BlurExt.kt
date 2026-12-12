@@ -1,6 +1,7 @@
 package com.zysher.ztv.ui.util
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
@@ -48,7 +49,9 @@ fun BlurredBar(
                 blurRadius = 25f,
                 colors = BlurColors(
                     blendColors = listOf(
-                        BlendColorEntry(color = MiuixTheme.colorScheme.surface.copy(0.87f)),
+                        // v5.4.4: 0.87→0.60——白雾太厚把顶栏染成独立色块（与
+                        // 内容区颜色不统一的根因之一），降雾透出下方渐变/封面
+                        BlendColorEntry(color = MiuixTheme.colorScheme.surface.copy(0.60f)),
                     ),
                 ),
             )
@@ -65,13 +68,15 @@ fun BlurredBar(
 }
 
 /**
- * v5.4.2 液态玻璃筛选胶囊：浮在封面流上（榜单日/周榜、分类筛选），
- * textureBlur 取样封面流做高斯模糊——按钮背景透出模糊的封面流；
- * 无 blur 支持的设备回退半透明底色（仍可读）。选中态主色填充。
+ * v5.4.2 液态玻璃筛选胶囊：浮在封面流上（榜单日/周榜、分类筛选）。
+ * v5.4.4 性能重做：**去掉 textureBlur**——分类页 GlassPanel 里会有 20+ 个
+ * chip 同时组合，每个独立模糊层 = GPU 每帧 20+ 次高斯模糊，1.5G 低端机
+ * 直接卡死。改半透明底 + 细描边模拟玻璃（30dp 高的胶囊上 20f blur 与
+ * 纯色肉眼几乎无差）。大容器 GlassPanel 保留 blur（单实例无负担）。
+ * 选中态主色填充。点击自带震动反馈。
  */
 @Composable
 fun GlassChip(
-    backdrop: LayerBackdrop?,
     selected: Boolean,
     onClick: () -> Unit,
     label: String,
@@ -82,19 +87,12 @@ fun GlassChip(
         Modifier
             .clip(shape)
             .then(
-                when {
-                    selected -> Modifier.background(MiuixTheme.colorScheme.primary)
-                    backdrop != null -> Modifier.textureBlur(
-                        backdrop = backdrop,
-                        shape = shape,
-                        blurRadius = 20f,
-                        colors = BlurColors(
-                            blendColors = listOf(
-                                BlendColorEntry(color = surface.copy(0.58f)),
-                            ),
-                        ),
-                    )
-                    else -> Modifier.background(surface.copy(0.80f))
+                if (selected) {
+                    Modifier.background(MiuixTheme.colorScheme.primary)
+                } else {
+                    Modifier
+                        .background(surface.copy(0.66f))
+                        .border(0.75.dp, surface.copy(0.40f), shape)
                 },
             )
             .clickable {

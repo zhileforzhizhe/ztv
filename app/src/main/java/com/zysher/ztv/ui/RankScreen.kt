@@ -2,6 +2,7 @@ package com.zysher.ztv.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -58,46 +59,51 @@ fun RankScreen(
     val barTint = monetBarTint()
 
     Box(Modifier.fillMaxSize()) {
+        // v5.4.4: 渐变移回最外层全屏（含顶栏/状态栏区域）——顶栏区域与内容区
+        // 颜色统一（v5.4.3 画在 layerBackdrop 内容区导致顶栏区域无渐变、色差）
+        Box(Modifier.matchParentSize().monetGradient())
         Scaffold(
             containerColor = Color.Transparent,
             topBar = {
-                BlurredBar(backdrop, tint = if (monetOn) barTint else null) {
-                    TopAppBar(
-                        color = Color.Transparent,
-                        title = "榜单",
-                        scrollBehavior = scrollBehavior,
-                    )
-                }
-                // 液态玻璃胶囊行（浮在封面流上，取样封面流高斯模糊）
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    items(ui.ranks.size) { i ->
-                        val r = ui.ranks[i]
-                        GlassChip(
-                            backdrop = backdrop,
-                            selected = r.id == ui.selectedRank,
-                            onClick = { vm.selectRank(r.id) },
-                            label = r.name,
+                // v5.4.4: miuix Scaffold 会把 topBar slot 里多个元素全部
+                // place(0,0) 叠放（榜单按钮飞进状态栏的根因）——必须用
+                // Column 包成单元素：TopAppBar 占状态栏+标题，chips 行在其下
+                Column {
+                    BlurredBar(backdrop, tint = if (monetOn) barTint else null) {
+                        TopAppBar(
+                            color = Color.Transparent,
+                            title = "榜单",
+                            scrollBehavior = scrollBehavior,
                         )
+                    }
+                    // 玻璃胶囊行（v5.4.4: chips 已去 textureBlur，纯半透明+描边）
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(ui.ranks.size) { i ->
+                            val r = ui.ranks[i]
+                            GlassChip(
+                                selected = r.id == ui.selectedRank,
+                                onClick = { vm.selectRank(r.id) },
+                                label = r.name,
+                            )
+                        }
                     }
                 }
             },
             popupHost = { },
         ) { innerPadding ->
-            // v5.4.2: 渐变+内容整体喂给本页 backdrop——顶栏/玻璃取样真实封面流;
+            // 顶栏+chips 行整体喂给本页 backdrop——顶栏玻璃取样真实封面流;
             // topBar 在此范围外, 无自引用
             Box(
                 Modifier
                     .fillMaxSize()
                     .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier),
             ) {
-                // 全屏莫奈渐变（画在 Scaffold 之后 → 顶栏/状态栏后面同色，颜色统一）
-                Box(Modifier.matchParentSize().monetGradient())
-                // v5.4.2: 顶栏+玻璃 chips 的高度只作为网格顶部 contentPadding——
-                // 网格本体仍然全屏贯通（状态栏→小白条），滚动时封面穿过玻璃层
-                val topPad = innerPadding.calculateTopPadding()
+                // v5.4.4: 顶栏+chips 高度作为网格顶部 contentPadding + 6dp 间距
+                // （不与玻璃行粘连）; 网格本体全屏贯通，滚动时封面穿过玻璃层
+                val topPad = innerPadding.calculateTopPadding() + 6.dp
                 Box(Modifier.fillMaxSize()) {
                     when {
                         ui.loading && ui.items.isEmpty() ->

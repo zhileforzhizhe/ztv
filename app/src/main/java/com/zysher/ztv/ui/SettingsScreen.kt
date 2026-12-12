@@ -122,6 +122,8 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
     var lineSel by remember { mutableStateOf(com.zysher.ztv.net.Protocol.currentLine()) }
 
     Box(Modifier.fillMaxSize()) {
+        // v5.4.4: 渐变移回最外层全屏（含顶栏/状态栏区域）——颜色统一
+        Box(Modifier.matchParentSize().monetGradient())
         Scaffold(
             containerColor = Color.Transparent,
             topBar = {
@@ -135,15 +137,13 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
             },
             popupHost = { },
         ) { innerPadding ->
-        // v5.4.2: 渐变+内容整体喂给本页 backdrop——顶栏玻璃取样真实内容;
+        // 内容整体喂给本页 backdrop——顶栏玻璃取样真实内容;
         // topBar 在此范围外, 无自引用
         Box(
             Modifier
                 .fillMaxSize()
                 .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier),
         ) {
-            // 渐变画在 Scaffold 后面（含顶栏区域）——顶栏透明后颜色统一
-            Box(Modifier.matchParentSize().monetGradient())
             LazyColumn(
                 Modifier
                     .fillMaxSize()
@@ -397,7 +397,10 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
                 ) { Text("确定") }
             },
             dismissButton = {
-                androidx.compose.material3.TextButton(onClick = { showThreadDialog = false }) {
+                androidx.compose.material3.TextButton(onClick = {
+                    com.zysher.ztv.ui.util.Haptics.tick()
+                    showThreadDialog = false
+                }) {
                     Text("取消")
                 }
             },

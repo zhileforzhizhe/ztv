@@ -28,7 +28,6 @@ import com.zysher.ztv.data.VideoItem
 import com.zysher.ztv.ui.theme.LocalEnableBlur
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
-import top.yukonga.miuix.kmp.blur.LayerBackdrop
 import com.zysher.ztv.ui.util.BlurredBar
 import com.zysher.ztv.ui.util.GlassChip
 import com.zysher.ztv.ui.util.GlassPanel
@@ -68,64 +67,68 @@ fun CategoryScreen(
     val barTint = monetBarTint()
 
     Box(Modifier.fillMaxSize()) {
+        // v5.4.4: 渐变移回最外层全屏（含顶栏/状态栏区域）——颜色统一
+        Box(Modifier.matchParentSize().monetGradient())
         Scaffold(
             containerColor = Color.Transparent,
             topBar = {
-                BlurredBar(backdrop, tint = if (monetOn) barTint else null) {
-                    TopAppBar(
-                        color = Color.Transparent,
-                        title = "分类",
-                        scrollBehavior = scrollBehavior,
-                    )
-                }
-                Spacer(Modifier.height(4.dp))
-                // ---- 大玻璃圆角矩形筛选器（不触屏幕边缘, 背景透出模糊封面流）----
-                GlassPanel(
-                    backdrop = backdrop,
-                    modifier = Modifier.padding(horizontal = 12.dp),
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        // 分类切换（玻璃胶囊）
-                        LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            items(ui.nav.size) { i ->
-                                val n = ui.nav[i]
-                                GlassChip(
-                                    backdrop = backdrop,
-                                    selected = n.typeId == ui.selectedType,
-                                    onClick = { vm.selectType(n.typeId) },
-                                    label = n.typeName,
-                                )
+                // v5.4.4: miuix Scaffold 把 topBar slot 多元素全部 place(0,0)
+                // 叠放（顶栏被筛选器盖住/筛选器粘状态栏的根因）——Column 包
+                // 成单元素：TopAppBar 占状态栏+标题，筛选器在其下方
+                Column {
+                    BlurredBar(backdrop, tint = if (monetOn) barTint else null) {
+                        TopAppBar(
+                            color = Color.Transparent,
+                            title = "分类",
+                            scrollBehavior = scrollBehavior,
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    // ---- 大玻璃圆角矩形筛选器（不触屏幕边缘, 背景透出模糊封面流）----
+                    GlassPanel(
+                        backdrop = backdrop,
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            // 分类切换（玻璃胶囊）
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                items(ui.nav.size) { i ->
+                                    val n = ui.nav[i]
+                                    GlassChip(
+                                        selected = n.typeId == ui.selectedType,
+                                        onClick = { vm.selectType(n.typeId) },
+                                        label = n.typeName,
+                                    )
+                                }
                             }
-                        }
-                        // 筛选维度（玻璃胶囊）
-                        nav?.let { n ->
-                            FilterRow(backdrop, "类型", n.classes, ui.fClass) { vm.setClass(it) }
-                            FilterRow(backdrop, "地区", n.areas, ui.fArea) { vm.setArea(it) }
-                            FilterRow(backdrop, "年份", n.years.sortedDescending(), ui.fYear) { vm.setYear(it) }
-                            if (n.langs.isNotEmpty()) {
-                                FilterRow(backdrop, "语言", n.langs, ui.fLang) { vm.setLang(it) }
+                            // 筛选维度（玻璃胶囊）
+                            nav?.let { n ->
+                                FilterRow("类型", n.classes, ui.fClass) { vm.setClass(it) }
+                                FilterRow("地区", n.areas, ui.fArea) { vm.setArea(it) }
+                                FilterRow("年份", n.years.sortedDescending(), ui.fYear) { vm.setYear(it) }
+                                if (n.langs.isNotEmpty()) {
+                                    FilterRow("语言", n.langs, ui.fLang) { vm.setLang(it) }
+                                }
                             }
                         }
                     }
+                    Spacer(Modifier.height(4.dp))
                 }
-                Spacer(Modifier.height(4.dp))
             },
             popupHost = { },
         ) { innerPadding ->
-            // v5.4.2: 渐变+内容整体喂给本页 backdrop——顶栏/玻璃筛选器取样真实
-            // 封面流; topBar 在此范围外, 无自引用
+            // 顶栏+筛选器整体喂给本页 backdrop——顶栏玻璃取样真实封面流;
+            // topBar 在此范围外, 无自引用
             Box(
                 Modifier
                     .fillMaxSize()
                     .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier),
             ) {
-                // 全屏莫奈渐变（画在 Scaffold 之后 → 顶栏/状态栏后面同色）
-                Box(Modifier.matchParentSize().monetGradient())
-                // 顶栏+玻璃筛选器高度只作网格顶部 contentPadding——网格本体
-                // 全屏贯通（状态栏→小白条），滚动时封面从玻璃筛选器后穿过
-                val topPad = innerPadding.calculateTopPadding()
+                // v5.4.4: 顶栏+筛选器高度作为网格顶部 contentPadding + 6dp 间距
+                // （不与筛选器粘连）; 网格本体全屏贯通，滚动时封面穿过玻璃层
+                val topPad = innerPadding.calculateTopPadding() + 6.dp
                 Box(Modifier.fillMaxSize()) {
                     when {
                         ui.loading && ui.items.isEmpty() ->
@@ -158,10 +161,9 @@ fun CategoryScreen(
     }
 }
 
-/** 单行筛选: "全部" + 候选值; 传 null = 全部（v5.4.2 胶囊改液态玻璃） */
+/** 单行筛选: "全部" + 候选值; 传 null = 全部（v5.4.2 胶囊改液态玻璃; v5.4.4 chips 去 blur） */
 @Composable
 private fun FilterRow(
-    backdrop: LayerBackdrop?,
     label: String,
     values: List<String>,
     selected: String?,
@@ -183,7 +185,6 @@ private fun FilterRow(
         ) {
             item {
                 GlassChip(
-                    backdrop = backdrop,
                     selected = selected == null,
                     onClick = { onSelect(null) },
                     label = "全部",
@@ -192,7 +193,6 @@ private fun FilterRow(
             items(values.size) { i ->
                 val v = values[i]
                 GlassChip(
-                    backdrop = backdrop,
                     selected = selected == v,
                     onClick = { onSelect(v) },
                     label = v,

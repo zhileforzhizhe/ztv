@@ -149,7 +149,13 @@ fun ColorPaletteScreen(
     val currentColorSpec = runCatching { ColorSpec.SpecVersion.valueOf(colorSpec) }.getOrDefault(ColorSpec.SpecVersion.SPEC_2025)
     val isDark = currentColorMode.isDark || currentColorMode.isSystem && isSystemInDarkTheme()
 
-    Box(Modifier.fillMaxSize()) {
+    // v5.4.4 残影修复: 根容器补实底（containerColor=Transparent 后半透明渐变下无实底,
+    // 推入页透出 MainApp 页面 = 用户看到的"上一页残影"）
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(colorScheme.background),
+    ) {
         // v5.4.2: 渐变画在 Scaffold 后 + 顶栏纯透明（颜色统一）
         Box(Modifier.matchParentSize().monetGradient())
         Scaffold(

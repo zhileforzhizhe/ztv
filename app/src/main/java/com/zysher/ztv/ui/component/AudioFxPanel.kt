@@ -342,7 +342,7 @@ private fun PresetChip(label: String, selected: Boolean, onClick: () -> Unit) {
                 color = if (selected) primary else primary.copy(alpha = 0.30f),
                 shape = RoundedCornerShape(50),
             )
-            .clickable(onClick = onClick)
+            .clickable { Haptics.tick(); onClick() }
             .padding(horizontal = 13.dp, vertical = 6.dp),
     ) {
         Text(

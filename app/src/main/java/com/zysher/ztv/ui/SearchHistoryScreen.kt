@@ -1,5 +1,6 @@
 package com.zysher.ztv.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -69,7 +70,13 @@ fun SearchHistoryScreen(vm: AppViewModel, onBack: () -> Unit) {
     val barTint = monetBarTint()
 
     // v5.4.2: 渐变画在 Scaffold 后 + 顶栏纯透明（颜色统一）
-    Box(Modifier.fillMaxSize()) {
+    // v5.4.4 残影修复: 根容器补实底（containerColor=Transparent 后半透明渐变下无实底,
+    // 推入页透出 MainApp 页面 = 用户看到的"上一页残影"）
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.background),
+    ) {
         Box(Modifier.matchParentSize().monetGradient())
         Scaffold(
             containerColor = Color.Transparent,
@@ -180,12 +187,16 @@ fun SearchHistoryScreen(vm: AppViewModel, onBack: () -> Unit) {
             text = { Text("确定删除全部 ${history.size} 条搜索记录？此操作不可恢复。") },
             confirmButton = {
                 TextButton(onClick = {
+                    com.zysher.ztv.ui.util.Haptics.heavy()
                     vm.clearHistory()
                     showClearDialog = false
                 }) { Text("删除") }
             },
             dismissButton = {
-                TextButton(onClick = { showClearDialog = false }) { Text("取消") }
+                TextButton(onClick = {
+                    Haptics.tick()
+                    showClearDialog = false
+                }) { Text("取消") }
             },
         )
     }

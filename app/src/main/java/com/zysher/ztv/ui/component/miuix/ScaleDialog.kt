@@ -68,6 +68,7 @@ fun ScaleDialog(
                 TextButton(
                     text = "确定",
                     onClick = {
+                        com.zysher.ztv.ui.util.Haptics.tap()
                         val parsed = text.toIntOrNull()
                         val clamped = parsed?.coerceIn(80, 110) ?: (volumeState() * 100).toInt()
                         onVolumeChange(clamped / 100f)

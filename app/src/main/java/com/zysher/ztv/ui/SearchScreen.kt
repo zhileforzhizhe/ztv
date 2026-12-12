@@ -113,6 +113,8 @@ fun SearchScreen(
     }
 
     Box(Modifier.fillMaxSize()) {
+        // v5.4.4: 渐变移回最外层全屏（含顶栏/状态栏区域）——顶栏与内容区颜色统一
+        Box(Modifier.matchParentSize().monetGradient())
         Scaffold(
             containerColor = Color.Transparent,
             topBar = {
@@ -126,15 +128,13 @@ fun SearchScreen(
             },
             popupHost = { },
         ) { innerPadding ->
-            // v5.4.2: 渐变+内容整体喂给本页 backdrop——顶栏玻璃取样真实内容;
+            // 内容整体喂给本页 backdrop——顶栏玻璃取样真实内容;
             // topBar 在此范围外, 无自引用
             Box(
                 Modifier
                     .fillMaxSize()
                     .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier),
             ) {
-                // 全屏莫奈渐变（画在 Scaffold 之外 → 顶栏/状态栏后面同色）
-                Box(Modifier.matchParentSize().monetGradient())
                 AnimatedContent(
                     targetState = centered,
                     modifier = Modifier
@@ -165,7 +165,9 @@ fun SearchScreen(
                             Modifier
                                 .fillMaxSize()
                                 .padding(horizontal = 16.dp)
-                                .padding(bottom = 40.dp),
+                                // v5.4.4: 底部留白 40→130dp——搜索框组从"屏幕正中"
+                                // 上移约 90dp（视觉黄金位，不与顶栏挤）
+                                .padding(bottom = 130.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center,
                         ) {
@@ -335,7 +337,7 @@ private fun HistoryFlow(
                     Modifier
                         .clip(RoundedCornerShape(18.dp))
                         .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.7f))
-                        .clickable { onPick(h) }
+                        .clickable { com.zysher.ztv.ui.util.Haptics.tick(); onPick(h) }
                         .padding(horizontal = 12.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp),

@@ -82,7 +82,13 @@ fun HistoryScreen(vm: AppViewModel, onBack: () -> Unit) {
 
     // v5.4.2: 渐变画在 Scaffold 后 + 顶栏纯透明（颜色统一）；内容层喂给
     // backdrop 供顶栏玻璃取样（layerBackdrop 记录本屏内容）
-    Box(Modifier.fillMaxSize()) {
+    // v5.4.4 残影修复: 根容器补实底——v5.4.2 改 containerColor=Transparent 后
+    // 半透明渐变下没有实底, 推入页半透明透出 MainApp 页面(用户看到的"上一页残影")
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.background),
+    ) {
         Box(Modifier.matchParentSize().monetGradient())
         Scaffold(
             containerColor = Color.Transparent,
