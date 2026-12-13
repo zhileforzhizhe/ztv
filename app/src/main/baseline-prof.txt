@@ -1,0 +1,12 @@
+# ZTV Baseline Profile (v5.4.19)
+# 目标: 消灭首用冷 JIT——安装时 dexopt 即把应用代码全量 AOT 编译。
+# 本应用经 R8 裁剪后全部 dex 仅 ~3MB, 全量编译成本秒级, 但收益是
+# 首次进任何页面/播放器零 JIT 卡顿(比五页预热更彻底, 预热保留兜底)。
+# 规则会被 AGP 用 R8 mapping 自动重写到混淆后的名字, 与 minify 兼容。
+# 库(compose/media3/coil)自带 profile 由 AGP 自动合并, 不在此重复。
+
+# 应用全部代码: 启动期全编译 (H=hot S=startup P=post-startup L=load)
+HSPLcom/zysher/ztv/**->**(**)**
+
+# 协程运行时: 启动链全程在用, 且不随 AAR 自带 profile
+HSPLkotlinx/coroutines/**->**(**)**

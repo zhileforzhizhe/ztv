@@ -20,8 +20,8 @@ android {
         minSdk = 26
         // prelook 同款：29 起手势小白条真正沉浸（无强制不透明 scrim）
         targetSdk = 29
-        versionCode = 48
-        versionName = "5.4.18"
+        versionCode = 49
+        versionName = "5.4.19"
         ndk {
             // 只打 arm64（运行设备为 arm64 手机）
             abiFilters += "arm64-v8a"
@@ -134,4 +134,6 @@ dependencies {
     // 图片加载
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("androidx.palette:palette-ktx:1.0.0")
+    // Baseline Profile 运行时装载(侧载场景确保 profile 落地; 规则在 src/main/baseline-prof.txt)
+    implementation("androidx.profileinstaller:profileinstaller:1.4.0")
 }
