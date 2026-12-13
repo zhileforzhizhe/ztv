@@ -1185,6 +1185,7 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                     PlayerTopBar(
                         s, onBackOut, castActive = cast.active,
                         onCast = { showCastSheet = true },
+                        onAudioFx = { showAudioFxSheet = true },
                         // v5.4.7: 竖屏补自绘状态栏占位(全屏 0, 顶到屏边)
                         topInset = if (fullscreen) 0.dp else statusH,
                     )
@@ -1285,23 +1286,18 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                             }
                         },
                     )
-                    // v5.4.17: 窄屏自适应——固定内容(播放钮+时间+6 图标钮)约
-                    // 390dp, 360dp 级窄屏会溢出把最右的全屏钮推出裁剪区(用户
-                    // 实测"全屏钮被挤变小")。按可用宽度逐级收起次要图标钮:
-                    // <430dp 藏复制 / <390dp 再藏下载 / <350dp 再藏音效
-                    // (三者全屏模式宽度充裕都有), 倍速/选集/全屏永在
-                    BoxWithConstraints {
-                        val availW = maxWidth
-                        val showCopy = availW >= 430.dp
-                        val showDownload = availW >= 390.dp
-                        val showAudioFx = availW >= 350.dp
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .height(44.dp)
-                                .padding(horizontal = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
+                    // v5.4.18: 底栏按钮重排(用户反馈)——非全屏去掉无用的选集钮
+                    // (集数列表就在下方页面, 无需底栏跳转), 音效钮移到顶栏投屏钮
+                    // 左边; 全屏与竖屏统一为图标钮(全屏不再用文字钮)。
+                    // 非全屏 4 钮(倍速/下载/复制/全屏)固定内容约 320dp,
+                    // 360dp 级窄屏也全放得下, 不再需要宽度逐级裁剪
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(44.dp)
+                            .padding(horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         IconButton(onClick = {
                             com.zysher.ztv.ui.util.Haptics.tap()
                             when {
@@ -1338,64 +1334,25 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                             style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
                         )
                         Spacer(Modifier.weight(1f))
-                        // v5.4.7: 非全屏(竖屏 16:9)宽度有限——功能钮全改紧凑图标,
-                        // 防全屏钮被挤出屏幕右侧; 全屏后宽度充裕恢复中文文本按钮
+                        // v5.4.18: 全屏/非全屏统一图标钮组——
+                        // 非全屏: 倍速/下载/复制/全屏(无选集, 音效在顶栏)
+                        // 全屏:   倍速/选集/下载/复制/全屏
+                        // (投屏中倍速由电视决定, 倍速钮隐藏)
+                        if (!cast.active) {
+                            PlayerIconBtn(Icons.Filled.Speed, "倍速") { showSpeedSheet = true }
+                        }
                         if (fullscreen) {
-                            // v5.0.3: 投屏中倍速由电视自己决定, 本机倍速按钮隐藏
-                            if (!cast.active) {
-                                PlayerTextBtn(if (speed != 1f) "${speed}x" else "倍速") { showSpeedSheet = true }
-                            }
-                            PlayerTextBtn("选集") { showEpSheet = true }
-                            PlayerTextBtn("下载") { downloadCurrent() }
-                            PlayerTextBtn("复制") { copyCurrent() }
-                            // v5.3.0: 播放器内音效调节（均衡器/环绕/低音/响度，实时生效）
-                            PlayerTextBtn("音效") {
-                                com.zysher.ztv.ui.util.Haptics.tap()
-                                showAudioFxSheet = true
-                            }
-                            IconButton(onClick = {
-                                // v5.4.8: 按钮震感统一清脆（原 heavy 档取消）
-                                com.zysher.ztv.ui.util.Haptics.tap()
-                                toggleFullscreen()
-                            }) {
-                                Icon(
-                                    if (fullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
-                                    contentDescription = "全屏",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(24.dp),
-                                )
-                            }
-                        } else {
-                            // ---- 竖屏紧凑图标组(点击同文本钮, 行为一致) ----
-                            if (!cast.active) {
-                                PlayerIconBtn(Icons.Filled.Speed, "倍速") { showSpeedSheet = true }
-                            }
-                            PlayerIconBtn(Icons.Filled.PlaylistPlay, "选集") {
-                                // 竖屏: 介绍/线路固定后集数区就在头部, 滚到集数列表顶即可
-                                scope.launch { detailListState.animateScrollToItem(0) }
-                            }
-                            // v5.4.17: 窄屏逐级收起(阈值见 BoxWithConstraints 处注释)
-                            if (showDownload) {
-                                PlayerIconBtn(Icons.Filled.Download, "下载") { downloadCurrent() }
-                            }
-                            if (showCopy) {
-                                PlayerIconBtn(Icons.Filled.ContentCopy, "复制") { copyCurrent() }
-                            }
-                            // v5.3.0: 播放器内音效调节（均衡器/环绕/低音/响度，实时生效）
-                            if (showAudioFx) {
-                                PlayerIconBtn(Icons.Filled.GraphicEq, "音效") { showAudioFxSheet = true }
-                            }
-                            PlayerIconBtn(
-                                if (fullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
-                                "全屏",
-                            ) {
-                                // v5.4.8: 按钮震感统一清脆（原 heavy 档取消）
-                                com.zysher.ztv.ui.util.Haptics.tap()
-                                toggleFullscreen()
-                            }
+                            PlayerIconBtn(Icons.Filled.PlaylistPlay, "选集") { showEpSheet = true }
+                        }
+                        PlayerIconBtn(Icons.Filled.Download, "下载") { downloadCurrent() }
+                        PlayerIconBtn(Icons.Filled.ContentCopy, "复制") { copyCurrent() }
+                        PlayerIconBtn(
+                            if (fullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
+                            "全屏",
+                        ) {
+                            toggleFullscreen()
                         }
                         } // Row
-                    } // BoxWithConstraints(窄屏自适应)
                 }
             }
 
@@ -1695,6 +1652,8 @@ private fun PlayerTopBar(
     onBack: () -> Unit,
     castActive: Boolean = false,
     onCast: () -> Unit = {},
+    // v5.4.18: 音效钮移到顶栏(投屏钮左边)——底栏不再放音效
+    onAudioFx: () -> Unit = {},
     // v5.4.7: 竖屏=自绘状态栏高度, 全屏=0(原 statusBarsPadding 已随系统栏隐藏失效)
     topInset: Dp = 0.dp,
     modifier: Modifier = Modifier,
@@ -1735,6 +1694,18 @@ private fun PlayerTopBar(
             style = MaterialTheme.typography.labelMedium,
             modifier = Modifier.padding(end = 4.dp),
         )
+        // v5.4.18: 音效钮(投屏钮左边, 从底栏移来)
+        IconButton(onClick = {
+            com.zysher.ztv.ui.util.Haptics.tap()
+            onAudioFx()
+        }) {
+            Icon(
+                Icons.Filled.GraphicEq,
+                contentDescription = "音效",
+                tint = Color.White,
+                modifier = Modifier.size(22.dp),
+            )
+        }
         // 投屏按钮: 空心=未连接, 高亮实心=投屏中(点击打开设备列表/控制面板)
         IconButton(onClick = {
             com.zysher.ztv.ui.util.Haptics.tap()
@@ -2563,27 +2534,8 @@ private class ZoomController {
     }
 }
 
-/** 底栏文字按钮: 13sp 粗体白字 */
-@Composable
-private fun PlayerTextBtn(text: String, onClick: () -> Unit) {
-    Text(
-        text,
-        color = Color.White,
-        fontSize = 13.sp,
-        fontWeight = FontWeight.Bold,
-        maxLines = 1,
-        modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
-            .clickable {
-                com.zysher.ztv.ui.util.Haptics.tap()
-                onClick()
-            }
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-    )
-}
-
-/** v5.4.7 紧凑图标控制钮（非全屏竖屏底栏用）——38dp 圆形热区 + 21dp 图标,
- *  同一排可容纳全部功能且全屏钮不被挤出屏; 点击同文本钮震动反馈 */
+/** v5.4.7 紧凑图标控制钮（底栏用）——38dp 圆形热区 + 21dp 图标,
+ *  同一排可容纳全部功能且全屏钮不被挤出屏; 点击自带震动反馈 */
 @Composable
 private fun PlayerIconBtn(icon: androidx.compose.ui.graphics.vector.ImageVector, desc: String, onClick: () -> Unit) {
     Box(
