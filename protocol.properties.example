@@ -1,0 +1,23 @@
+# ZTV 协议配置模板
+# 复制为 protocol.properties 并填入真实值（protocol.properties 已 gitignore，勿提交）。
+# CI 构建走 Actions Secrets(PROTOCOL_PROPERTIES) 注入同名文件，无需提交。
+# 缺失时构建仍通过，但网络功能不可用（公开仓库源码零线路零密钥）。
+#
+# apiBases  逗号分隔的 API 线路列表（自动容灾轮转）
+# bt/salt/pkg/version/versionNumber  协议握手常量
+# rsaN/rsaD  解析接口响应用的 RSA 密钥（十六进制）
+# pathBoot/pathLogs  引导/日志接口路径
+# detailSignMd5/detailApkPath/detailApkLength  详情接口校验参数
+apiBases=
+bt=
+salt=
+pkg=
+version=
+versionNumber=
+rsaN=
+rsaD=
+pathBoot=
+pathLogs=
+detailSignMd5=
+detailApkPath=
+detailApkLength=

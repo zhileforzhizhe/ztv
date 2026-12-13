@@ -1,0 +1,20 @@
+*.iml
+.gradle
+/local.properties
+/.idea
+.DS_Store
+/build
+/captures
+.externalNativeBuild
+.cxx
+local.properties
+/app/build
+/.kotlin
+diagnostics/
+
+# 正式签名密钥(勿入库): 本地 keystore.properties + ztv-release.jks
+keystore.properties
+ztv-release.jks
+
+# 协议配置(勿入库): 本地 protocol.properties, CI 走 Secrets
+protocol.properties
