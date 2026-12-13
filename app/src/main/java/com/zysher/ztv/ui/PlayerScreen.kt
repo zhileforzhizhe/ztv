@@ -28,6 +28,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -90,6 +91,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -1576,25 +1578,77 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
 
     // ---- 音效弹层（v5.3.0: 均衡器/环绕/低音/响度，与设置页同款面板，实时生效） ----
     if (showAudioFxSheet) {
-        ModalBottomSheet(onDismissRequest = { showAudioFxSheet = false }) {
-            Column(
+        if (fullscreen) {
+            // v5.4.20: 全屏(横屏/竖屏全屏)时 M3 ModalBottomSheet 拖到顶部后,
+            // 其拖拽状态机会吞掉后续指针事件 → 面板按钮全部"冻住"。
+            // (v5.4.12 的内容滚动只治了"够不着", 没治"冻住"; 复发即此根因。)
+            // 全屏改用窗口内自绘遮罩+居中面板: 无拖拽状态机, 按钮永远可点;
+            // 也不走独立 Dialog 窗口, 不惊动沉浸式全屏的系统栏。
+            // 竖屏非全屏保留 ModalBottomSheet 原生手感(面板不满一屏, 无此病)。
+            val scrimInteraction = remember { MutableInteractionSource() }
+            val panelInteraction = remember { MutableInteractionSource() }
+            val maxPanelH = (LocalConfiguration.current.screenHeightDp - 48).dp
+            Box(
                 Modifier
-                    .fillMaxWidth()
-                    // v5.4.12: 横屏(全屏)屏高只有 ~411dp, 音效面板内容比屏高——
-                    // 弹层本体不可滚动时拉满后底部按钮永远在裁剪区外"锁死"。
-                    // 内容改可滚动, 横屏滚动可达所有控件, 竖屏无感(不满一屏不滚)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp)
-                    .navigationBarsPadding(),
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.55f))
+                    // 点遮罩空白处关闭(无水波纹)
+                    .clickable(
+                        interactionSource = scrimInteraction,
+                        indication = null,
+                    ) { showAudioFxSheet = false },
             ) {
-                Text(
-                    "音效",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(bottom = 10.dp),
-                )
-                com.zysher.ztv.ui.component.AudioFxPanel(Modifier.fillMaxWidth())
-                Spacer(Modifier.height(18.dp))
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(horizontal = 24.dp)
+                        .fillMaxWidth()
+                        .heightIn(max = maxPanelH)
+                        // 吃掉落在面板本体(含空白区)的点击, 防穿透到遮罩误关
+                        .clickable(
+                            interactionSource = panelInteraction,
+                            indication = null,
+                        ) {},
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                ) {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                    ) {
+                        Text(
+                            "音效",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(bottom = 10.dp),
+                        )
+                        com.zysher.ztv.ui.component.AudioFxPanel(Modifier.fillMaxWidth())
+                    }
+                }
+            }
+        } else {
+            ModalBottomSheet(onDismissRequest = { showAudioFxSheet = false }) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        // v5.4.12: 横屏(全屏)屏高只有 ~411dp, 音效面板内容比屏高——
+                        // 弹层本体不可滚动时拉满后底部按钮永远在裁剪区外"锁死"。
+                        // 内容改可滚动, 横屏滚动可达所有控件, 竖屏无感(不满一屏不滚)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp)
+                        .navigationBarsPadding(),
+                ) {
+                    Text(
+                        "音效",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(bottom = 10.dp),
+                    )
+                    com.zysher.ztv.ui.component.AudioFxPanel(Modifier.fillMaxWidth())
+                    Spacer(Modifier.height(18.dp))
+                }
             }
         }
     }
