@@ -33,6 +33,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.clickable
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
@@ -121,6 +122,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -1579,18 +1581,29 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
     // ---- 音效弹层（v5.3.0: 均衡器/环绕/低音/响度，与设置页同款面板，实时生效） ----
     if (showAudioFxSheet) {
         if (fullscreen) {
-            // v5.4.20: 全屏(横屏/竖屏全屏)时 M3 ModalBottomSheet 拖到顶部后,
-            // 其拖拽状态机会吞掉后续指针事件 → 面板按钮全部"冻住"。
-            // (v5.4.12 的内容滚动只治了"够不着", 没治"冻住"; 复发即此根因。)
-            // 全屏改用窗口内自绘遮罩+居中面板: 无拖拽状态机, 按钮永远可点;
-            // 也不走独立 Dialog 窗口, 不惊动沉浸式全屏的系统栏。
+            // v5.4.21: 观感对齐投屏/倍速弹层——底部弹起+拖杆+下拉关闭,
+            // 但底层弃用 M3 ModalBottomSheet: 其拖拽状态机在全屏拉到顶部
+            // (FullyExpanded)后会吞掉后续指针事件 → 面板按钮全部"冻住"
+            // (v5.4.20 复发即此根因, v5.4.12 的内容滚动只治了"够不着")。
+            // 改为窗口内自绘底部弹层: 底部对齐+自绘拖杆(32x4dp 同 M3),
+            // 拖杆区下拉关闭(自管 Animatable 无锚点状态机), 遮罩淡入,
+            // 面板自底部滑入; 不走独立 Dialog 窗口, 不惊动沉浸式系统栏。
             // 竖屏非全屏保留 ModalBottomSheet 原生手感(面板不满一屏, 无此病)。
             val scrimInteraction = remember { MutableInteractionSource() }
             val panelInteraction = remember { MutableInteractionSource() }
             val maxPanelH = (LocalConfiguration.current.screenHeightDp - 48).dp
+            val density = LocalDensity.current
+            val screenHpx = with(density) { maxPanelH.toPx() + 100.dp.toPx() }
+            val closeThresholdPx = with(density) { 90.dp.toPx() }
+            // 进场进度: 遮罩淡入 + 面板自底部滑入
+            val showProgress = remember { Animatable(0f) }
+            LaunchedEffect(Unit) { showProgress.animateTo(1f, tween(200)) }
+            // 拖杆下拉位移
+            val dragY = remember { Animatable(0f) }
             Box(
                 Modifier
                     .fillMaxSize()
+                    .graphicsLayer { alpha = showProgress.value }
                     .background(Color.Black.copy(alpha = 0.55f))
                     // 点遮罩空白处关闭(无水波纹)
                     .clickable(
@@ -1600,31 +1613,84 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
             ) {
                 Surface(
                     modifier = Modifier
-                        .align(Alignment.Center)
-                        .padding(horizontal = 24.dp)
+                        .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .heightIn(max = maxPanelH)
+                        .graphicsLayer {
+                            translationY =
+                                (1f - showProgress.value) * screenHpx + dragY.value
+                        }
                         // 吃掉落在面板本体(含空白区)的点击, 防穿透到遮罩误关
                         .clickable(
                             interactionSource = panelInteraction,
                             indication = null,
                         ) {},
-                    shape = RoundedCornerShape(20.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
                 ) {
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                    ) {
-                        Text(
-                            "音效",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(bottom = 10.dp),
-                        )
-                        com.zysher.ztv.ui.component.AudioFxPanel(Modifier.fillMaxWidth())
+                    Column(Modifier.fillMaxWidth()) {
+                        // 拖杆(同 M3 BottomSheetDefaults 观感): 32x4dp 胶囊,
+                        // 拖杆区手势下拉关闭——超过阈值滑出屏收起, 否则弹回
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .pointerInput(Unit) {
+                                    detectVerticalDragGestures(
+                                        onVerticalDrag = { change, dy ->
+                                            change.consume()
+                                            scope.launch {
+                                                dragY.snapTo(
+                                                    (dragY.value + dy).coerceAtLeast(0f),
+                                                )
+                                            }
+                                        },
+                                        onDragEnd = {
+                                            if (dragY.value > closeThresholdPx) {
+                                                scope.launch {
+                                                    dragY.animateTo(
+                                                        screenHpx,
+                                                        tween(160),
+                                                    )
+                                                    showAudioFxSheet = false
+                                                }
+                                            } else {
+                                                scope.launch {
+                                                    dragY.animateTo(0f, tween(150))
+                                                }
+                                            }
+                                        },
+                                    )
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(
+                                Modifier
+                                    .padding(top = 12.dp, bottom = 8.dp)
+                                    .width(32.dp)
+                                    .height(4.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                            .copy(alpha = 0.4f),
+                                    ),
+                            )
+                        }
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 16.dp)
+                                .navigationBarsPadding(),
+                        ) {
+                            Text(
+                                "音效",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(bottom = 10.dp),
+                            )
+                            com.zysher.ztv.ui.component.AudioFxPanel(Modifier.fillMaxWidth())
+                            Spacer(Modifier.height(18.dp))
+                        }
                     }
                 }
             }
