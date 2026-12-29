@@ -157,9 +157,11 @@ fun Modifier.particlePanelScroll(state: ParticlePanelState): Modifier = composed
 fun ParticlePanelSettle(
     state: ParticlePanelState,
     scrollInProgress: Boolean,
+    /** v5.4.22: 暂停自动收尾——调用方另有强制定位(如搜索空结果页强制显示搜索框)时传 true */
+    paused: Boolean = false,
 ) {
-    LaunchedEffect(scrollInProgress) {
-        if (scrollInProgress) return@LaunchedEffect
+    LaunchedEffect(scrollInProgress, paused) {
+        if (paused || scrollInProgress) return@LaunchedEffect
         val dir = state.lastDirection
         if (dir == 0f) return@LaunchedEffect // 尚无手势，保持当前状态
         // 回顶(dir>0): 正向→聚拢(0), 反向→散尽(1); 浏览反之

@@ -41,6 +41,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -193,9 +194,20 @@ fun SearchScreen(
                     // 搜完先不显示(v5.4.15 实测反馈), 往下滑(浏览)→
                     // 粒子聚拢显示, 滑回顶→粒子四散消失;
                     // 顶部面板向下散
+                    // v5.4.22 修复: 空结果/出错时下方没有可滚动的内容，粒子面板
+                    // 收不到滚动事件 → 搜索框永远散尽隐藏，看不到也点不到清空，
+                    // 卡死在空结果页。此时暂停自动收尾并强制把面板聚回成型态
+                    val emptyResult = !ui.loading && ui.items.isEmpty()
                     val panelState = rememberParticlePanelState(initialVisible = false, reverse = true)
                     val gridState: LazyGridState = rememberLazyGridState()
-                    ParticlePanelSettle(panelState, gridState.isScrollInProgress)
+                    ParticlePanelSettle(panelState, gridState.isScrollInProgress, paused = emptyResult)
+                    LaunchedEffect(emptyResult) {
+                        if (emptyResult) {
+                            panelState.lastDirection = 0f
+                            panelState.dispersing = false
+                            panelState.t.animateTo(0f, tween(280))
+                        }
+                    }
                     Box(Modifier.fillMaxSize()) {
                         // 封面流喂给本页 backdrop——渐变模糊带取样真实封面流;
                         // 模糊带在 layerBackdrop 内容层之外(兄弟覆盖层), 无自引用
