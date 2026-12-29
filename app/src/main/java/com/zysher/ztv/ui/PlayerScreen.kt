@@ -345,7 +345,7 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
         val analyticsListener = object : AnalyticsListener {
             override fun onRenderedFirstFrame(
                 eventTime: AnalyticsListener.EventTime,
-                output: Any?,
+                output: Any,
                 renderTimeMs: Long,
             ) {
                 pendingFrameDeadline.set(0L)
@@ -890,7 +890,7 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                 pendingFrameDeadline.set(now + 4500L)
                 if (healCount >= 2) {
                     // 二级自救：重新挂载画面输出，逼解码器重建
-                    playerViewRef.get()?.videoSurfaceView?.let { sv ->
+                    (playerViewRef.get()?.videoSurfaceView as? android.view.SurfaceView)?.let { sv ->
                         runCatching {
                             player.clearVideoSurfaceView(sv)
                             player.setVideoSurfaceView(sv)
@@ -1550,7 +1550,7 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                                 if (s.index < s.episodes.size - 1) {
                                     vm.playAdjacent(1)
                                 } else if (cast.active) {
-                                    com.zysher.ztv.dlna.DlnaCast.seek((skipCurDurMs / 1000L).toInt())
+                                    com.zysher.ztv.dlna.DlnaCast.seek(skipCurDurMs / 1000L)
                                 } else {
                                     barPendingSeek = skipCurDurMs
                                     pendingFrameDeadline.set(
