@@ -147,7 +147,7 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
                             )
                             ArrowPreference(
                                 title = "播放器设置",
-                                summary = "视频高度 · 长按快进倍数 · 跳过片头片尾 · 粒子特效",
+                                summary = "视频高度 · 长按快进倍数 · 跳过片头片尾",
                                 onClick = {
                                     com.zysher.ztv.ui.util.Haptics.tap()
                                     navigator.push(Route.PlayerSettings)
@@ -222,6 +222,17 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
                                 onClick = {
                                     com.zysher.ztv.ui.util.Haptics.tap()
                                     navigator.push(Route.ColorPalette)
+                                },
+                            )
+                            // v5.4.31: 粒子特效移到主题/外观一起（不只是播放器用）
+                            val particleFxOn by ZtvPrefs.particleFxFlow.collectAsState()
+                            SwitchPreference(
+                                title = "粒子特效",
+                                summary = "全局粒子特效开关：播放器拖动/进播放页过渡等特效；关闭后全部停用",
+                                checked = particleFxOn,
+                                onCheckedChange = {
+                                    com.zysher.ztv.ui.util.Haptics.tick()
+                                    ZtvPrefs.setParticleFx(it)
                                 },
                             )
                             val monetBg by ZtvPrefs.monetBgFlow.collectAsState()

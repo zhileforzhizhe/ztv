@@ -741,7 +741,8 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
     }
 
     // 全屏(横屏或竖屏全屏)时返回手势 = 先关弹层，再退全屏 (优先于关闭播放器)
-    PredictiveBackHandler(enabled = fullscreen) { flow ->
+    // v5.4.31: 弹层打开时禁用预测返回，把返回手势让给弹层/BackHandler，避免先退全屏
+    PredictiveBackHandler(enabled = fullscreen && !sheetOpen) { flow ->
         try {
             flow.collect { }
             when {
@@ -1857,6 +1858,8 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
     // ---- 音效弹层（v5.3.0: 均衡器/环绕/低音/响度，与设置页同款面板，实时生效） ----
     if (showAudioFxSheet) {
         if (fullscreen) {
+            // v5.4.31: 全屏自绘音效面板也支持返回键直接收起
+            BackHandler { showAudioFxSheet = false }
             // v5.4.21: 观感对齐投屏/倍速弹层——底部弹起+拖杆+下拉关闭,
             // 但底层弃用 M3 ModalBottomSheet: 其拖拽状态机在全屏拉到顶部
             // (FullyExpanded)后会吞掉后续指针事件 → 面板按钮全部"冻住"
@@ -1972,6 +1975,7 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
             }
         } else {
             ModalBottomSheet(onDismissRequest = { showAudioFxSheet = false }) {
+                BackHandler { showAudioFxSheet = false }
                 Column(
                     Modifier
                         .fillMaxWidth()
@@ -2123,6 +2127,7 @@ private fun PlayerTopBar(
 @Composable
 private fun SpeedSheet(current: Float, onSelect: (Float) -> Unit, onDismiss: () -> Unit) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
+        BackHandler { onDismiss() }
         Column(Modifier.padding(bottom = 24.dp)) {
             Text(
                 "播放倍速",
@@ -2182,6 +2187,7 @@ private fun EpisodeSheet(
         com.zysher.ztv.data.SourceNames.displayAll(sources, sourceNamesZh)
     }
     ModalBottomSheet(onDismissRequest = onDismiss) {
+        BackHandler { onDismiss() }
         Column(Modifier.heightIn(max = 460.dp)) {
             if (sources.size > 1) {
                 // 多线路换行排布, 不再左右滚动
@@ -3008,6 +3014,7 @@ private fun CastSheet(
     onDismiss: () -> Unit,
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
+        BackHandler { onDismiss() }
         if (!cast.active) {
             // ---- 设备选择 ----
             Column(Modifier.padding(horizontal = 20.dp)) {

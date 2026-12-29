@@ -70,7 +70,7 @@ object ZtvPrefs {
     }
 
     // ---- 主题（KernelSU ColorMode 0-6 / keyColor / paletteStyle / colorSpec）----
-    private val themeMode = IntPref("themeMode", 0)
+    private val themeMode = IntPref("themeMode", 2) // v5.4.31: 首次进入默认深色模式 (ColorMode.DARK)
     private val themeKeyColor = IntPref("themeKeyColor", 0)
     private val themePaletteStyle = StringPref("themePaletteStyle", "TonalSpot")
     private val themeColorSpec = StringPref("themeColorSpec", "SPEC_2025")

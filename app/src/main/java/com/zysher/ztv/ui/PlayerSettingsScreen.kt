@@ -144,7 +144,6 @@ fun PlayerSettingsScreen(onBack: () -> Unit) {
     val skipOn by ZtvPrefs.skipIntroOutroFlow.collectAsState()
     val skipIntroSec by ZtvPrefs.skipIntroSecFlow.collectAsState()
     val skipOutroSec by ZtvPrefs.skipOutroSecFlow.collectAsState()
-    val particleFxOn by ZtvPrefs.particleFxFlow.collectAsState()
     val skipSummary = if (!skipOn) "已关闭"
         else "已开启 · 片头 ${fmtSkipSec(skipIntroSec)} / 片尾 ${fmtSkipSec(skipOutroSec)}"
 
@@ -240,22 +239,6 @@ fun PlayerSettingsScreen(onBack: () -> Unit) {
             )
         }
 
-        // ---- 特效 ----
-        GlassCard(
-            modifier = Modifier
-                .padding(top = 12.dp)
-                .fillMaxWidth(),
-        ) {
-            SwitchPreference(
-                title = "粒子特效",
-                summary = "播放条拖动粒子与进入播放页的过渡粒子；关闭后全部停用",
-                checked = particleFxOn,
-                onCheckedChange = {
-                    com.zysher.ztv.ui.util.Haptics.tick()
-                    ZtvPrefs.setParticleFx(it)
-                },
-            )
-        }
     }
 }
 
