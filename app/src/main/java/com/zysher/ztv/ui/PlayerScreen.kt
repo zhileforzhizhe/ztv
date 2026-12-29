@@ -345,6 +345,14 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
         }
     }
 
+    // v5.4.25: 正在观看时缓冲卡住(加载慢)超过 15s——不自动换源, 弹窗问用户
+    // 「重新加载」还是「切换线路」(用户设计: 已开始播放期间不允许自动跳线)
+    LaunchedEffect(isBuffering, isPlaying, s.state is AppViewModel.PlayState.Ready) {
+        if (!isBuffering || !isPlaying || s.state !is AppViewModel.PlayState.Ready) return@LaunchedEffect
+        delay(15_000)
+        if (isBuffering && isPlaying) vm.onBufferingTimeout()
+    }
+
     // 画中画: 全局播放状态上报(Activity 层按 Home 进小窗/小窗被划掉时暂停用)
     androidx.compose.runtime.LaunchedEffect(isPlaying) {
         com.zysher.ztv.ui.util.PlayerGlobal.isPlaying.value = isPlaying
@@ -1131,6 +1139,33 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                     },
                     dismissButton = {
                         TextButton(onClick = vm::dismissSwitchPrompt) { Text("取消") }
+                    },
+                )
+            }
+
+            // v5.4.25: 观看途中中断/加载超时询问——绝不自动换线, 用户选择重试或换线
+            val interruptPrompt by vm.interruptPrompt.collectAsState()
+            if (interruptPrompt != null) {
+                val p = interruptPrompt!!
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = vm::dismissInterruptPrompt,
+                    title = { Text("播放中断", fontWeight = FontWeight.Bold) },
+                    text = {
+                        Text(
+                            "当前线路「${p.lineName}」${p.msg}。" +
+                                if (p.canSwitch) "是否重新加载，或切换到其他线路？" else "是否重新加载？",
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(onClick = vm::retryFromPrompt) { Text("重新加载") }
+                    },
+                    dismissButton = {
+                        Row {
+                            if (p.canSwitch) {
+                                TextButton(onClick = vm::switchFromPrompt) { Text("切换线路") }
+                            }
+                            TextButton(onClick = vm::dismissInterruptPrompt) { Text("取消") }
+                        }
                     },
                 )
             }

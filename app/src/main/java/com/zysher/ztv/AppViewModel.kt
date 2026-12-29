@@ -42,6 +42,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val userPicked: Boolean = false,
         /** v5.1.0: 自动换源已尝试次数（一轮全试完即收场，防死循环） */
         val autoTries: Int = 0,
+        /** v5.4.25: 本次进入播放后是否已经成功起播过——起播后(正在看)任何失败都不自动换线，改问用户 */
+        val everPlayed: Boolean = false,
     )
 
     private val _session = MutableStateFlow<Session?>(null)
@@ -54,6 +56,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** v5.1.0: 自动换源提示（非 null = 浮层「已切换到 XX」；UI 展示后调 clearSwitchNotice） */
     private val _switchNotice = MutableStateFlow<String?>(null)
     val switchNotice: StateFlow<String?> = _switchNotice.asStateFlow()
+
+    /** v5.4.25: 观看途中中断/加载超时询问——不自动换线，让用户选「重新加载」还是「切换线路」 */
+    data class InterruptPrompt(val msg: String, val lineName: String, val canSwitch: Boolean)
+    private val _interruptPrompt = MutableStateFlow<InterruptPrompt?>(null)
+    val interruptPrompt: StateFlow<InterruptPrompt?> = _interruptPrompt.asStateFlow()
 
     /** v5.1.0: 本装载周期内播放器是否已进入 READY（区分「首装失败」与「中途断流」） */
     private var playbackReadySeen = false
@@ -350,6 +357,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun startSessionFromDetail(sourceIndex: Int, epIndex: Int, userPicked: Boolean = false) {
+        _interruptPrompt.value = null
         val d = _detail.value.detail ?: return
         // 兜底: 历史记录的源/集可能越界（源站内容变化），越界时回退第 0 集
         val si = if (sourceIndex in d.sources.indices) sourceIndex else 0
@@ -377,6 +385,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // ---------- 播放 ----------
 
     fun playEpisode(sourceIndex: Int, epIndex: Int) {
+        _interruptPrompt.value = null
         val d = _detail.value.detail ?: return
         val src = d.sources.getOrNull(sourceIndex) ?: return
         if (epIndex !in src.episodes.indices) return
@@ -385,6 +394,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun playAdjacent(delta: Int) {
+        _interruptPrompt.value = null
         val s = _session.value ?: return
         val ni = s.index + delta
         if (ni !in s.episodes.indices) return
@@ -394,6 +404,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 播放器内跳选集 */
     fun playEpisodeAt(epIndex: Int) {
+        _interruptPrompt.value = null
         val s = _session.value ?: return
         if (epIndex !in s.episodes.indices || epIndex == s.index) return
         _session.update { it?.copy(index = epIndex, state = PlayState.Resolving) }
@@ -404,6 +415,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _session.value = null
         _switchPrompt.value = null
         _switchNotice.value = null
+        _interruptPrompt.value = null
     }
 
     fun retryResolve() {
@@ -436,24 +448,31 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- 播放失败自动换源（v5.1.0）----------
 
-    /** 播放器已成功起播（STATE_READY）——此后再出错算中途断流，不自动换线 */
+    /** 播放器已成功起播（STATE_READY）——标记本次播放已进入「正在看」，此后任何失败都不自动换线 */
     fun markPlaybackReady() {
         playbackReadySeen = true
+        _session.update { it?.let { cur -> if (cur.everPlayed) cur else cur.copy(everPlayed = true) } }
     }
 
-    /** ExoPlayer 出错回调：首装失败按线路失败处置；中途断流只置失败态供重试 */
+    /** ExoPlayer 出错回调：首装失败按线路失败处置；中途断流置失败态并询问用户 */
     fun onPlaybackError(msg: String) {
         if (!playbackReadySeen) handleSourceFailure("播放失败：$msg")
-        else _session.update { it?.copy(state = PlayState.Failed("播放出错：$msg")) }
+        else handleSourceFailure("播放出错：$msg")
     }
 
-    /** 线路失败统一处置（解析失败/首装播放失败都走这）：
+    /** 线路失败统一处置（解析失败/首装播放失败/播放中断都走这）：
+     *  v5.4.25 用户设计：只有「首次打开还没播起来」才允许自动跳源；
+     *  已经成功起播过(everPlayed，正在看) → 绝不自动换线，弹窗让用户选重新加载或切换线路；
      *  开关关 → 只置失败态，不跳线也不询问；
-     *  用户手动选的线路 → 弹询问对话框，不直接干预；
-     *  首次进入（自动模式）→ 自动切下一条，直到能播放为止。 */
+     *  用户手动选的线路(首次未播起) → 弹询问对话框，不直接干预；
+     *  首次进入（自动模式，尚未播起）→ 自动切下一条，直到能播放为止。 */
     private fun handleSourceFailure(msg: String) {
         val s = _session.value ?: return
         when {
+            s.everPlayed -> {
+                _session.update { it?.copy(state = PlayState.Failed(msg)) }
+                promptInterrupt(msg)
+            }
             !ZtvPrefs.autoSwitchSourceFlow.value ->
                 _session.update { it?.copy(state = PlayState.Failed(msg)) }
             s.userPicked ->
@@ -463,6 +482,48 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 )
             else -> autoAdvanceSource()
         }
+    }
+
+    private fun promptInterrupt(msg: String) {
+        val s = _session.value ?: return
+        _interruptPrompt.value = InterruptPrompt(
+            msg = msg,
+            lineName = com.zysher.ztv.data.SourceNames.display(
+                s.source.name, s.source.code, s.sourceIndex,
+                com.zysher.ztv.ZtvPrefs.sourceNamesFlow.value,
+            ),
+            canSwitch = (_detail.value.detail?.sources?.size ?: 0) > 1,
+        )
+    }
+
+    /** v5.4.25: 正在观看时缓冲卡住(加载慢)超过阈值——不自动换源，询问用户 */
+    fun onBufferingTimeout() {
+        val s = _session.value ?: return
+        if (s.state !is PlayState.Ready) return
+        if (_interruptPrompt.value != null || _switchPrompt.value != null) return
+        promptInterrupt("加载超时")
+    }
+
+    /** v5.4.25: 中断询问 → 重新加载当前线路当前集（不换源） */
+    fun retryFromPrompt() {
+        _interruptPrompt.value = null
+        _session.value ?: return
+        _session.update { it?.copy(state = PlayState.Resolving) }
+        resolveCurrent()
+    }
+
+    /** v5.4.25: 中断询问 → 用户主动选择切换到下一条线路（保持当前集，线路拟合生效） */
+    fun switchFromPrompt() {
+        _interruptPrompt.value = null
+        val d = _detail.value.detail ?: return
+        if (d.sources.size <= 1) return
+        _session.update { it?.copy(autoTries = 0, userPicked = true) }
+        autoAdvanceSource()
+    }
+
+    /** v5.4.25: 忽略中断询问（保持当前画面/失败态，可稍后再点重试） */
+    fun dismissInterruptPrompt() {
+        _interruptPrompt.value = null
     }
 
     /** 自动切下一条线路（保留当前集数；一轮全试完 → 失败态收场） */
