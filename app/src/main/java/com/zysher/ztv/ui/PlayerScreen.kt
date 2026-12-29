@@ -11,6 +11,7 @@ import android.os.Build
 import android.widget.Toast
 import android.view.View
 import android.view.ViewGroup
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -272,6 +273,7 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
     var showSpeedSheet by remember { mutableStateOf(false) }
     var showEpSheet by remember { mutableStateOf(false) }
     var showAudioFxSheet by remember { mutableStateOf(false) } // v5.3.0: 播放器内音效弹层
+    var showCastSheet by remember { mutableStateOf(false) }
     var speedBoost by remember { mutableStateOf(false) } // 长按倍速快进畅看中
     var infoExpanded by remember { mutableStateOf(false) } // 简介展开
     val epListLayout by com.zysher.ztv.ZtvPrefs.epListLayoutFlow.collectAsState() // 选集布局: 方格/列表
@@ -413,8 +415,16 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
     // 系统状态栏已全局隐藏, setSystemBarsHidden 只控导航栏
     val statusH = com.zysher.ztv.ui.util.LocalImmersiveStatusHeight.current
     LaunchedEffect(fullscreen) {
-        setSystemBarsHidden(activity, fullscreen)
-        com.zysher.ztv.ui.util.AppStatusBarState.visible = !fullscreen
+        if (fullscreen) {
+            setSystemBarsHidden(activity, true)
+            com.zysher.ztv.ui.util.AppStatusBarState.visible = false
+        } else {
+            // v5.4.30: 退出全屏先保持导航栏隐藏，等横竖屏切换稳定后再恢复，
+            // 避免小白条在旋转过渡帧短暂露出白底（沉浸闪一下）
+            kotlinx.coroutines.delay(180)
+            setSystemBarsHidden(activity, false)
+            com.zysher.ztv.ui.util.AppStatusBarState.visible = true
+        }
     }
 
     // v5.1.0: 画中画模式已移除——按 Home 退后台即暂停（MainActivity.onStop），无小窗
@@ -452,9 +462,32 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
     // 必须等 durationMs > 0 再 seek: seek 与媒体装载两个 effect 同帧重启时,
     // 装载的 setMediaSource(resetPosition=true) 会把先执行的 seekTo 清回 0 —— 
     // 这就是 v3.5.0 进度不恢复的根因。durationMs>0 意味着 prepared, 此后 seek 不会被冲掉。
+    // v5.4.30: 每次重新装载(换源/重试/换集)进入 Resolving 时重置恢复标记，
+    // 让后续 Ready 能再次执行「携带进度续播」
+    LaunchedEffect(s.state) {
+        if (s.state is AppViewModel.PlayState.Resolving) positionRestored = false
+    }
+
     LaunchedEffect(s.state, s.sourceIndex, s.index, durationMs > 0) {
         val st = s.state
         if (st is AppViewModel.PlayState.Ready && !positionRestored && durationMs > 0) {
+            // v5.4.30: 换源/重新加载携带的进度优先——新线路就绪后直接续到当前观看位置
+            val switchPos = s.resumePosMs
+            if (switchPos > 0L) {
+                positionRestored = true
+                val target = switchPos.coerceAtMost((durationMs - 5000L).coerceAtLeast(0L))
+                if (target > 0L) {
+                    pendingFrameDeadline.set(
+                        android.os.SystemClock.elapsedRealtime() + 4000L,
+                    )
+                    if (com.zysher.ztv.dlna.DlnaCast.isActive) {
+                        com.zysher.ztv.dlna.DlnaCast.seek(target / 1000L)
+                    } else {
+                        player.seekTo(target)
+                    }
+                }
+                return@LaunchedEffect
+            }
             val vid = detail.detail?.id ?: 0L
             val h = com.zysher.ztv.history.WatchHistory.get(vid)
             if (h != null && h.sourceIndex == s.sourceIndex && h.epIndex == s.index) {
@@ -494,10 +527,11 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
         }
     }
 
-    // 换集: 重置进度（控制器由 exo 在播放状态变化时自动弹出; 缩放随画面区重建自动复位 1x）
-    LaunchedEffect(s.index) {
+    // 换集/换源: 重置进度与恢复标记（控制器由 exo 在播放状态变化时自动弹出; 缩放随画面区重建自动复位 1x）
+    LaunchedEffect(s.sourceIndex, s.index) {
         positionMs = 0
         durationMs = 0
+        positionRestored = false
     }
 
 
@@ -642,7 +676,7 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
     }
 
     // 控制层自动隐藏 (播放中 4s)
-    val sheetOpen = showSpeedSheet || showEpSheet || showAudioFxSheet
+    val sheetOpen = showSpeedSheet || showEpSheet || showAudioFxSheet || showCastSheet
     LaunchedEffect(controllerVisible, isPlaying, scrubbing, barScrubbing, sheetOpen, speedBoost) {
         if (controllerVisible && isPlaying && !scrubbing && !barScrubbing && !sheetOpen && !speedBoost) {
             delay(4000)
@@ -706,11 +740,15 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
         }
     }
 
-    // 全屏(横屏或竖屏全屏)时返回手势 = 先退全屏 (优先于关闭播放器)
+    // 全屏(横屏或竖屏全屏)时返回手势 = 先关弹层，再退全屏 (优先于关闭播放器)
     PredictiveBackHandler(enabled = fullscreen) { flow ->
         try {
             flow.collect { }
             when {
+                showSpeedSheet -> showSpeedSheet = false
+                showEpSheet -> showEpSheet = false
+                showAudioFxSheet -> showAudioFxSheet = false
+                showCastSheet -> showCastSheet = false
                 landscape ->
                     activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
                 portraitFull -> {
@@ -719,6 +757,17 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                 }
             }
         } catch (_: CancellationException) {
+        }
+    }
+
+    // v5.4.30: 播放器内任意弹层(倍速/选集/音效/投屏)打开时，返回键优先关闭弹层，
+    // 不再必须先手动下滑/点外部才能收起
+    BackHandler(enabled = sheetOpen) {
+        when {
+            showSpeedSheet -> showSpeedSheet = false
+            showEpSheet -> showEpSheet = false
+            showAudioFxSheet -> showAudioFxSheet = false
+            showCastSheet -> showCastSheet = false
         }
     }
 
@@ -800,9 +849,11 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
 
     // ---- 投屏 (DLNA): 电视进度可控 + 投屏断点同步一次 + 手机/电视双控制 ----
     val cast by com.zysher.ztv.dlna.DlnaCast.state.collectAsState()
-    var showCastSheet by remember { mutableStateOf(false) }
     var castDevices by remember { mutableStateOf<List<com.zysher.ztv.dlna.DlnaDevice>>(emptyList()) }
     var castSearching by remember { mutableStateOf(false) }
+    // v5.4.30: 切线路/重新加载时取当前播放进度（本机/投屏统一），带到新源继续播
+    fun currentPlaybackPosMs(): Long =
+        if (cast.active) cast.posSec * 1000L else player.currentPosition.coerceAtLeast(0L)
     var lastCastUrl by remember { mutableStateOf<String?>(null) }
 
     fun rescanCast() {
@@ -1243,7 +1294,7 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                     title = { Text("线路无法播放", fontWeight = FontWeight.Bold) },
                     text = { Text("当前线路「$switchPrompt」无法播放，是否自动切换到其他线路？") },
                     confirmButton = {
-                        TextButton(onClick = vm::confirmSwitchSource) { Text("切换线路") }
+                        TextButton(onClick = { vm.confirmSwitchSource(currentPlaybackPosMs()) }) { Text("切换线路") }
                     },
                     dismissButton = {
                         TextButton(onClick = vm::dismissSwitchPrompt) { Text("取消") }
@@ -1265,12 +1316,12 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                         )
                     },
                     confirmButton = {
-                        TextButton(onClick = vm::retryFromPrompt) { Text("重新加载") }
+                        TextButton(onClick = { vm.retryFromPrompt(currentPlaybackPosMs()) }) { Text("重新加载") }
                     },
                     dismissButton = {
                         Row {
                             if (p.canSwitch) {
-                                TextButton(onClick = vm::switchFromPrompt) { Text("切换线路") }
+                                TextButton(onClick = { vm.switchFromPrompt(currentPlaybackPosMs()) }) { Text("切换线路") }
                             }
                             TextButton(onClick = vm::dismissInterruptPrompt) { Text("取消") }
                         }
@@ -1341,10 +1392,6 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                             // v5.4.7: 竖屏补自绘状态栏占位(全屏 0, 顶到屏边)
                             topInset = if (fullscreen) 0.dp else statusH,
                         )
-                        // v5.4.27: 全屏控制层出现时在顶栏正下方显示时间+电量
-                        if (fullscreen) {
-                            com.zysher.ztv.ui.util.AppStatusBar()
-                        }
                     }
                 }
             }
@@ -1518,6 +1565,13 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                             toggleFullscreen()
                         }
                         } // Row
+                    // v5.4.30: 全屏控制条出现时，时间+电量居中显示在播放条正下方
+                    if (fullscreen) {
+                        com.zysher.ztv.ui.util.AppStatusBar(
+                            centered = true,
+                            modifier = Modifier.padding(bottom = 2.dp),
+                        )
+                    }
                 }
             }
 
@@ -1528,7 +1582,8 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                         .align(Alignment.BottomEnd)
                         .padding(
                             end = 12.dp,
-                            bottom = if (controllerVisible) 96.dp else 18.dp,
+                            // v5.4.30: 固定位置，不随播放条显隐上下跳动
+                            bottom = 96.dp,
                         )
                         .clip(RoundedCornerShape(50))
                         .background(Color.Black.copy(alpha = 0.58f))
@@ -1664,7 +1719,7 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                                     SourceChip(
                                     text = sourceLabels.getOrElse(i) { src.name },
                                         selected = i == s.sourceIndex,
-                                        onClick = { vm.switchSource(i) },
+                                        onClick = { vm.switchSource(i, currentPlaybackPosMs()) },
                                     )
                                 }
                             }
@@ -1946,6 +2001,7 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
             vm = vm,
             s = s,
             sources = detail.detail?.sources.orEmpty(),
+            onSwitchSource = { vm.switchSource(it, currentPlaybackPosMs()) },
             onDismiss = { showEpSheet = false },
         )
     }
@@ -2114,6 +2170,7 @@ private fun EpisodeSheet(
     vm: AppViewModel,
     s: AppViewModel.Session,
     sources: List<com.zysher.ztv.data.PlaySource>,
+    onSwitchSource: (Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val gridState = rememberLazyGridState()
@@ -2139,7 +2196,7 @@ private fun EpisodeSheet(
                         SourceChip(
                             text = sourceLabels.getOrElse(i) { src.name },
                             selected = i == s.sourceIndex,
-                            onClick = { vm.switchSource(i) },
+                            onClick = { onSwitchSource(i) },
                         )
                     }
                 }
@@ -2423,16 +2480,26 @@ private fun fmtTime(ms: Long): String {
 
 private fun setSystemBarsHidden(activity: Activity?, hide: Boolean) {
     activity ?: return
+    // v5.4.30: 恢复导航栏前确保透明底 + 关闭系统对比 scrim，
+    // 防止退出全屏瞬间小白条露出白底/黑底（沉浸短暂失效）
+    activity.window.let { w ->
+        if (Build.VERSION.SDK_INT >= 29) {
+            w.isNavigationBarContrastEnforced = false
+            w.isStatusBarContrastEnforced = false
+        }
+        @Suppress("DEPRECATION")
+        w.navigationBarColor = android.graphics.Color.TRANSPARENT
+        @Suppress("DEPRECATION")
+        w.statusBarColor = android.graphics.Color.TRANSPARENT
+    }
     // v5.4.7: 状态栏已由 MainActivity 全局隐藏(AppStatusBar 自绘时间/电量),
     // 这里只控导航栏(小白条)——全屏隐藏 / 非全屏恢复, 状态栏不再动
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
         val controller = activity.window.insetsController
+        controller?.systemBarsBehavior =
+            android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         if (hide) {
             controller?.hide(android.view.WindowInsets.Type.navigationBars())
-            // v5.1.0: 滑动只瞬时呼出系统栏(自动收回)——此前未设, 手势呼出后
-            // 状态栏/小白条常驻不退, 即用户所见"全屏还在显示"
-            controller?.systemBarsBehavior =
-                android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         } else {
             controller?.show(android.view.WindowInsets.Type.navigationBars())
         }
@@ -2450,6 +2517,7 @@ private fun setSystemBarsHidden(activity: Activity?, hide: Boolean) {
         }
     }
 }
+
 
 /** 详情区莫奈取色背景（v5.4.7 苹果式有机律动版）:
  *  v5.4.6 旧版两色对角匀速互换——用户实测"律动太线性, 没有苹果的感觉"。

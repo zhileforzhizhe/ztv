@@ -44,6 +44,14 @@ sealed interface Route : NavKey {
     /** 搜索历史管理（搜索页/设置页入口：单条删除 + 全部清空，v5.0.3） */
     @Serializable
     data object SearchHistory : Route
+
+    /** 播放器设置（设置 → 播放 → 播放器设置：视频高度/长按快进/跳过片头片尾/粒子特效，v5.4.30） */
+    @Serializable
+    data object PlayerSettings : Route
+
+    /** 跳过片头片尾（播放器设置二级页：开关/预设/自定义时长，v5.4.30） */
+    @Serializable
+    data object SkipIntroOutro : Route
 }
 
 /**

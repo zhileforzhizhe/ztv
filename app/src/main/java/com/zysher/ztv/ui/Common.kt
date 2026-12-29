@@ -11,6 +11,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -21,7 +22,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -301,14 +301,12 @@ fun SectionRow(title: String, items: List<VideoItem>, onClick: (VideoItem) -> Un
     }
 }
 
-/** 「继续观看」横滑卡（奈飞式断点续播入口：海报 + 底部进度条 + 集数角标） */
+/** 「继续观看」卡（v5.4.30: 按屏幕宽度固定一屏可容纳的列数，不再横滑；更多去设置→播放历史） */
 @Composable
 fun ContinueWatchingRow(
     entries: List<com.zysher.ztv.history.WatchHistory.Entry>,
     onResume: (com.zysher.ztv.history.WatchHistory.Entry) -> Unit,
 ) {
-    // v5.4.2: 圆角矩形包裹（标题+横滑一体）——卡片滑动消失边界在矩形左右
-    // 边界而非屏幕边缘，与屏幕边界留距
     Column(Modifier.padding(horizontal = 12.dp)) {
         Box(Modifier.clip(RoundedCornerShape(20.dp))) {
             Column {
@@ -330,95 +328,104 @@ fun ContinueWatchingRow(
                         fontWeight = FontWeight.Bold,
                     )
                 }
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-            items(entries.size, key = { entries[it].vodId }) { i ->
-                val e = entries[i]
-                Column(
+                BoxWithConstraints(
                     Modifier
-                        .width(110.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable {
-                        com.zysher.ztv.ui.util.Haptics.tap()
-                        onResume(e)
-                    },
+                        .fillMaxWidth()
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
                 ) {
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(0.7f)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant),
+                    val spacing = 8.dp
+                    val minCardWidth = 96.dp
+                    val fitCount = (((maxWidth + spacing) / (minCardWidth + spacing)).toInt())
+                        .coerceIn(1, 6)
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(spacing),
                     ) {
-                        coil.compose.AsyncImage(
-                            model = e.pic,
-                            contentDescription = e.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                        // 集数角标（左上）
-                        Box(
-                            Modifier
-                                .align(Alignment.TopStart)
-                                .padding(5.dp)
-                                .clip(RoundedCornerShape(5.dp))
-                                .background(Color.Black.copy(alpha = 0.55f))
-                                .padding(horizontal = 5.dp, vertical = 2.dp),
-                        ) {
-                            Text(
-                                e.epName.ifBlank { "第${e.epIndex + 1}集" },
-                                color = Color.White,
-                                fontSize = 9.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        // 续播播放钮（中央）
-                        Box(
-                            Modifier
-                                .align(Alignment.Center)
-                                .size(30.dp)
-                                .clip(RoundedCornerShape(15.dp))
-                                .background(Color.Black.copy(alpha = 0.45f)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text("▶", color = Color.White, fontSize = 12.sp)
-                        }
-                        // 底部断点进度条
-                        if (e.durationMs > 0) {
-                            Box(
+                        entries.take(fitCount).forEach { e ->
+                            Column(
                                 Modifier
-                                    .align(Alignment.BottomStart)
-                                    .fillMaxWidth()
-                                    .height(3.dp)
-                                    .background(Color.Black.copy(alpha = 0.35f)),
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        com.zysher.ztv.ui.util.Haptics.tap()
+                                        onResume(e)
+                                    },
                             ) {
                                 Box(
                                     Modifier
-                                        .fillMaxWidth(
-                                            (e.positionMs.toFloat() / e.durationMs).coerceIn(0.03f, 1f),
+                                        .fillMaxWidth()
+                                        .aspectRatio(0.7f)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                                ) {
+                                    coil.compose.AsyncImage(
+                                        model = e.pic,
+                                        contentDescription = e.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                    // 集数角标（左上）
+                                    Box(
+                                        Modifier
+                                            .align(Alignment.TopStart)
+                                            .padding(5.dp)
+                                            .clip(RoundedCornerShape(5.dp))
+                                            .background(Color.Black.copy(alpha = 0.55f))
+                                            .padding(horizontal = 5.dp, vertical = 2.dp),
+                                    ) {
+                                        Text(
+                                            e.epName.ifBlank { "第${e.epIndex + 1}集" },
+                                            color = Color.White,
+                                            fontSize = 9.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                         )
-                                        .fillMaxSize()
-                                        .background(Color.White),
+                                    }
+                                    // 续播播放钮（中央）
+                                    Box(
+                                        Modifier
+                                            .align(Alignment.Center)
+                                            .size(30.dp)
+                                            .clip(RoundedCornerShape(15.dp))
+                                            .background(Color.Black.copy(alpha = 0.45f)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text("▶", color = Color.White, fontSize = 12.sp)
+                                    }
+                                    // 底部断点进度条
+                                    if (e.durationMs > 0) {
+                                        Box(
+                                            Modifier
+                                                .align(Alignment.BottomStart)
+                                                .fillMaxWidth()
+                                                .height(3.dp)
+                                                .background(Color.Black.copy(alpha = 0.35f)),
+                                        ) {
+                                            Box(
+                                                Modifier
+                                                    .fillMaxWidth(
+                                                        (e.positionMs.toFloat() / e.durationMs).coerceIn(0.03f, 1f),
+                                                    )
+                                                    .fillMaxSize()
+                                                    .background(Color.White),
+                                            )
+                                        }
+                                    }
+                                }
+                                Spacer(Modifier.height(5.dp))
+                                Text(
+                                    e.title,
+                                    color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onBackground,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 2.dp),
                                 )
                             }
                         }
                     }
-                    Spacer(Modifier.height(5.dp))
-                    Text(
-                        e.title,
-                        color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onBackground,
-                        style = MaterialTheme.typography.bodySmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 2.dp),
-                    )
                 }
             }
-        }
-        }
         }
     }
 }

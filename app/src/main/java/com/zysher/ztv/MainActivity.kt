@@ -378,6 +378,12 @@ private fun App(snapshot: ZtvPrefs.Snapshot, immersiveStatusHeightDp: Float = 30
                         entry<Route.SearchHistory>(swipeDismiss = swipeDismiss) {
                             SearchHistoryScreen(vm, onBack = { navigator.pop() })
                         }
+                        entry<Route.PlayerSettings>(swipeDismiss = swipeDismiss) {
+                            PlayerSettingsScreen(onBack = { navigator.pop() })
+                        }
+                        entry<Route.SkipIntroOutro>(swipeDismiss = swipeDismiss) {
+                            SkipIntroOutroScreen(onBack = { navigator.pop() })
+                        }
                     }
                 }
                 }

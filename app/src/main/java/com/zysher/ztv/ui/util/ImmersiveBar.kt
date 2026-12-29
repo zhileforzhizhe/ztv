@@ -4,6 +4,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -30,6 +31,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
@@ -65,7 +67,11 @@ object AppStatusBarState {
  * 背景透明——衬在页面顶部渐变模糊带/顶栏玻璃上。
  */
 @Composable
-fun AppStatusBar(modifier: Modifier = Modifier) {
+fun AppStatusBar(
+    modifier: Modifier = Modifier,
+    centered: Boolean = false,
+    height: Dp? = null,
+) {
     val context = LocalContext.current
     val statusH = LocalImmersiveStatusHeight.current
     val fg = MaterialTheme.colorScheme.onBackground
@@ -96,10 +102,43 @@ fun AppStatusBar(modifier: Modifier = Modifier) {
         }
     }
 
-    Row(
+    if (centered) {
+        // v5.4.30: 全屏播放器底部播放条正下方居中——时间与电量挨在一起
+        Row(
+            modifier
+                .fillMaxWidth()
+                .height(height ?: 22.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            Text(
+                timeText,
+                color = fg,
+                fontSize = 12.sp,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+            )
+            Spacer(Modifier.width(8.dp))
+            if (charging) {
+                Text("⚡", color = fg, fontSize = 11.sp)
+                Spacer(Modifier.width(2.dp))
+            }
+            Text(
+                "$batteryPct%",
+                color = fg,
+                fontSize = 12.sp,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+            )
+            Spacer(Modifier.width(4.dp))
+            BatteryGlyph(
+                level = batteryPct,
+                tint = fg,
+                modifier = Modifier.size(width = 20.dp, height = 10.dp),
+            )
+        }
+    } else Row(
         modifier
             .fillMaxWidth()
-            .height(statusH),
+            .height(height ?: statusH),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // 时间（左，iOS 同位）

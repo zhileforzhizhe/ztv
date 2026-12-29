@@ -44,6 +44,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val autoTries: Int = 0,
         /** v5.4.25: 本次进入播放后是否已经成功起播过——起播后(正在看)任何失败都不自动换线，改问用户 */
         val everPlayed: Boolean = false,
+        /** v5.4.30: 换源/重新加载时携带的待恢复播放进度（毫秒），新源就绪后 seek 到此位置 */
+        val resumePosMs: Long = 0L,
     )
 
     private val _session = MutableStateFlow<Session?>(null)
@@ -356,14 +358,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun startSessionFromDetail(sourceIndex: Int, epIndex: Int, userPicked: Boolean = false) {
+    private fun startSessionFromDetail(
+        sourceIndex: Int,
+        epIndex: Int,
+        userPicked: Boolean = false,
+        resumePosMs: Long = 0L,
+    ) {
         _interruptPrompt.value = null
         val d = _detail.value.detail ?: return
         // 兜底: 历史记录的源/集可能越界（源站内容变化），越界时回退第 0 集
         val si = if (sourceIndex in d.sources.indices) sourceIndex else 0
         val src = d.sources.getOrNull(si) ?: return
         val ei = if (epIndex in src.episodes.indices) epIndex else 0
-        _session.value = Session(d.name, src, si, src.episodes, ei, PlayState.Resolving, userPicked)
+        _session.value = Session(
+            vodName = d.name,
+            source = src,
+            sourceIndex = si,
+            episodes = src.episodes,
+            index = ei,
+            state = PlayState.Resolving,
+            userPicked = userPicked,
+            resumePosMs = resumePosMs.coerceAtLeast(0L),
+        )
         resolveCurrent()
     }
 
@@ -372,14 +388,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      *    对不上时按原序号对齐, 不再一律跳回第 1 集;
      *  - 线路拟合关: 保持旧行为, 从第 0 集开始;
      *  - v5.1.0: 标记用户手动选定，失败时先询问不直接干预 */
-    fun switchSource(i: Int) {
+    fun switchSource(i: Int, resumePosMs: Long = 0L) {
         val cur = _session.value ?: return
         if (i == cur.sourceIndex) return
         val target = _detail.value.detail?.sources?.getOrNull(i) ?: return
-        val ep = if (ZtvPrefs.lineAlignFlow.value) {
+        val fitOn = ZtvPrefs.lineAlignFlow.value
+        val ep = if (fitOn) {
             EpisodeFit.fit(cur.episodes.getOrNull(cur.index), cur.index, target.episodes)
         } else 0
-        startSessionFromDetail(i, ep, userPicked = true)
+        // v5.4.30: 线路拟合同时拟合播放进度——换源后从当前看到的进度继续，而不是回到 0
+        startSessionFromDetail(
+            i, ep, userPicked = true,
+            resumePosMs = if (fitOn) resumePosMs else 0L,
+        )
     }
 
     // ---------- 播放 ----------
@@ -389,7 +410,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val d = _detail.value.detail ?: return
         val src = d.sources.getOrNull(sourceIndex) ?: return
         if (epIndex !in src.episodes.indices) return
-        _session.value = Session(d.name, src, sourceIndex, src.episodes, epIndex, PlayState.Resolving)
+        _session.value = Session(
+            d.name, src, sourceIndex, src.episodes, epIndex, PlayState.Resolving,
+            resumePosMs = 0L,
+        )
         resolveCurrent()
     }
 
@@ -398,7 +422,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val s = _session.value ?: return
         val ni = s.index + delta
         if (ni !in s.episodes.indices) return
-        _session.update { it?.copy(index = ni, state = PlayState.Resolving) }
+        _session.update { it?.copy(index = ni, state = PlayState.Resolving, resumePosMs = 0L) }
         resolveCurrent()
     }
 
@@ -407,7 +431,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _interruptPrompt.value = null
         val s = _session.value ?: return
         if (epIndex !in s.episodes.indices || epIndex == s.index) return
-        _session.update { it?.copy(index = epIndex, state = PlayState.Resolving) }
+        _session.update { it?.copy(index = epIndex, state = PlayState.Resolving, resumePosMs = 0L) }
         resolveCurrent()
     }
 
@@ -504,21 +528,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         promptInterrupt("加载超时")
     }
 
-    /** v5.4.25: 中断询问 → 重新加载当前线路当前集（不换源） */
-    fun retryFromPrompt() {
+    /** v5.4.25: 中断询问 → 重新加载当前线路当前集（不换源；v5.4.30 保持当前进度） */
+    fun retryFromPrompt(resumePosMs: Long = 0L) {
         _interruptPrompt.value = null
         _session.value ?: return
-        _session.update { it?.copy(state = PlayState.Resolving) }
+        _session.update {
+            it?.copy(state = PlayState.Resolving, resumePosMs = resumePosMs.coerceAtLeast(0L))
+        }
         resolveCurrent()
     }
 
-    /** v5.4.25: 中断询问 → 用户主动选择切换到下一条线路（保持当前集，线路拟合生效） */
-    fun switchFromPrompt() {
+    /** v5.4.25: 中断询问 → 用户主动选择切换到下一条线路（保持当前集与进度，线路拟合生效） */
+    fun switchFromPrompt(resumePosMs: Long = 0L) {
         _interruptPrompt.value = null
         val d = _detail.value.detail ?: return
         if (d.sources.size <= 1) return
         _session.update { it?.copy(autoTries = 0, userPicked = true) }
-        autoAdvanceSource()
+        autoAdvanceSource(resumePosMs)
     }
 
     /** v5.4.25: 忽略中断询问（保持当前画面/失败态，可稍后再点重试） */
@@ -526,8 +552,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _interruptPrompt.value = null
     }
 
-    /** 自动切下一条线路（保留当前集数；一轮全试完 → 失败态收场） */
-    private fun autoAdvanceSource() {
+    /** 自动切下一条线路（保留当前集数/进度；一轮全试完 → 失败态收场） */
+    private fun autoAdvanceSource(resumePosMs: Long = 0L) {
         val s = _session.value ?: return
         val d = _detail.value.detail ?: return
         if (s.autoTries + 1 >= d.sources.size) {
@@ -539,7 +565,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val next = (s.sourceIndex + 1) % d.sources.size
         val src = d.sources.getOrNull(next) ?: return
         // v5.4.24: 线路拟合开时按集名/集号对齐当前集(对不上再按原序号)，关时保持原行为
-        val ei = if (ZtvPrefs.lineAlignFlow.value) {
+        val fitOn = ZtvPrefs.lineAlignFlow.value
+        val ei = if (fitOn) {
             EpisodeFit.fit(s.episodes.getOrNull(s.index), s.index, src.episodes)
         } else if (s.index in src.episodes.indices) s.index else 0
         _switchNotice.value = com.zysher.ztv.data.SourceNames.display(
@@ -549,15 +576,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _session.value = s.copy(
             source = src, sourceIndex = next, episodes = src.episodes, index = ei,
             state = PlayState.Resolving, autoTries = s.autoTries + 1,
+            resumePosMs = if (fitOn) resumePosMs.coerceAtLeast(0L) else 0L,
         )
         resolveCurrent()
     }
 
     /** 用户在「线路无法播放」对话框确认切换：转自动模式继续找活线（直到能播） */
-    fun confirmSwitchSource() {
+    fun confirmSwitchSource(resumePosMs: Long = 0L) {
         _switchPrompt.value = null
         _session.update { it?.copy(userPicked = false) }
-        autoAdvanceSource()
+        autoAdvanceSource(resumePosMs)
     }
 
     /** 用户拒绝切换：保持当前线路，置失败态（重试/上下集按钮可用） */

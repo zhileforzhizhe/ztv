@@ -98,10 +98,11 @@ object ZtvPrefs {
     private val videoTopOffset = IntPref("videoTopOffset", 28)
     /** v5.4.27: 跳过开头/结尾（默认关；开启后片头/片尾出现跳过按钮） */
     private val skipIntroOutro = BoolPref("skipIntroOutro", false)
-    private val skipIntroSec = IntPref("skipIntroSec", 30)
-    private val skipOutroSec = IntPref("skipOutroSec", 30)
+    private val skipIntroSec = IntPref("skipIntroSec", 90)
+    private val skipOutroSec = IntPref("skipOutroSec", 150)
     /** v5.4.29: 长按屏幕快进的倍速（默认 2x，可在设置 1.5x-4x 调节） */
-    private val longPressBoostSpeed = FloatPref("longPressBoostSpeed", 2.0f)
+    // v5.4.30: 默认 3x；换新 key 覆盖旧版默认 2x 的已存值
+    private val longPressBoostSpeed = FloatPref("longPressBoostSpeedV2", 3.0f)
     /** v5.4.2: 全局震动反馈主开关（默认开；关 = 所有震感静音） */
     private val hapticsEnabled = BoolPref("hapticsEnabled", true)
     /** v5.4.9: 粒子特效总开关（播放条拖动粒子 + 进播放页过渡粒子，默认开） */
