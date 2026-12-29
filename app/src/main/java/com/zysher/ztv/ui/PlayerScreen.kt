@@ -74,6 +74,7 @@ import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Replay10
+import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.Fullscreen
@@ -850,6 +851,27 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
         }
     }
 
+    // v5.4.27: 跳过开头/结尾（设置可调时长 + 预设，持久化）
+    val skipOn by com.zysher.ztv.ZtvPrefs.skipIntroOutroFlow.collectAsState()
+    val skipIntroSec by com.zysher.ztv.ZtvPrefs.skipIntroSecFlow.collectAsState()
+    val skipOutroSec by com.zysher.ztv.ZtvPrefs.skipOutroSecFlow.collectAsState()
+    var skipIntroDismissed by remember { mutableStateOf(false) }
+    var skipOutroDismissed by remember { mutableStateOf(false) }
+    LaunchedEffect(readyUrl, s.index) {
+        skipIntroDismissed = false
+        skipOutroDismissed = false
+    }
+    val skipCurPosMs = if (cast.active) cast.posSec * 1000L else positionMs
+    val skipCurDurMs = if (cast.active) cast.durSec * 1000L else durationMs
+    val skipIntroEndMs = skipIntroSec * 1000L
+    val canSkipIntro = skipOn && !skipIntroDismissed && readyUrl != null && !ended &&
+        skipIntroSec > 0 && skipCurDurMs > skipIntroEndMs + 15_000L &&
+        skipCurPosMs < skipIntroEndMs - 800L
+    val canSkipOutro = skipOn && !skipOutroDismissed && readyUrl != null && !ended &&
+        skipOutroSec > 0 && skipCurDurMs > 30_000L && !canSkipIntro &&
+        skipCurPosMs >= skipCurDurMs - skipOutroSec * 1000L &&
+        skipCurPosMs < skipCurDurMs - 500L
+
     // v5.4.10: 进播放页过渡粒子改**全屏层**（根 Column 外包 Box，粒子铺满整屏，
     // 不只画面区）；设置「粒子特效」可关
     Box(Modifier.fillMaxSize()) {
@@ -1219,17 +1241,27 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                         .fillMaxWidth()
                         .background(
                             Brush.verticalGradient(
-                                listOf(Color.Black.copy(alpha = 0.55f), Color.Transparent),
+                                listOf(
+                                    Color.Black.copy(alpha = 0.58f),
+                                    Color.Black.copy(alpha = 0.30f),
+                                    Color.Transparent,
+                                ),
                             ),
                         ),
                 ) {
-                    PlayerTopBar(
-                        s, onBackOut, castActive = cast.active,
-                        onCast = { showCastSheet = true },
-                        onAudioFx = { showAudioFxSheet = true },
-                        // v5.4.7: 竖屏补自绘状态栏占位(全屏 0, 顶到屏边)
-                        topInset = if (fullscreen) 0.dp else statusH,
-                    )
+                    Column {
+                        PlayerTopBar(
+                            s, onBackOut, castActive = cast.active,
+                            onCast = { showCastSheet = true },
+                            onAudioFx = { showAudioFxSheet = true },
+                            // v5.4.7: 竖屏补自绘状态栏占位(全屏 0, 顶到屏边)
+                            topInset = if (fullscreen) 0.dp else statusH,
+                        )
+                        // v5.4.27: 全屏控制层出现时在顶栏正下方显示时间+电量
+                        if (fullscreen) {
+                            com.zysher.ztv.ui.util.AppStatusBar()
+                        }
+                    }
                 }
             }
 
@@ -1375,18 +1407,23 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                             style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
                         )
                         Spacer(Modifier.weight(1f))
-                        // v5.4.18: 全屏/非全屏统一图标钮组——
+                        // v5.4.27: 全屏按钮顺序按用户要求——
                         // 非全屏: 倍速/下载/复制/全屏(无选集, 音效在顶栏)
-                        // 全屏:   倍速/选集/下载/复制/全屏
+                        // 全屏:   选集/倍速/复制/下载/全屏
                         // (投屏中倍速由电视决定, 倍速钮隐藏)
+                        if (fullscreen) {
+                            PlayerIconBtn(Icons.Filled.PlaylistPlay, "选集") { showEpSheet = true }
+                        }
                         if (!cast.active) {
                             PlayerIconBtn(Icons.Filled.Speed, "倍速") { showSpeedSheet = true }
                         }
                         if (fullscreen) {
-                            PlayerIconBtn(Icons.Filled.PlaylistPlay, "选集") { showEpSheet = true }
+                            PlayerIconBtn(Icons.Filled.ContentCopy, "复制") { copyCurrent() }
+                            PlayerIconBtn(Icons.Filled.Download, "下载") { downloadCurrent() }
+                        } else {
+                            PlayerIconBtn(Icons.Filled.Download, "下载") { downloadCurrent() }
+                            PlayerIconBtn(Icons.Filled.ContentCopy, "复制") { copyCurrent() }
                         }
-                        PlayerIconBtn(Icons.Filled.Download, "下载") { downloadCurrent() }
-                        PlayerIconBtn(Icons.Filled.ContentCopy, "复制") { copyCurrent() }
                         PlayerIconBtn(
                             if (fullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
                             "全屏",
@@ -1394,6 +1431,58 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                             toggleFullscreen()
                         }
                         } // Row
+                }
+            }
+
+            // v5.4.27: 跳过开头 / 跳过结尾 悬浮按钮（片头/片尾区间显示）
+            if (canSkipIntro || canSkipOutro) {
+                Row(
+                    Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(
+                            end = 12.dp,
+                            bottom = if (controllerVisible) 96.dp else 18.dp,
+                        )
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.Black.copy(alpha = 0.58f))
+                        .clickable {
+                            com.zysher.ztv.ui.util.Haptics.tap()
+                            if (canSkipIntro) {
+                                skipIntroDismissed = true
+                                if (cast.active) {
+                                    com.zysher.ztv.dlna.DlnaCast.seek(skipIntroSec.toLong())
+                                } else {
+                                    barPendingSeek = skipIntroEndMs
+                                    player.seekTo(skipIntroEndMs)
+                                }
+                            } else {
+                                skipOutroDismissed = true
+                                if (s.index < s.episodes.size - 1) {
+                                    vm.playAdjacent(1)
+                                } else if (cast.active) {
+                                    com.zysher.ztv.dlna.DlnaCast.seek((skipCurDurMs / 1000L).toInt())
+                                } else {
+                                    barPendingSeek = skipCurDurMs
+                                    player.seekTo(skipCurDurMs)
+                                }
+                            }
+                        }
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        if (canSkipIntro) "跳过开头" else "跳过结尾",
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Icon(
+                        Icons.Filled.SkipNext,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.9f),
+                        modifier = Modifier.size(15.dp),
+                    )
                 }
             }
 

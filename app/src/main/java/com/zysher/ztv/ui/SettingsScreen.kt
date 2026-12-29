@@ -117,6 +117,8 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
     val flowSpeed by ZtvPrefs.monetFlowSpeedFlow.collectAsState()
     var showThreadDialog by remember { mutableStateOf(false) }
     var threadInput by remember { mutableStateOf("16") }
+    var showSkipIntroDialog by remember { mutableStateOf(false) }
+    var showSkipOutroDialog by remember { mutableStateOf(false) }
     // v5.0.2 手动选线路: 读当前活线(容灾切换后可能与手动选择不同, 如实展示)
     var showLineDialog by remember { mutableStateOf(false) }
     var lineSel by remember { mutableStateOf(com.zysher.ztv.net.Protocol.currentLine()) }
@@ -266,6 +268,91 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
                             )
                         },
                     )
+                    // v5.4.27: 跳过开头/结尾（可调时长 + 预设，持久化）
+                    val skipOn by ZtvPrefs.skipIntroOutroFlow.collectAsState()
+                    val skipIntroSec by ZtvPrefs.skipIntroSecFlow.collectAsState()
+                    val skipOutroSec by ZtvPrefs.skipOutroSecFlow.collectAsState()
+                    SwitchPreference(
+                        title = "跳过开头和结尾",
+                        summary = "播放时在片头/片尾显示「跳过」按钮：跳过开头直接到片头结束处，跳过结尾切下一集",
+                        checked = skipOn,
+                        onCheckedChange = {
+                            com.zysher.ztv.ui.util.Haptics.tick()
+                            ZtvPrefs.setSkipIntroOutro(it)
+                        },
+                    )
+                    val skipPreset = when {
+                        !skipOn -> "off"
+                        skipIntroSec == 15 && skipOutroSec == 15 -> "short"
+                        skipIntroSec == 30 && skipOutroSec == 30 -> "standard"
+                        skipIntroSec == 60 && skipOutroSec == 45 -> "long"
+                        else -> "custom"
+                    }
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .padding(top = 2.dp, bottom = 8.dp),
+                    ) {
+                        Text(
+                            "时长预设",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            if (skipPreset == "custom") "当前为自定义时长 · 可在下方单独修改"
+                            else "选一套常用片头/片尾时长，也可在下方自定义",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onBackgroundVariant,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(
+                                Triple("off", "关闭", 0 to 0),
+                                Triple("short", "短", 15 to 15),
+                                Triple("standard", "标准", 30 to 30),
+                                Triple("long", "长", 60 to 45),
+                            ).forEach { (id, label, values) ->
+                                FilterChip(
+                                    selected = skipPreset == id,
+                                    onClick = {
+                                        com.zysher.ztv.ui.util.Haptics.tap()
+                                        if (values.first == 0) {
+                                            ZtvPrefs.setSkipIntroOutro(false)
+                                        } else {
+                                            ZtvPrefs.setSkipIntroOutro(true)
+                                            ZtvPrefs.setSkipIntroSec(values.first)
+                                            ZtvPrefs.setSkipOutroSec(values.second)
+                                        }
+                                    },
+                                    label = { Text(label) },
+                                    colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
+                                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                                    ),
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+                    }
+                    ArrowPreference(
+                        title = "片头时长",
+                        summary = "跳过开头跳到第 ${skipIntroSec} 秒 · 点击修改（1-300）",
+                        onClick = {
+                            com.zysher.ztv.ui.util.Haptics.tap()
+                            showSkipIntroDialog = true
+                        },
+                    )
+                    ArrowPreference(
+                        title = "片尾时长",
+                        summary = "剩余 ${skipOutroSec} 秒时显示跳过结尾 · 点击修改（1-300）",
+                        onClick = {
+                            com.zysher.ztv.ui.util.Haptics.tap()
+                            showSkipOutroDialog = true
+                        },
+                    )
                     // v5.4.9: 粒子特效总开关（播放条拖动粒子 + 进播放页过渡粒子）
                     val particleFxOn by ZtvPrefs.particleFxFlow.collectAsState()
                     SwitchPreference(
@@ -397,6 +484,32 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
         }
     }
 
+    // v5.4.27: 片头/片尾时长输入（1-300 秒）
+    if (showSkipIntroDialog) {
+        SkipSecondsDialog(
+            title = "片头时长",
+            initial = ZtvPrefs.skipIntroSecFlow.value,
+            onConfirm = {
+                ZtvPrefs.setSkipIntroSec(it)
+                ZtvPrefs.setSkipIntroOutro(true)
+                showSkipIntroDialog = false
+            },
+            onDismiss = { showSkipIntroDialog = false },
+        )
+    }
+    if (showSkipOutroDialog) {
+        SkipSecondsDialog(
+            title = "片尾时长",
+            initial = ZtvPrefs.skipOutroSecFlow.value,
+            onConfirm = {
+                ZtvPrefs.setSkipOutroSec(it)
+                ZtvPrefs.setSkipIntroOutro(true)
+                showSkipOutroDialog = false
+            },
+            onDismiss = { showSkipOutroDialog = false },
+        )
+    }
+
     // 下载线程数键盘输入对话框（正则校验 1-64）
     if (showThreadDialog) {
         val valid = Regex("^[1-9][0-9]{0,1}$").matches(threadInput.trim()) &&
@@ -499,4 +612,67 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
             confirmButton = {},
         )
     }
+}
+
+/** v5.4.27: 跳过时长输入对话框（1-300 秒） */
+@Composable
+private fun SkipSecondsDialog(
+    title: String,
+    initial: Int,
+    onConfirm: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var input by remember { mutableStateOf(initial.toString()) }
+    val valid = Regex("^[1-9][0-9]{0,2}$").matches(input.trim()) &&
+        input.trim().toInt() in 1..300
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title, style = MaterialTheme.typography.titleMedium) },
+        text = {
+            Column {
+                Text(
+                    "单位：秒（1-300）。修改后立即生效并自动开启跳过开关。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(12.dp))
+                androidx.compose.material3.OutlinedTextField(
+                    value = input,
+                    onValueChange = { v ->
+                        if (Regex("^[0-9]{0,3}$").matches(v)) input = v
+                    },
+                    singleLine = true,
+                    isError = input.isNotBlank() && !valid,
+                    supportingText = {
+                        if (input.isNotBlank() && !valid) {
+                            Text("请输入 1-300 之间的整数", color = MaterialTheme.colorScheme.error)
+                        }
+                    },
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
+                    ),
+                )
+            }
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(
+                onClick = {
+                    val n = input.trim().toIntOrNull() ?: return@TextButton
+                    if (n in 1..300) {
+                        com.zysher.ztv.ui.util.Haptics.tick()
+                        onConfirm(n)
+                    }
+                },
+                enabled = valid,
+            ) { Text("确定") }
+        },
+        dismissButton = {
+            androidx.compose.material3.TextButton(onClick = {
+                com.zysher.ztv.ui.util.Haptics.tick()
+                onDismiss()
+            }) {
+                Text("取消")
+            }
+        },
+    )
 }
