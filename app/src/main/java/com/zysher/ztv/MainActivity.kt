@@ -52,7 +52,9 @@ import com.zysher.ztv.ui.ColorPaletteScreen
 import com.zysher.ztv.ui.DownloadsScreen
 import com.zysher.ztv.ui.HistoryScreen
 import com.zysher.ztv.ui.PlayerScreen
+import com.zysher.ztv.ui.PlayerSettingsScreen
 import com.zysher.ztv.ui.SearchHistoryScreen
+import com.zysher.ztv.ui.SkipIntroOutroScreen
 import com.zysher.ztv.ui.SplashScreen
 import com.zysher.ztv.ui.fx.LocalWaveTransition
 import com.zysher.ztv.ui.fx.WaveTransitionController
