@@ -92,6 +92,8 @@ object ZtvPrefs {
     private val autoSwitchSource = BoolPref("autoSwitchSource", true)
     /** v5.2.0: 线路名中文化（TX→腾讯/QY→爱奇艺，识别不出保留原名；默认开，设置可关） */
     private val sourceNames = BoolPref("sourceNames", true)
+    /** v5.4.24: 线路拟合（切换线路时对齐当前观看集数，不跳回第 1 集；默认开） */
+    private val lineAlign = BoolPref("lineAlign", true)
     /** v5.4.2: 全局震动反馈主开关（默认开；关 = 所有震感静音） */
     private val hapticsEnabled = BoolPref("hapticsEnabled", true)
     /** v5.4.9: 粒子特效总开关（播放条拖动粒子 + 进播放页过渡粒子，默认开） */
@@ -141,6 +143,7 @@ object ZtvPrefs {
     val monetBgFlow: StateFlow<Boolean> get() = monetBg.flow
     val autoSwitchSourceFlow: StateFlow<Boolean> get() = autoSwitchSource.flow
     val sourceNamesFlow: StateFlow<Boolean> get() = sourceNames.flow
+    val lineAlignFlow: StateFlow<Boolean> get() = lineAlign.flow
     val hapticsEnabledFlow: StateFlow<Boolean> get() = hapticsEnabled.flow
     val particleFxFlow: StateFlow<Boolean> get() = particleFx.flow
     val downloadThreadsFlow: StateFlow<Int> get() = downloadThreads.flow
@@ -195,6 +198,7 @@ object ZtvPrefs {
         // v5.4.17 修复: 这批之前漏 load——冷启动永远读默认值, 开关关了重启
         // 也失效(用户实测"震动开关关了遮罩还震"的根因); 音效参数同理丢配置
         sourceNames.load()
+        lineAlign.load()
         hapticsEnabled.load()
         particleFx.load()
         fxSurroundStrength.load()
@@ -247,6 +251,7 @@ object ZtvPrefs {
     fun setMonetBg(v: Boolean) = monetBg.set(v)
     fun setAutoSwitchSource(v: Boolean) = autoSwitchSource.set(v)
     fun setSourceNames(v: Boolean) = sourceNames.set(v)
+    fun setLineAlign(v: Boolean) = lineAlign.set(v)
     fun setHapticsEnabled(v: Boolean) = hapticsEnabled.set(v)
     fun setParticleFx(v: Boolean) = particleFx.set(v)
     fun setDownloadThreads(v: Int) = downloadThreads.set(v.coerceIn(1, 64))

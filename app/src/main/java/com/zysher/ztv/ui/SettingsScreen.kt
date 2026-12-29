@@ -219,6 +219,17 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
                             ZtvPrefs.setSourceNames(it)
                         },
                     )
+                    // v5.4.24: 线路拟合（切换线路保持当前观看集数）
+                    val lineAlign by ZtvPrefs.lineAlignFlow.collectAsState()
+                    SwitchPreference(
+                        title = "线路拟合",
+                        summary = "切换线路时按集名/集号对齐当前观看的集数，不跳回第 1 集；关闭后切线路从第 1 集播放",
+                        checked = lineAlign,
+                        onCheckedChange = {
+                            com.zysher.ztv.ui.util.Haptics.tick()
+                            ZtvPrefs.setLineAlign(it)
+                        },
+                    )
                     // v5.4.9: 粒子特效总开关（播放条拖动粒子 + 进播放页过渡粒子）
                     val particleFxOn by ZtvPrefs.particleFxFlow.collectAsState()
                     SwitchPreference(

@@ -5,6 +5,7 @@ import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.zysher.ztv.data.Episode
+import com.zysher.ztv.data.EpisodeFit
 import com.zysher.ztv.data.NavItem
 import com.zysher.ztv.data.PlaySource
 import com.zysher.ztv.data.Repository
@@ -358,11 +359,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         resolveCurrent()
     }
 
-    /** 播放器内切换线路 (保持第 0 集; v5.1.0: 标记用户手动选定，失败时先询问不直接干预) */
+    /** 播放器内切换线路:
+     *  - v5.4.24 线路拟合开: 保持当前观看集数——按集名/集号对到新线路的同一集,
+     *    对不上时按原序号对齐, 不再一律跳回第 1 集;
+     *  - 线路拟合关: 保持旧行为, 从第 0 集开始;
+     *  - v5.1.0: 标记用户手动选定，失败时先询问不直接干预 */
     fun switchSource(i: Int) {
         val cur = _session.value ?: return
         if (i == cur.sourceIndex) return
-        startSessionFromDetail(i, 0, userPicked = true)
+        val target = _detail.value.detail?.sources?.getOrNull(i) ?: return
+        val ep = if (ZtvPrefs.lineAlignFlow.value) {
+            EpisodeFit.fit(cur.episodes.getOrNull(cur.index), cur.index, target.episodes)
+        } else 0
+        startSessionFromDetail(i, ep, userPicked = true)
     }
 
     // ---------- 播放 ----------
@@ -468,7 +477,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         val next = (s.sourceIndex + 1) % d.sources.size
         val src = d.sources.getOrNull(next) ?: return
-        val ei = if (s.index in src.episodes.indices) s.index else 0
+        // v5.4.24: 线路拟合开时按集名/集号对齐当前集(对不上再按原序号)，关时保持原行为
+        val ei = if (ZtvPrefs.lineAlignFlow.value) {
+            EpisodeFit.fit(s.episodes.getOrNull(s.index), s.index, src.episodes)
+        } else if (s.index in src.episodes.indices) s.index else 0
         _switchNotice.value = com.zysher.ztv.data.SourceNames.display(
             src.name, src.code, next,
             com.zysher.ztv.ZtvPrefs.sourceNamesFlow.value,

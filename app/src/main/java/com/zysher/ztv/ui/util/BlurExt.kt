@@ -50,11 +50,30 @@ fun BlurredBar(
     tint: Color? = null,
     content: @Composable () -> Unit,
 ) {
-    // v5.4.5: 顶栏**完全透明**——去掉 textureBlur 模糊 + surface 雾化 + tint
-    // 着色三层，背景（渐变）直接透过，顶栏只剩文字浮在背景上。
-    // (用户实测反馈: 模糊+雾化层让顶栏颜色总比背景深一截, 干脆全透)
-    // backdrop/tint 参数保留只是兼容既有调用点签名, 不再使用。
-    content()
+    // v5.4.24: 恢复玻璃模糊。v5.4.5 全透明改动原本只针对顶栏，但 BlurredBar
+    // 是顶/底栏共用工具被一起掏空 → 关掉悬浮底栏后，非悬浮底栏在模糊开关
+    // 开着时变成全透明(隔着内容看不清)，关模糊反而变不透明纯色。
+    // 现在仅 BottomBar 调用：有 backdrop(模糊开且设备支持) → textureBlur
+    // 液态玻璃底；无 backdrop → content 自己画不透明 surface。
+    if (backdrop == null || !blurActive) {
+        content()
+        return
+    }
+    val surface = MiuixTheme.colorScheme.surface
+    Box(
+        Modifier.fillMaxWidth().textureBlur(
+            backdrop = backdrop,
+            shape = RectangleShape,
+            blurRadius = 24f,
+            colors = BlurColors(
+                blendColors = listOf(
+                    BlendColorEntry(color = surface.copy(alpha = 0.58f)),
+                ),
+            ),
+        ),
+    ) {
+        content()
+    }
 }
 
 /**
