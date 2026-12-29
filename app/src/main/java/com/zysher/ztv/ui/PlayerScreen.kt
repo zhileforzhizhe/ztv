@@ -164,7 +164,7 @@ private val PlayerPink = Color(0xFFFB7299)
 /**
  * 全屏播放器 — 自绘控制层:
  * - 自绘控制器: 上下渐变遮罩 + 时间/缓冲进度条(拖动加粗+时间气泡) + 选集/倍速/全屏
- * - 手势: 单击显隐控制层 / 双击播放暂停 / 横滑快进(预览) / 长按 2x 倍速 / 双指缩放
+ * - 手势: 单击显隐控制层 / 双击播放暂停 / 横滑快进(预览) / 长按倍速快进 / 双指缩放
  *   (左右分区双击快进快退、边缘竖滑亮度音量已按需求移除)
  * - 自动隐藏 4s / 播完自动下一集 / 横屏返回先退全屏
  * - 竖屏: 16:9 画面 + 线路切换 + 选集面板; 横屏: 全屏 + 选集底部弹层
@@ -272,7 +272,7 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
     var showSpeedSheet by remember { mutableStateOf(false) }
     var showEpSheet by remember { mutableStateOf(false) }
     var showAudioFxSheet by remember { mutableStateOf(false) } // v5.3.0: 播放器内音效弹层
-    var speedBoost by remember { mutableStateOf(false) } // 长按 2x 倍速畅看中
+    var speedBoost by remember { mutableStateOf(false) } // 长按倍速快进畅看中
     var infoExpanded by remember { mutableStateOf(false) } // 简介展开
     val epListLayout by com.zysher.ztv.ZtvPrefs.epListLayoutFlow.collectAsState() // 选集布局: 方格/列表
     val flowSpeed by com.zysher.ztv.ZtvPrefs.monetFlowSpeedFlow.collectAsState() // 详情莫奈背景飘动速度: 0低/1中/2高(默认中, 常开)
@@ -675,6 +675,7 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
     val videoTopOffset by com.zysher.ztv.ZtvPrefs.videoTopOffsetFlow.collectAsState()
 
     // 倍速
+    val boostSpeed by com.zysher.ztv.ZtvPrefs.longPressBoostSpeedFlow.collectAsState()
     LaunchedEffect(speed) { player.setPlaybackSpeed(speed) }
 
     // 解析成功 → 装载媒体 (换集/换源/重试都会触发)
@@ -1010,14 +1011,14 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                                     return true
                                 }
 
-                                // 长按 2x 倍速畅看 (v5.4.28: 3x→2x 防部分机型解码冻帧) + 触觉反馈
+                                // 长按倍速快进畅看 (v5.4.28: 3x→2x 防部分机型解码冻帧) + 触觉反馈
                                 // v5.4.17: 统一走 Haptics(受「震动反馈」开关管控,
                                 // 之前直调 performHapticFeedback 绕过开关)
                                 override fun onLongPress(e: android.view.MotionEvent) {
                                     com.zysher.ztv.ui.util.Haptics.tap()
                                     if (!speedBoost) {
                                         speedBoost = true
-                                        player.setPlaybackSpeed(2f)
+                                        player.setPlaybackSpeed(boostSpeed)
                                     }
                                 }
 
@@ -1155,7 +1156,7 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                                         if (speedBoost) {
                                             speedBoost = false
                                             player.setPlaybackSpeed(speed)
-                                            // v5.4.28: 3x→1x 立即做一次原地刷新, 防解码器停在丢帧状态
+                                            // v5.4.28: 松手恢复原速后立即做一次原地刷新, 防解码器停在丢帧状态
                                             if (!isHorizontalSeek) {
                                                 pendingFrameDeadline.set(
                                                     android.os.SystemClock.elapsedRealtime() + 4000L,
@@ -1217,7 +1218,7 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                 }
             }
 
-            // 长按 2x 倍速畅看提示（v5.4.28: 3x→2x 防部分机型解码冻帧）
+            // 长按倍速快进畅看提示（v5.4.28: 3x→2x 防部分机型解码冻帧）
             if (speedBoost) {
                 Box(
                     Modifier
@@ -1226,7 +1227,11 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                         .background(Color.Black.copy(alpha = 0.55f))
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                 ) {
-                    Text("2.0x 倍速快进中", color = Color.White, fontSize = 13.sp)
+                    Text(
+                        "${"%.1f".format(boostSpeed)}x 倍速快进中",
+                        color = Color.White,
+                        fontSize = 13.sp,
+                    )
                 }
             }
 

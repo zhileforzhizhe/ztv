@@ -353,6 +353,50 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
                             showSkipOutroDialog = true
                         },
                     )
+                    // v5.4.29: 长按快进倍速（默认 2x，可调 1.5x-4x）
+                    val boostSpeed by ZtvPrefs.longPressBoostSpeedFlow.collectAsState()
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .padding(top = 14.dp, bottom = 6.dp),
+                    ) {
+                        Text(
+                            "长按快进倍数",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            "长按画面时的倍速快进倍数（默认 2x）；倍速过高部分机型可能卡顿",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onBackgroundVariant,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(1.5f, 2f, 3f, 4f).forEach { opt ->
+                                FilterChip(
+                                    selected = kotlin.math.abs(boostSpeed - opt) < 0.01f,
+                                    onClick = {
+                                        com.zysher.ztv.ui.util.Haptics.tap()
+                                        ZtvPrefs.setLongPressBoostSpeed(opt)
+                                    },
+                                    label = {
+                                        Text(
+                                            if (opt % 1f == 0f) "${opt.toInt()}x"
+                                            else "${opt}x",
+                                        )
+                                    },
+                                    colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
+                                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                                    ),
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+                    }
                     // v5.4.9: 粒子特效总开关（播放条拖动粒子 + 进播放页过渡粒子）
                     val particleFxOn by ZtvPrefs.particleFxFlow.collectAsState()
                     SwitchPreference(

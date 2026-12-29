@@ -100,6 +100,8 @@ object ZtvPrefs {
     private val skipIntroOutro = BoolPref("skipIntroOutro", false)
     private val skipIntroSec = IntPref("skipIntroSec", 30)
     private val skipOutroSec = IntPref("skipOutroSec", 30)
+    /** v5.4.29: 长按屏幕快进的倍速（默认 2x，可在设置 1.5x-4x 调节） */
+    private val longPressBoostSpeed = FloatPref("longPressBoostSpeed", 2.0f)
     /** v5.4.2: 全局震动反馈主开关（默认开；关 = 所有震感静音） */
     private val hapticsEnabled = BoolPref("hapticsEnabled", true)
     /** v5.4.9: 粒子特效总开关（播放条拖动粒子 + 进播放页过渡粒子，默认开） */
@@ -154,6 +156,7 @@ object ZtvPrefs {
     val skipIntroOutroFlow: StateFlow<Boolean> get() = skipIntroOutro.flow
     val skipIntroSecFlow: StateFlow<Int> get() = skipIntroSec.flow
     val skipOutroSecFlow: StateFlow<Int> get() = skipOutroSec.flow
+    val longPressBoostSpeedFlow: StateFlow<Float> get() = longPressBoostSpeed.flow
     val hapticsEnabledFlow: StateFlow<Boolean> get() = hapticsEnabled.flow
     val particleFxFlow: StateFlow<Boolean> get() = particleFx.flow
     val downloadThreadsFlow: StateFlow<Int> get() = downloadThreads.flow
@@ -213,6 +216,7 @@ object ZtvPrefs {
         skipIntroOutro.load()
         skipIntroSec.load()
         skipOutroSec.load()
+        longPressBoostSpeed.load()
         hapticsEnabled.load()
         particleFx.load()
         fxSurroundStrength.load()
@@ -270,6 +274,7 @@ object ZtvPrefs {
     fun setSkipIntroOutro(v: Boolean) = skipIntroOutro.set(v)
     fun setSkipIntroSec(v: Int) = skipIntroSec.set(v.coerceIn(1, 300))
     fun setSkipOutroSec(v: Int) = skipOutroSec.set(v.coerceIn(1, 300))
+    fun setLongPressBoostSpeed(v: Float) = longPressBoostSpeed.set(v.coerceIn(1.5f, 4f))
     fun setHapticsEnabled(v: Boolean) = hapticsEnabled.set(v)
     fun setParticleFx(v: Boolean) = particleFx.set(v)
     fun setDownloadThreads(v: Int) = downloadThreads.set(v.coerceIn(1, 64))
