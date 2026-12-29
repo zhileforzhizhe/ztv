@@ -139,6 +139,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import com.zysher.ztv.AppViewModel
@@ -163,7 +164,7 @@ private val PlayerPink = Color(0xFFFB7299)
 /**
  * 全屏播放器 — 自绘控制层:
  * - 自绘控制器: 上下渐变遮罩 + 时间/缓冲进度条(拖动加粗+时间气泡) + 选集/倍速/全屏
- * - 手势: 单击显隐控制层 / 双击播放暂停 / 横滑快进(预览) / 长按 3x 倍速 / 双指缩放
+ * - 手势: 单击显隐控制层 / 双击播放暂停 / 横滑快进(预览) / 长按 2x 倍速 / 双指缩放
  *   (左右分区双击快进快退、边缘竖滑亮度音量已按需求移除)
  * - 自动隐藏 4s / 播完自动下一集 / 横屏返回先退全屏
  * - 竖屏: 16:9 画面 + 线路切换 + 选集面板; 横屏: 全屏 + 选集底部弹层
@@ -219,6 +220,10 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
             )
             .build()
     }
+
+    // v5.4.28: 画面冻结自救——seek 后等待首帧渲染的截止时间戳(0=无需等待) + PlayerView 引用
+    val playerViewRef = remember { java.util.concurrent.atomic.AtomicReference<PlayerView?>(null) }
+    val pendingFrameDeadline = remember { java.util.concurrent.atomic.AtomicLong(0L) }
 
     // ---- 播放器状态 ----
     var isPlaying by remember { mutableStateOf(false) }
@@ -336,9 +341,21 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                 }
             }
         }
+        // v5.4.28: 解码器/画面 reset 后首帧渲染成功回调——解除冻结预警
+        val analyticsListener = object : AnalyticsListener {
+            override fun onRenderedFirstFrame(
+                eventTime: AnalyticsListener.EventTime,
+                output: Any?,
+                renderTimeMs: Long,
+            ) {
+                pendingFrameDeadline.set(0L)
+            }
+        }
         player.addListener(listener)
+        player.addAnalyticsListener(analyticsListener)
         com.zysher.ztv.ui.util.PlayerGlobal.playerRef.value = player
         onDispose {
+            player.removeAnalyticsListener(analyticsListener)
             player.removeListener(listener)
             if (com.zysher.ztv.ui.util.PlayerGlobal.playerRef.value === player) {
                 com.zysher.ztv.ui.util.PlayerGlobal.playerRef.value = null
@@ -445,6 +462,9 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                 if (h.positionMs > 10_000 &&
                     (durationMs <= 0 || h.positionMs < durationMs - 15_000)
                 ) {
+                    pendingFrameDeadline.set(
+                        android.os.SystemClock.elapsedRealtime() + 4000L,
+                    )
                     player.seekTo(h.positionMs)
                 }
             }
@@ -479,6 +499,7 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
         positionMs = 0
         durationMs = 0
     }
+
 
     // 声道偏好: 自动不限 / 立体声≤2 / 单声道≤1 (media3 选轨参数)
     val audioChannelMode by com.zysher.ztv.ZtvPrefs.audioChannelModeFlow.collectAsState()
@@ -821,6 +842,16 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
 
     // 投屏中换集 → 电视跟随换集(从头播); 首次投屏/未投屏不触发
     val readyUrl = (s.state as? AppViewModel.PlayState.Ready)?.url
+    // v5.4.28: 换源/换集后清除旧的等待首帧预警
+    LaunchedEffect(readyUrl) {
+        pendingFrameDeadline.set(0L)
+    }
+    LaunchedEffect(isPlaying) {
+        if (isPlaying && pendingFrameDeadline.get() != 0L) {
+            // 暂停中 seek 后恢复播放: 从恢复时刻重新计时, 避免一恢复就误判
+            pendingFrameDeadline.set(android.os.SystemClock.elapsedRealtime() + 4000L)
+        }
+    }
     LaunchedEffect(readyUrl) {
         if (readyUrl == null) return@LaunchedEffect
         val prev = lastCastUrl
@@ -829,6 +860,43 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                 readyUrl,
                 "${s.vodName} ${s.episodes.getOrNull(s.index)?.name ?: ""}".trim(),
             )
+        }
+    }
+
+    // v5.4.28: 画面冻结看门狗——每次 seek/刷新后等待 ExoPlayer 的「首帧已渲染」回调;
+    // 超时(4s)仍在播放但没有首帧 = 声音在放画面冻住, 自动原地 seek 刷新;
+    // 连续两次仍无效则重新挂载画面输出, 逼解码器/渲染器重建。
+    LaunchedEffect(player, readyUrl) {
+        var healCount = 0
+        var lastHealAt = 0L
+        while (true) {
+            delay(1000)
+            val deadline = pendingFrameDeadline.get()
+            if (deadline <= 0L) {
+                healCount = 0
+                continue
+            }
+            if (!isPlaying || isBuffering || scrubbing || barScrubbing ||
+                ended || readyUrl == null
+            ) continue
+            if (player.videoFormat == null) continue
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (now > deadline && now - lastHealAt > 4500L) {
+                lastHealAt = now
+                healCount++
+                val pos = player.currentPosition.coerceAtLeast(0L)
+                player.seekTo(pos)
+                pendingFrameDeadline.set(now + 4500L)
+                if (healCount >= 2) {
+                    // 二级自救：重新挂载画面输出，逼解码器重建
+                    playerViewRef.get()?.videoSurfaceView?.let { sv ->
+                        runCatching {
+                            player.clearVideoSurfaceView(sv)
+                            player.setVideoSurfaceView(sv)
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -905,6 +973,7 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
             AndroidView(
                 factory = { ctx ->
                     PlayerView(ctx).apply {
+                        playerViewRef.set(this)
                         layoutParams = ViewGroup.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT,
                             ViewGroup.LayoutParams.MATCH_PARENT,
@@ -941,14 +1010,14 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                                     return true
                                 }
 
-                                // 长按 3x 倍速畅看 (v5.1.0: 2x→3x) + 触觉反馈
+                                // 长按 2x 倍速畅看 (v5.4.28: 3x→2x 防部分机型解码冻帧) + 触觉反馈
                                 // v5.4.17: 统一走 Haptics(受「震动反馈」开关管控,
                                 // 之前直调 performHapticFeedback 绕过开关)
                                 override fun onLongPress(e: android.view.MotionEvent) {
                                     com.zysher.ztv.ui.util.Haptics.tap()
                                     if (!speedBoost) {
                                         speedBoost = true
-                                        player.setPlaybackSpeed(3f)
+                                        player.setPlaybackSpeed(2f)
                                     }
                                 }
 
@@ -1077,12 +1146,22 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                                         if (isHorizontalSeek) {
                                             // v5.4.6: 松手快进成功震感
                                             com.zysher.ztv.ui.util.Haptics.tap()
+                                            pendingFrameDeadline.set(
+                                                android.os.SystemClock.elapsedRealtime() + 4000L,
+                                            )
                                             player.seekTo(scrubPos)
                                         }
                                         // 松手恢复原速 (SpeedController.stopOverride 同款)
                                         if (speedBoost) {
                                             speedBoost = false
                                             player.setPlaybackSpeed(speed)
+                                            // v5.4.28: 3x→1x 立即做一次原地刷新, 防解码器停在丢帧状态
+                                            if (!isHorizontalSeek) {
+                                                pendingFrameDeadline.set(
+                                                    android.os.SystemClock.elapsedRealtime() + 4000L,
+                                                )
+                                                player.seekTo(player.currentPosition.coerceAtLeast(0L))
+                                            }
                                         }
                                     }
                                     scrubbing = false
@@ -1138,7 +1217,7 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                 }
             }
 
-            // 长按 3x 倍速畅看提示 (v5.1.0: 2x→3x)
+            // 长按 2x 倍速畅看提示（v5.4.28: 3x→2x 防部分机型解码冻帧）
             if (speedBoost) {
                 Box(
                     Modifier
@@ -1147,7 +1226,7 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                         .background(Color.Black.copy(alpha = 0.55f))
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                 ) {
-                    Text("3.0x 倍速畅看中", color = Color.White, fontSize = 13.sp)
+                    Text("2.0x 倍速快进中", color = Color.White, fontSize = 13.sp)
                 }
             }
 
@@ -1355,6 +1434,9 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                             if (cast.active) {
                                 com.zysher.ztv.dlna.DlnaCast.seek(pos / 1000)
                             } else {
+                                pendingFrameDeadline.set(
+                                    android.os.SystemClock.elapsedRealtime() + 4000L,
+                                )
                                 player.seekTo(pos)
                             }
                         },
@@ -1453,6 +1535,9 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                                     com.zysher.ztv.dlna.DlnaCast.seek(skipIntroSec.toLong())
                                 } else {
                                     barPendingSeek = skipIntroEndMs
+                                    pendingFrameDeadline.set(
+                                        android.os.SystemClock.elapsedRealtime() + 4000L,
+                                    )
                                     player.seekTo(skipIntroEndMs)
                                 }
                             } else {
@@ -1463,6 +1548,9 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                                     com.zysher.ztv.dlna.DlnaCast.seek((skipCurDurMs / 1000L).toInt())
                                 } else {
                                     barPendingSeek = skipCurDurMs
+                                    pendingFrameDeadline.set(
+                                        android.os.SystemClock.elapsedRealtime() + 4000L,
+                                    )
                                     player.seekTo(skipCurDurMs)
                                 }
                             }
