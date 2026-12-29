@@ -18,6 +18,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -47,6 +48,9 @@ import com.zysher.ztv.ui.util.monetWaveColor
 import com.zysher.ztv.ui.util.rememberBlurBackdrop
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.Slider
+import top.yukonga.miuix.kmp.basic.SliderDefaults
+import kotlin.math.roundToInt
 import com.zysher.ztv.ui.util.GlassCard
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.blur.layerBackdrop
@@ -212,7 +216,7 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
                     val sourceNamesZh by ZtvPrefs.sourceNamesFlow.collectAsState()
                     SwitchPreference(
                         title = "线路中文名",
-                        summary = "TX 显示为腾讯、QY 显示为爱奇艺等；识别不出的线路显示原名",
+                        summary = "只翻译服务端下发的已知缩写/别名（TX→腾讯、QY→爱奇艺）；原名是「线路一」这类泛称保持原样，重名线路自动加序号",
                         checked = sourceNamesZh,
                         onCheckedChange = {
                             com.zysher.ztv.ui.util.Haptics.tick()
@@ -228,6 +232,38 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
                         onCheckedChange = {
                             com.zysher.ztv.ui.util.Haptics.tick()
                             ZtvPrefs.setLineAlign(it)
+                        },
+                    )
+                    // v5.4.26: 视频高度（竖屏播放画面上下位置，默认 28dp 同旧版）
+                    val videoTopOffset by ZtvPrefs.videoTopOffsetFlow.collectAsState()
+                    var videoOffsetSlider by remember(videoTopOffset) {
+                        mutableFloatStateOf(videoTopOffset.toFloat())
+                    }
+                    ArrowPreference(
+                        title = "视频高度",
+                        summary = "调节竖屏播放画面上下位置：往左更贴状态栏，往右更靠屏幕中间（默认 28dp）",
+                        endActions = {
+                            Text(
+                                text = "${videoOffsetSlider.roundToInt()}dp",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        },
+                        onClick = {
+                            com.zysher.ztv.ui.util.Haptics.tap()
+                        },
+                        bottomAction = {
+                            Slider(
+                                value = videoOffsetSlider,
+                                onValueChange = { videoOffsetSlider = it },
+                                onValueChangeFinished = {
+                                    ZtvPrefs.setVideoTopOffset(videoOffsetSlider.roundToInt())
+                                },
+                                valueRange = 0f..220f,
+                                showKeyPoints = true,
+                                keyPoints = listOf(0f, 28f, 80f, 140f, 220f),
+                                magnetThreshold = 4f,
+                                hapticEffect = SliderDefaults.SliderHapticEffect.Step,
+                            )
                         },
                     )
                     // v5.4.9: 粒子特效总开关（播放条拖动粒子 + 进播放页过渡粒子）

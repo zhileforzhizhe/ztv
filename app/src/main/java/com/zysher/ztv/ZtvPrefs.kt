@@ -94,6 +94,8 @@ object ZtvPrefs {
     private val sourceNames = BoolPref("sourceNames", true)
     /** v5.4.24: 线路拟合（切换线路时对齐当前观看集数，不跳回第 1 集；默认开） */
     private val lineAlign = BoolPref("lineAlign", true)
+    /** v5.4.26: 竖屏播放画面距状态栏的额外下沉高度(dp)；默认 28 同旧版，0=贴状态栏，越大越靠屏幕中间 */
+    private val videoTopOffset = IntPref("videoTopOffset", 28)
     /** v5.4.2: 全局震动反馈主开关（默认开；关 = 所有震感静音） */
     private val hapticsEnabled = BoolPref("hapticsEnabled", true)
     /** v5.4.9: 粒子特效总开关（播放条拖动粒子 + 进播放页过渡粒子，默认开） */
@@ -144,6 +146,7 @@ object ZtvPrefs {
     val autoSwitchSourceFlow: StateFlow<Boolean> get() = autoSwitchSource.flow
     val sourceNamesFlow: StateFlow<Boolean> get() = sourceNames.flow
     val lineAlignFlow: StateFlow<Boolean> get() = lineAlign.flow
+    val videoTopOffsetFlow: StateFlow<Int> get() = videoTopOffset.flow
     val hapticsEnabledFlow: StateFlow<Boolean> get() = hapticsEnabled.flow
     val particleFxFlow: StateFlow<Boolean> get() = particleFx.flow
     val downloadThreadsFlow: StateFlow<Int> get() = downloadThreads.flow
@@ -199,6 +202,7 @@ object ZtvPrefs {
         // 也失效(用户实测"震动开关关了遮罩还震"的根因); 音效参数同理丢配置
         sourceNames.load()
         lineAlign.load()
+        videoTopOffset.load()
         hapticsEnabled.load()
         particleFx.load()
         fxSurroundStrength.load()
@@ -252,6 +256,7 @@ object ZtvPrefs {
     fun setAutoSwitchSource(v: Boolean) = autoSwitchSource.set(v)
     fun setSourceNames(v: Boolean) = sourceNames.set(v)
     fun setLineAlign(v: Boolean) = lineAlign.set(v)
+    fun setVideoTopOffset(v: Int) = videoTopOffset.set(v.coerceIn(0, 220))
     fun setHapticsEnabled(v: Boolean) = hapticsEnabled.set(v)
     fun setParticleFx(v: Boolean) = particleFx.set(v)
     fun setDownloadThreads(v: Int) = downloadThreads.set(v.coerceIn(1, 64))

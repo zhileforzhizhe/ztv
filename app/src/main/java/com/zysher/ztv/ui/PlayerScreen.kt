@@ -649,6 +649,8 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
     val monetAccent = monetRaw?.firstOrNull() ?: PlayerPink
     // v5.4.9: 粒子特效总开关（拖动粒子 + 进播放页过渡粒子）
     val particleFxOn by com.zysher.ztv.ZtvPrefs.particleFxFlow.collectAsState()
+    // v5.4.26: 竖屏画面上下位置（距状态栏额外下沉 dp）
+    val videoTopOffset by com.zysher.ztv.ZtvPrefs.videoTopOffsetFlow.collectAsState()
 
     // 倍速
     LaunchedEffect(speed) { player.setPlaybackSpeed(speed) }
@@ -864,9 +866,9 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                     if (fullscreenOrPip) {
                         Modifier.fillMaxSize()
                     } else {
-                        // 竖屏: 画面从自绘状态栏下开始再往下沉 28dp(靠屏幕中央一点, 长屏机好够到)
+                        // 竖屏: 画面从自绘状态栏下开始再往下沉(默认 28dp, 设置「视频高度」可调 0-220dp)
                         Modifier
-                            .padding(top = statusH + 28.dp)
+                            .padding(top = statusH + videoTopOffset.dp)
                             .aspectRatio(16f / 9f)
                     },
                 ),
@@ -1463,6 +1465,10 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                     val sources = detail.detail?.sources.orEmpty()
                     // v5.2.0: 线路名中文化（TX→腾讯/QY→爱奇艺，识别不出保留原名；设置可关）
                     val sourceNamesZh by com.zysher.ztv.ZtvPrefs.sourceNamesFlow.collectAsState()
+                    // v5.4.26: 重名线路消歧（两个腾讯 → 腾讯 1 / 腾讯 2）
+                    val sourceLabels = remember(sources, sourceNamesZh) {
+                        com.zysher.ztv.data.SourceNames.displayAll(sources, sourceNamesZh)
+                    }
                     if (sources.size > 1) {
                         StaggerIn(1) {
                             FlowRow(
@@ -1474,9 +1480,7 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                             ) {
                                 sources.forEachIndexed { i, src ->
                                     SourceChip(
-                                    text = com.zysher.ztv.data.SourceNames.display(
-                                        src.name, src.code, i, sourceNamesZh,
-                                    ),
+                                    text = sourceLabels.getOrElse(i) { src.name },
                                         selected = i == s.sourceIndex,
                                         onClick = { vm.switchSource(i) },
                                     )
@@ -1934,6 +1938,10 @@ private fun EpisodeSheet(
     LaunchedEffect(Unit) { runCatching { gridState.scrollToItem(s.index) } }
     // v5.2.0: 线路名中文化（与竖屏线路区同款开关）
     val sourceNamesZh by com.zysher.ztv.ZtvPrefs.sourceNamesFlow.collectAsState()
+    // v5.4.26: 重名线路消歧（两个腾讯 → 腾讯 1 / 腾讯 2）
+    val sourceLabels = remember(sources, sourceNamesZh) {
+        com.zysher.ztv.data.SourceNames.displayAll(sources, sourceNamesZh)
+    }
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.heightIn(max = 460.dp)) {
             if (sources.size > 1) {
@@ -1947,9 +1955,7 @@ private fun EpisodeSheet(
                 ) {
                     sources.forEachIndexed { i, src ->
                         SourceChip(
-                            text = com.zysher.ztv.data.SourceNames.display(
-                                src.name, src.code, i, sourceNamesZh,
-                            ),
+                            text = sourceLabels.getOrElse(i) { src.name },
                             selected = i == s.sourceIndex,
                             onClick = { vm.switchSource(i) },
                         )

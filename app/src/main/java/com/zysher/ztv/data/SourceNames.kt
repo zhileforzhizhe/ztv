@@ -10,13 +10,14 @@ package com.zysher.ztv.data
  * - 品牌净化优先于开关：名字含敏感词的线路永远走 code 映射（映射不出
  *   兜底「线路N」），任何设置状态下都不显示敏感名。
  *
- * 识别顺序（v5.4.24 增强，解决「TX线路1」「腾讯视频①」之类带后缀识别不出）：
+ * 识别顺序（v5.4.26 收紧，只信服务端 name，不再拿 code 乱猜平台）：
  * 1. name 精确（大小写不敏感）
  * 2. name 去掉编号/括号/空格等装饰后精确
  * 3. name 包含中文平台名（长名优先，如「腾讯视频专线」→ 腾讯）
  * 4. name 内 ASCII 缩写按词边界匹配（如「TX线路1」→ 腾讯）
- * 5. code 精确（含常见采集站 m3u8 标识，如 bfzym3u8 → 暴风资源）
- * 6. 原名兜底
+ * 5. name 本身像资源标识（如 lzm3u8 / bfzym3u8）→ 查 code 表
+ * 6. 原名兜底：服务端写「线路一」「线路二」就原样显示，不用 code 覆盖猜测
+ * 另外 displayAll 对重名线路自动加序号（两个「腾讯」→ 腾讯 1 / 腾讯 2）
  */
 object SourceNames {
 
@@ -48,7 +49,7 @@ object SourceNames {
         // 抖音
         "dy" to "抖音", "抖音" to "抖音", "抖音视频" to "抖音", "douyin" to "抖音",
         // 西瓜
-        "xg" to "西瓜", "西瓜" to "西瓜", "西瓜视频" to "西瓜", "xigua" to "西瓜",
+        "xg" to "西瓜视频", "西瓜" to "西瓜视频", "西瓜视频" to "西瓜视频", "xigua" to "西瓜视频",
         // 哔哩哔哩
         "bb" to "哔哩哔哩", "bili" to "哔哩哔哩", "bilibili" to "哔哩哔哩", "b站" to "哔哩哔哩",
         "哔哩" to "哔哩哔哩",
@@ -93,8 +94,8 @@ object SourceNames {
         "sohu" to "搜狐", "sh" to "搜狐",
         "baidu" to "百度", "bd" to "百度",
         "kuaishou" to "快手", "ksvideo" to "快手", "ks" to "快手",
-        "bytedance" to "西瓜", "douyin" to "抖音", "dy" to "抖音",
-        "xigua" to "西瓜", "xiguam3u8" to "西瓜", "xg" to "西瓜",
+        "douyin" to "抖音", "dy" to "抖音",
+        "xigua" to "西瓜视频", "xiguam3u8" to "西瓜视频", "xg" to "西瓜视频",
         "bilibili" to "哔哩哔哩", "bili" to "哔哩哔哩", "bb" to "哔哩哔哩",
         "letv" to "乐视", "lt" to "乐视",
         "pptv" to "PP视频", "pp" to "PP视频",
@@ -139,8 +140,13 @@ object SourceNames {
     private fun lookupName(raw: String): String? {
         val lower = raw.trim().lowercase()
         byName[lower]?.let { return it }
+        // name 本身像资源标识（lzm3u8/bfzym3u8/xigua…）才查 code 表
+        byCode[lower]?.let { return it }
         val stripped = decoration.replace(lower, "")
-        if (stripped.isNotEmpty()) byName[stripped]?.let { return it }
+        if (stripped.isNotEmpty()) {
+            byName[stripped]?.let { return it }
+            byCode[stripped]?.let { return it }
+        }
         // 中文品牌包含匹配: "腾讯视频专线" → 腾讯
         for (k in zhKeys) {
             if (lower.contains(k)) return byName[k]
@@ -171,12 +177,34 @@ object SourceNames {
      */
     fun display(name: String, code: String, index: Int, chinese: Boolean): String {
         val n = name.trim()
-        if (n.isEmpty()) return "线路${index + 1}"
+        if (n.isEmpty()) {
+            // 服务端没给线路名：才用 code 兜底（猜不出给「线路N」）
+            return if (chinese) lookupCode(code) ?: "线路${index + 1}" else "线路${index + 1}"
+        }
         // 品牌净化优先于开关：敏感名永远不显示
         if (sensitive.any { n.contains(it) }) {
             return lookupCode(code) ?: "线路${index + 1}"
         }
         if (!chinese) return n
-        return lookupName(n) ?: lookupCode(code) ?: n
+        // v5.4.26: 只按服务端 name 本身翻译；name 是「线路一/线路二」这类
+        // 泛称就原样保留，不再拿 code 猜平台（避免出现莫名其妙的西瓜/量子）
+        return lookupName(n) ?: n
+    }
+
+    /**
+     * v5.4.26: 批量取名并消歧——多条线路翻译后重名（如两个都叫「腾讯」）时
+     * 自动追加序号区分（腾讯 1 / 腾讯 2），避免用户分不清是哪个源。
+     */
+    fun displayAll(sources: List<PlaySource>, chinese: Boolean): List<String> {
+        val base = sources.mapIndexed { i, src -> display(src.name, src.code, i, chinese) }
+        val counts = base.groupingBy { it }.eachCount()
+        val seen = HashMap<String, Int>()
+        return base.map { label ->
+            if ((counts[label] ?: 0) > 1) {
+                val n = (seen[label] ?: 0) + 1
+                seen[label] = n
+                "$label $n"
+            } else label
+        }
     }
 }
