@@ -42,7 +42,6 @@ import com.zysher.ztv.ui.theme.LocalEnableBlur
 import com.zysher.ztv.ui.theme.isInDarkTheme
 import com.zysher.ztv.ui.util.monetBarSolid
 import com.zysher.ztv.ui.util.LocalImmersiveStatusHeight
-import com.zysher.ztv.ui.util.TopFadeExtra
 import com.zysher.ztv.ui.util.monetGradient
 import com.zysher.ztv.ui.util.monetWaveColor
 import com.zysher.ztv.ui.util.rememberBlurBackdrop
@@ -123,9 +122,10 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
         Box(Modifier.matchParentSize().monetGradient())
         Scaffold(
             containerColor = Color.Transparent,
-            // v5.4.7: 沉浸占位(系统状态栏已隐藏) + 顶部渐变模糊带高度
+            // v5.4.23: 顶栏只留沉浸状态栏占位——去掉旧的 TopFadeExtra+10dp,
+            // 与分类/榜单页内容起点(statusH)对齐, 不再多留一截空白
             topBar = {
-                Spacer(Modifier.height(LocalImmersiveStatusHeight.current + TopFadeExtra + 10.dp))
+                Spacer(Modifier.height(LocalImmersiveStatusHeight.current))
             },
             popupHost = { },
         ) { innerPadding ->

@@ -24,7 +24,6 @@ import com.zysher.ztv.data.VideoItem
 import top.yukonga.miuix.kmp.basic.Scaffold
 import com.zysher.ztv.ui.theme.LocalEnableBlur
 import com.zysher.ztv.ui.util.LocalImmersiveStatusHeight
-import com.zysher.ztv.ui.util.TopFadeExtra
 import com.zysher.ztv.ui.util.monetGradient
 import com.zysher.ztv.ui.util.rememberBlurBackdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
@@ -85,11 +84,10 @@ fun HomeScreen(
         Box(Modifier.matchParentSize().monetGradient())
         Scaffold(
             containerColor = androidx.compose.ui.graphics.Color.Transparent,
-            // v5.4.6: 去顶栏——topBar 只占状态栏+10dp 间距，内容与屏幕顶端保持距离
+            // v5.4.23: 顶栏只留沉浸状态栏占位——去掉旧的 TopFadeExtra+10dp,
+            // 与分类/榜单页内容起点(statusH)对齐, 不再多留一截空白
             topBar = {
-                // v5.4.7: 系统状态栏全局隐藏(insets=0)——占位改读沉浸高度,
-                // 再留出顶部渐变模糊带高度, 内容从模糊带下缘开始
-                Spacer(Modifier.height(LocalImmersiveStatusHeight.current + TopFadeExtra + 10.dp))
+                Spacer(Modifier.height(LocalImmersiveStatusHeight.current))
             },
             popupHost = { },
         ) { innerPadding ->
