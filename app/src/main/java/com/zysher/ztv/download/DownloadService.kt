@@ -323,7 +323,7 @@ class DownloadService : Service() {
         var attempts = 0
         while (true) {
             if (isCancelled(rec.id)) throw IOException("已取消")
-            val existing = if (tmp.exists()) tmp.length() else 0L
+            var existing = if (tmp.exists()) tmp.length() else 0L
             var conn: HttpURLConnection? = null
             try {
                 val c = open(url, headers, if (existing > 0) existing else null)
@@ -331,7 +331,7 @@ class DownloadService : Service() {
                 val code = c.responseCode
                 if (code == 416) {
                     val total = parseContentRangeTotal(c.getHeaderField("Content-Range"))
-                    if (existing > 0 && total > 0 && existing >= total) {
+                    if (existing > 0 && total != null && total > 0 && existing >= total) {
                         c.disconnect()
                         return finalizeDirect(tmp, rec, url, null)
                     }
