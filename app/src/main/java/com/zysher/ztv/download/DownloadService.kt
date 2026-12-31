@@ -128,7 +128,7 @@ class DownloadService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private val fetchPool = Executors.newCachedThreadPool()
     private val schedulerLock = Any()
-    private val permitLock = Any()
+    private val permitLock = Object()
     private var batchInFlight = 0
     private var singleInFlight = 0
 
