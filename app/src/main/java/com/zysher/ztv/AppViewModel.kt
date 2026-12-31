@@ -32,6 +32,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     data class Session(
+        val vodId: Long = 0L,
         val vodName: String,
         val source: PlaySource,
         val sourceIndex: Int,
@@ -371,6 +372,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val src = d.sources.getOrNull(si) ?: return
         val ei = if (epIndex in src.episodes.indices) epIndex else 0
         _session.value = Session(
+            vodId = d.id,
             vodName = d.name,
             source = src,
             sourceIndex = si,
@@ -411,7 +413,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val src = d.sources.getOrNull(sourceIndex) ?: return
         if (epIndex !in src.episodes.indices) return
         _session.value = Session(
-            d.name, src, sourceIndex, src.episodes, epIndex, PlayState.Resolving,
+            vodId = d.id,
+            vodName = d.name, source = src, sourceIndex = sourceIndex,
+            episodes = src.episodes, index = epIndex, state = PlayState.Resolving,
             resumePosMs = 0L,
         )
         resolveCurrent()

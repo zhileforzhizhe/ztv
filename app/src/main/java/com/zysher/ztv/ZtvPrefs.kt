@@ -108,8 +108,14 @@ object ZtvPrefs {
     /** v5.4.9: 粒子特效总开关（播放条拖动粒子 + 进播放页过渡粒子，默认开） */
     private val particleFx = BoolPref("particleFx", true)
 
-    /** m3u8 分片下载并发线程数（1-64，设置页键盘输入） */
-    private val downloadThreads = IntPref("downloadThreads", 16)
+    /** v5.4.32: 单集下载线程上限（1-64） */
+    private val singleDownloadThreads = IntPref("downloadSingleThreads", 16)
+    /** v5.4.32: 批量下载所有任务共享的总线程上限（1-64，按并发任务数动态平分） */
+    private val batchDownloadThreads = IntPref("downloadBatchThreads", 24)
+    /** v5.4.32: 批量下载同时进行的任务数上限（1-6，且不超过总线程数） */
+    private val batchDownloadTasks = IntPref("downloadBatchTasks", 2)
+    /** v5.4.32: 单次批量下载最多勾选集数（1-100） */
+    private val batchDownloadMax = IntPref("downloadBatchMax", 30)
     // API 线路(0主/1备1/2备2): 被墙自动轮转后记住活线, 冷启动直接用(v5.0.1)
     private val activeApiBase = IntPref("activeApiBase", 0)
 
@@ -160,7 +166,11 @@ object ZtvPrefs {
     val longPressBoostSpeedFlow: StateFlow<Float> get() = longPressBoostSpeed.flow
     val hapticsEnabledFlow: StateFlow<Boolean> get() = hapticsEnabled.flow
     val particleFxFlow: StateFlow<Boolean> get() = particleFx.flow
-    val downloadThreadsFlow: StateFlow<Int> get() = downloadThreads.flow
+    val downloadThreadsFlow: StateFlow<Int> get() = singleDownloadThreads.flow
+    val singleDownloadThreadsFlow: StateFlow<Int> get() = singleDownloadThreads.flow
+    val batchDownloadThreadsFlow: StateFlow<Int> get() = batchDownloadThreads.flow
+    val batchDownloadTasksFlow: StateFlow<Int> get() = batchDownloadTasks.flow
+    val batchDownloadMaxFlow: StateFlow<Int> get() = batchDownloadMax.flow
     val epListLayoutFlow: StateFlow<Boolean> get() = epListLayout.flow
     val monetFlowSpeedFlow: StateFlow<Int> get() = monetFlowSpeed.flow
     val audioChannelModeFlow: StateFlow<Int> get() = audioChannelMode.flow
@@ -226,7 +236,10 @@ object ZtvPrefs {
         fxEqualizer.load()
         eqBandLevels.load()
         eqPreset.load()
-        downloadThreads.load()
+        singleDownloadThreads.load()
+        batchDownloadThreads.load()
+        batchDownloadTasks.load()
+        batchDownloadMax.load()
         activeApiBase.load()
         epListLayout.load()
         monetFlowSpeed.load()
@@ -278,7 +291,11 @@ object ZtvPrefs {
     fun setLongPressBoostSpeed(v: Float) = longPressBoostSpeed.set(v.coerceIn(1.5f, 4f))
     fun setHapticsEnabled(v: Boolean) = hapticsEnabled.set(v)
     fun setParticleFx(v: Boolean) = particleFx.set(v)
-    fun setDownloadThreads(v: Int) = downloadThreads.set(v.coerceIn(1, 64))
+    fun setDownloadThreads(v: Int) = singleDownloadThreads.set(v.coerceIn(1, 64))
+    fun setSingleDownloadThreads(v: Int) = singleDownloadThreads.set(v.coerceIn(1, 64))
+    fun setBatchDownloadThreads(v: Int) = batchDownloadThreads.set(v.coerceIn(1, 64))
+    fun setBatchDownloadTasks(v: Int) = batchDownloadTasks.set(v.coerceIn(1, 6))
+    fun setBatchDownloadMax(v: Int) = batchDownloadMax.set(v.coerceIn(1, 100))
     fun getActiveApiBase(): Int = activeApiBase.flow.value
     fun setActiveApiBase(v: Int) = activeApiBase.set(v)
     fun setMonetFlowSpeed(v: Int) = monetFlowSpeed.set(v.coerceIn(0, 2))

@@ -14,24 +14,40 @@ import android.os.Build
 import android.os.Environment
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.StatFs
+import android.os.SystemClock
 import android.provider.MediaStore
 import androidx.core.net.toUri
 import com.zysher.ztv.MainActivity
+import com.zysher.ztv.ZtvPrefs
+import com.zysher.ztv.data.Episode
+import com.zysher.ztv.data.PlaySource
+import com.zysher.ztv.data.Repository
+import kotlinx.coroutines.runBlocking
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.io.RandomAccessFile
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
 import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 /**
- * 下载前台服务：串行消费 [DownloadStore] 队列。
- * - m3u8: 主清单→选最高带宽变体→逐段下载（支持 AES-128 解密）→合并为单 .ts
- * - 直链文件（mp4 等）: 流式下载
- * - 输出到公共 Downloads/ZTV/（MediaStore，API 29+ 免权限）
- * - 前台通知实时进度 + PARTIAL_WAKE_LOCK 保证后台活跃
+ * 下载前台服务（v5.4.32 大改版）：
+ * - 调度器：单集下载同时 1 个任务；批量下载最多 N 个任务并发，线程预算按活跃任务数动态平分
+ * - 断点续传：
+ *   · 直链 mp4：临时文件 + HTTP Range 从断点续下
+ *   · HLS：临时 .part 文件 + 已完成分片数持久化，重启/失败重试跳过已落盘分片
+ * - 解析：需要 parseApi 的短链在服务内用 Repository.resolvePlay 解析
+ * - 输出：完成后复制到公共 Downloads/ZTV（MediaStore，API 29+ 免权限）并清理临时文件
  */
 class DownloadService : Service() {
 
@@ -39,8 +55,9 @@ class DownloadService : Service() {
         private const val CHANNEL_ID = "ztv_downloads"
         private const val NOTIF_ID = 1001
         private const val SEGMENT_RETRY = 2
+        private const val DIRECT_RETRY = 2
+        private const val MIN_FREE_BYTES = 64L * 1024 * 1024
 
-        /** 字节数 → MB 计量（≥1GB 用 GB），通知栏不显示 B/KB 小单位 */
         fun fmtMb(b: Long): String = when {
             b >= 1L shl 30 -> String.format("%.2f GB", b / 1073741824.0)
             else -> String.format("%.1f MB", b / 1048576.0)
@@ -63,25 +80,37 @@ class DownloadService : Service() {
 
         /** 通用 GET（重定向跟随），返回全量字节 */
         fun fetch(url: String, headers: Map<String, String>): ByteArray {
-            val conn = open(url, headers)
+            val conn = open(url, headers, null)
             try {
+                val code = conn.responseCode
+                if (code !in 200..299) throw IOException("HTTP $code")
                 return conn.inputStream.use { it.readBytes() }
             } finally {
                 conn.disconnect()
             }
         }
 
-        private fun open(url: String, headers: Map<String, String>): HttpURLConnection =
+        private fun open(
+            url: String,
+            headers: Map<String, String>,
+            rangeStart: Long?,
+        ): HttpURLConnection =
             (URL(url).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 15000
-                readTimeout = 20000
+                readTimeout = 25000
                 instanceFollowRedirects = true
                 headers.forEach { (k, v) -> setRequestProperty(k, v) }
+                if (rangeStart != null && rangeStart > 0) {
+                    setRequestProperty("Range", "bytes=$rangeStart-")
+                    setRequestProperty("Accept-Encoding", "identity")
+                }
             }
     }
 
     private lateinit var nm: NotificationManager
     private var wakeLock: PowerManager.WakeLock? = null
+    private val fetchPool = Executors.newCachedThreadPool()
+    private val schedulerLock = Any()
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -101,53 +130,125 @@ class DownloadService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        startForegroundCompat(buildProgressNotification("准备下载…", null, 0, 0))
-        synchronized(this) {
+        startForegroundCompat(buildProgressNotification("准备下载…", 0, 0))
+        synchronized(schedulerLock) {
             if (!running) {
                 running = true
-                Thread { workerLoop() }.start()
+                Thread { schedulerLoop() }.start()
             }
         }
         return START_NOT_STICKY
     }
 
-    // ---------- 工作循环 ----------
+    // ---------- 调度器 ----------
 
-    private fun workerLoop() {
+    private fun schedulerLoop() {
         acquireWake()
         try {
             while (true) {
-                val rec = DownloadStore.pollNext()
-                if (rec == null) {
-                    // 竞态缓冲：enqueue+start() 与本循环退出、stopSelf 撞车时，
-                    // 新任务可能在 pollNext 空手后一瞬入队。等 300ms 再确认一次，
-                    // 仍无任务才真正收工（漏网任务由用户下次下载操作重新拉起服务兜底）。
+                val snapshot = DownloadStore.records.value
+                // 单集下载：同时只跑 1 个，独占「单集下载线程数」预算
+                if (snapshot.none { it.status == DownloadStore.Status.RUNNING && !it.batch }) {
+                    DownloadStore.claimNext(batch = false)?.let { launchTask(it) }
+                }
+                // 批量下载：活跃任务数不超过 min(批量任务数上限, 批量总线程数)
+                val budget = ZtvPrefs.batchDownloadThreadsFlow.value.coerceIn(1, 64)
+                val taskLimit = minOf(
+                    ZtvPrefs.batchDownloadTasksFlow.value.coerceIn(1, 6),
+                    budget,
+                )
+                val runningBatch = DownloadStore.records.value.count {
+                    it.status == DownloadStore.Status.RUNNING && it.batch
+                }
+                var slots = taskLimit - runningBatch
+                val toStart = ArrayList<DownloadStore.Record>()
+                while (slots > 0) {
+                    val next = DownloadStore.claimNext(batch = true) ?: break
+                    toStart += next
+                    slots--
+                }
+                // 先把本轮要启动的任务全部标记 RUNNING，再发线程：
+                // 这样每个任务计算活跃数时已包含彼此，动态平分线程不会超总预算
+                toStart.forEach { launchTask(it) }
+
+                val now = DownloadStore.records.value
+                if (now.none {
+                        it.status == DownloadStore.Status.QUEUED ||
+                            it.status == DownloadStore.Status.RUNNING
+                    }
+                ) {
+                    // 竞态缓冲：enqueue+start 与退出撞车
                     Thread.sleep(300)
-                    if (DownloadStore.pollNext() == null) break
+                    if (DownloadStore.records.value.none {
+                            it.status == DownloadStore.Status.QUEUED ||
+                                it.status == DownloadStore.Status.RUNNING
+                        }
+                    ) break
                     continue
                 }
-                // 标记 RUNNING（FAILED 的重试也归位 RUNNING）
-                DownloadStore.update(rec.id) { it.copy(status = DownloadStore.Status.RUNNING, error = null) }
-                notifyProgress(rec)
-                try {
-                    val uri = downloadRecord(rec)
-                    DownloadStore.update(rec.id) {
-                        it.copy(status = DownloadStore.Status.DONE, localUri = uri, done = it.total)
-                    }
-                    notifyDone(rec.title + rec.sub, uri)
-                } catch (e: Exception) {
-                    DownloadStore.update(rec.id) {
-                        it.copy(status = DownloadStore.Status.FAILED, error = e.message ?: "下载失败")
-                    }
-                    notifyFailed(rec.title + rec.sub, e.message ?: "")
-                }
+                Thread.sleep(200)
             }
         } finally {
+            runCatching { fetchPool.shutdown() }
             releaseWake()
-            running = false
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
+            synchronized(schedulerLock) {
+                running = false
+                runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+                stopSelf()
+            }
         }
+    }
+
+    /** 当前任务可用分片线程数：单集用单集上限；批量按总预算 / 活跃批量任务数动态平分 */
+    private fun segmentThreads(rec: DownloadStore.Record): Int {
+        if (!rec.batch) return ZtvPrefs.singleDownloadThreadsFlow.value.coerceIn(1, 64)
+        val budget = ZtvPrefs.batchDownloadThreadsFlow.value.coerceIn(1, 64)
+        val active = DownloadStore.records.value.count {
+            it.status == DownloadStore.Status.RUNNING && it.batch
+        }.coerceAtLeast(1)
+        return (budget / active).coerceAtLeast(1)
+    }
+
+    private fun launchTask(rec: DownloadStore.Record) {
+        Thread {
+            DownloadStore.find(rec.id)?.let { notifyProgress(it) }
+            try {
+                val uri = downloadRecord(rec)
+                var doneNow = false
+                DownloadStore.update(rec.id) {
+                    if (it.status == DownloadStore.Status.RUNNING) {
+                        doneNow = true
+                        val total = if (it.total > 0) it.total else it.done
+                        it.copy(
+                            status = DownloadStore.Status.DONE,
+                            localUri = uri,
+                            total = total,
+                            done = total,
+                            error = null,
+                        )
+                    } else it
+                }
+                if (doneNow) notifyDone(rec.title + " " + rec.sub, uri)
+            } catch (e: Exception) {
+                val still = DownloadStore.find(rec.id)
+                if (still == null) {
+                    // 用户删除/取消：清理临时文件
+                    DownloadStore.cleanupTemp(rec.id)
+                } else {
+                    DownloadStore.update(rec.id) {
+                        if (it.status == DownloadStore.Status.RUNNING) {
+                            it.copy(
+                                status = DownloadStore.Status.FAILED,
+                                error = e.message ?: "下载失败",
+                            )
+                        } else it
+                    }
+                    if (DownloadStore.find(rec.id)?.status == DownloadStore.Status.FAILED) {
+                        notifyFailed(rec.title + " " + rec.sub, e.message ?: "")
+                    }
+                }
+            }
+        }.start()
     }
 
     private fun acquireWake() {
@@ -155,7 +256,7 @@ class DownloadService : Service() {
             val pm = getSystemService(POWER_SERVICE) as PowerManager
             wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ztv:download").apply {
                 setReferenceCounted(false)
-                acquire(30 * 60 * 1000L)
+                acquire(60 * 60 * 1000L)
             }
         }
     }
@@ -165,141 +266,162 @@ class DownloadService : Service() {
         wakeLock = null
     }
 
-    /** 记录是否仍处于 RUNNING（用户删除/取消时中止） */
+    /** 记录是否已被删除/取消（只有仍处于 RUNNING 才继续） */
     private fun isCancelled(id: String): Boolean {
-        val cur = DownloadStore.records.value.find { it.id == id } ?: return true
+        val cur = DownloadStore.find(id) ?: return true
         return cur.status != DownloadStore.Status.RUNNING
     }
 
     // ---------- 下载核心 ----------
 
     private fun downloadRecord(rec: DownloadStore.Record): String {
-        // URL 判断不可靠（带 query）：显式 .m3u8 或 Content-Type 兜底嗅探
-        if (rec.url.substringBefore('#').substringBefore('?')
-                .contains(".m3u8", ignoreCase = true)
-        ) {
-            return downloadHls(rec)
-        }
-        // 直链：先开连接嗅探 Content-Type，实为 m3u8 则转 HLS（防伪装/无后缀）
-        val conn = open(rec.url, rec.headers)
-        val mime = conn.contentType ?: ""
-        return if (mime.contains("mpegurl", ignoreCase = true)) {
-            conn.disconnect()
-            downloadHls(rec)
-        } else {
-            downloadDirect(rec, conn)
-        }
-    }
-
-    /** HLS: 主清单 → 最高带宽变体 → 逐段下载（AES-128 解密）→ 合并 .ts */
-    private fun downloadHls(rec: DownloadStore.Record): String {
-        var playlistUrl = rec.url
-        var text = fetchText(playlistUrl, rec.headers)
-
-        // 主清单: 选最高带宽变体
-        if (text.contains("#EXT-X-STREAM-INF")) {
-            val variant = parseMasterPlaylist(text)
-                ?: throw IOException("播放列表解析失败")
-            playlistUrl = resolveUrl(playlistUrl, variant)
-            text = fetchText(playlistUrl, rec.headers)
-        }
-
-        val segs = parseMediaPlaylist(text, playlistUrl)
-        if (segs.segments.isEmpty()) throw IOException("无媒体分片")
-
-        val ext = if (segs.fmp4) ".mp4" else ".ts"
-        val (uri, out) = createOutput(sanitize(rec.title + "_" + rec.sub), ext, if (segs.fmp4) "video/mp4" else "video/mp2t")
-        try {
-            // 初始化段（fMP4）
-            if (segs.initUrl != null) {
-                val init = segs.initUrl!!
-                val bytes = fetchWithRetry(init, rec.headers)
-                out.write(segs.initKey?.let { decrypt(bytes, it, rec.headers) } ?: bytes)
-                out.flush()
-            }
-
-            val list = segs.segments
-            val threads = com.zysher.ztv.ZtvPrefs.downloadThreadsFlow.value.coerceIn(1, 64)
-            if (threads <= 1) {
-                // 单线程：串行逐段
-                for ((i, seg) in list.withIndex()) {
-                    if (isCancelled(rec.id)) throw IOException("已取消")
-                    val bytes = fetchWithRetry(seg.url, rec.headers)
-                    val plain = seg.key?.let { decrypt(bytes, it, rec.headers) } ?: bytes
-                    out.write(plain)
-                    out.flush()
-                    DownloadStore.update(rec.id) { it.copy(total = list.size.toLong(), done = (i + 1).toLong()) }
-                    DownloadStore.records.value.find { it.id == rec.id }?.let { notifyProgress(it) }
-                }
+        val free = runCatching { StatFs(filesDir.absolutePath).availableBytes }.getOrDefault(Long.MAX_VALUE)
+        if (free in 0 until MIN_FREE_BYTES) throw IOException("存储空间不足")
+        var target = rec.resolvedUrl?.takeIf { it.startsWith("http") }
+        if (target == null) {
+            if (rec.url.startsWith("http")) {
+                target = rec.url
             } else {
-                // 多线程：按线程数分批并发抓取分片，按序解密落盘
-                // （解密与写盘固定在服务线程上，keyCache 无并发问题；分片顺序由批次保证）
-                val pool = java.util.concurrent.Executors.newFixedThreadPool(threads)
-                try {
-                    var i = 0
-                    while (i < list.size) {
-                        if (isCancelled(rec.id)) throw IOException("已取消")
-                        val batch = list.subList(i, minOf(i + threads, list.size))
-                        val futures = batch.map { seg ->
-                            pool.submit<ByteArray> { fetchWithRetry(seg.url, rec.headers) }
-                        }
-                        for ((bi, f) in futures.withIndex()) {
-                            val bytes = try {
-                                f.get()
-                            } catch (e: java.util.concurrent.ExecutionException) {
-                                throw (e.cause as? Exception) ?: e
-                            }
-                            val seg = batch[bi]
-                            val plain = seg.key?.let { decrypt(bytes, it, rec.headers) } ?: bytes
-                            out.write(plain)
-                            out.flush()
-                            val doneN = i + bi + 1
-                            DownloadStore.update(rec.id) { it.copy(total = list.size.toLong(), done = doneN.toLong()) }
-                        }
-                        DownloadStore.records.value.find { it.id == rec.id }?.let { notifyProgress(it) }
-                        i += batch.size
-                    }
-                } finally {
-                    pool.shutdown()
+                // 解析接口短链：服务内现场解析，不要求播放器先解析过
+                val src = PlaySource(
+                    name = rec.sourceName,
+                    code = rec.sourceCode,
+                    parseApi = rec.parseApi,
+                    extraParseApis = rec.extraParseApis,
+                    headers = rec.headers,
+                    coreParams = emptyList(),
+                    episodes = listOf(Episode(rec.episodeName, rec.url)),
+                )
+                val link = runBlocking { Repository.resolvePlay(src, Episode(rec.episodeName, rec.url)) }
+                target = link.url
+                DownloadStore.update(rec.id) {
+                    if (it.status == DownloadStore.Status.RUNNING) it.copy(resolvedUrl = target) else it
                 }
             }
-            finishPending(uri)
-            return uri.toString()
-        } catch (e: Exception) {
-            runCatching { out.close() }
-            runCatching { contentResolver.delete(uri, null, null) }
-            throw e
-        } finally {
-            runCatching { out.close() }
         }
+        val url = target ?: throw IOException("播放地址为空")
+        if (isHlsUrl(url)) return downloadHls(rec, url, rec.headers)
+        return downloadDirect(rec, url, rec.headers)
     }
 
-    /** 直链文件流式下载（连接已在 downloadRecord 打开并嗅探过类型） */
-    private fun downloadDirect(rec: DownloadStore.Record, conn: HttpURLConnection): String {
-        val total = conn.contentLength.toLong().coerceAtLeast(0L)
-        val mime = conn.contentType?.substringBefore(';')?.trim().takeIf { !it.isNullOrBlank() }
-        val name = sanitize(rec.title + "_" + rec.sub)
-        val ext = guessExt(rec.url, mime)
-        val (uri, out) = createOutput(name, ext, mime ?: "video/mp4")
-        try {
-            conn.inputStream.use { input ->
-                copyWithProgress(input, out, total, rec)
+    private fun isHlsUrl(url: String): Boolean =
+        url.substringBefore('#').substringBefore('?').contains(".m3u8", ignoreCase = true)
+
+    // ---------- 直链（mp4 等）断点续传 ----------
+
+    private fun downloadDirect(
+        rec: DownloadStore.Record,
+        url: String,
+        headers: Map<String, String>,
+    ): String {
+        val tmp = DownloadStore.partFile(rec.id, "direct")
+        if (!tmp.exists() && rec.done > 0) {
+            DownloadStore.update(rec.id) {
+                if (it.status == DownloadStore.Status.RUNNING) it.copy(done = 0) else it
             }
-            finishPending(uri)
-            return uri.toString()
-        } catch (e: Exception) {
-            runCatching { out.close() }
-            runCatching { contentResolver.delete(uri, null, null) }
-            throw e
-        } finally {
-            conn.disconnect()
-            runCatching { out.close() }
+        }
+        var attempts = 0
+        while (true) {
+            if (isCancelled(rec.id)) throw IOException("已取消")
+            val existing = if (tmp.exists()) tmp.length() else 0L
+            var conn: HttpURLConnection? = null
+            try {
+                val c = open(url, headers, if (existing > 0) existing else null)
+                conn = c
+                val code = c.responseCode
+                if (code == 416) {
+                    val total = parseContentRangeTotal(c.getHeaderField("Content-Range"))
+                    if (existing > 0 && total > 0 && existing >= total) {
+                        c.disconnect()
+                        return finalizeDirect(tmp, rec, url, null)
+                    }
+                    c.disconnect()
+                    runCatching { tmp.delete() }
+                    DownloadStore.update(rec.id) {
+                        if (it.status == DownloadStore.Status.RUNNING) it.copy(done = 0, total = 0) else it
+                    }
+                    continue
+                }
+                if (code !in 200..299) throw IOException("HTTP $code")
+                val mime = c.contentType?.substringBefore(';')?.trim()
+                if (mime?.contains("mpegurl", ignoreCase = true) == true) {
+                    c.disconnect()
+                    return downloadHls(rec, url, headers)
+                }
+                val isPartial = code == 206 && existing > 0
+                var start = existing
+                val total: Long
+                if (isPartial) {
+                    val rangeStart = parseContentRangeStart(c.getHeaderField("Content-Range"))
+                    val rangeTotal = parseContentRangeTotal(c.getHeaderField("Content-Range"))
+                    if (rangeStart != null && rangeStart != existing) {
+                        // 服务端返回的续传起点不对：清掉重下
+                        c.disconnect()
+                        runCatching { tmp.delete() }
+                        DownloadStore.update(rec.id) {
+                            if (it.status == DownloadStore.Status.RUNNING) it.copy(done = 0, total = 0) else it
+                        }
+                        continue
+                    }
+                    total = when {
+                        rangeTotal != null && rangeTotal > 0 -> rangeTotal
+                        c.contentLengthLong > 0 -> existing + c.contentLengthLong
+                        else -> 0L
+                    }
+                } else {
+                    // 服务端不支持 Range 或首次下载：从 0 开始（截断临时文件）
+                    if (existing > 0) {
+                        runCatching { tmp.delete() }
+                        existing = 0
+                        start = 0
+                    }
+                    total = c.contentLengthLong.coerceAtLeast(0L)
+                }
+                DownloadStore.update(rec.id) {
+                    if (it.status == DownloadStore.Status.RUNNING) {
+                        it.copy(total = total, done = start)
+                    } else it
+                }
+                val out = FileOutputStream(tmp, isPartial && existing > 0)
+                try {
+                    c.inputStream.use { input -> copyWithProgress(input, out, start, total, rec) }
+                    out.flush()
+                } finally {
+                    runCatching { out.close() }
+                    runCatching { c.disconnect() }
+                }
+                val finalLen = tmp.length()
+                if (total > 0 && finalLen < total) {
+                    throw IOException("连接中断（$finalLen/$total）")
+                }
+                return finalizeDirect(tmp, rec, url, mime)
+            } catch (e: Exception) {
+                runCatching { conn?.disconnect() }
+                if (isCancelled(rec.id)) throw IOException("已取消")
+                attempts++
+                val curLen = if (tmp.exists()) tmp.length() else 0L
+                DownloadStore.update(rec.id) {
+                    if (it.status == DownloadStore.Status.RUNNING) it.copy(done = curLen) else it
+                }
+                if (attempts <= DIRECT_RETRY) {
+                    Thread.sleep(700L * attempts)
+                    continue
+                }
+                throw e
+            }
         }
     }
 
-    private fun copyWithProgress(input: InputStream, out: OutputStream, total: Long, rec: DownloadStore.Record) {
+    private fun copyWithProgress(
+        input: InputStream,
+        out: OutputStream,
+        startDone: Long,
+        total: Long,
+        rec: DownloadStore.Record,
+    ) {
         val buf = ByteArray(64 * 1024)
-        var done = 0L
+        var done = startDone
+        var lastUpdate = 0L
         var lastNotify = 0L
         while (true) {
             if (isCancelled(rec.id)) throw IOException("已取消")
@@ -307,18 +429,203 @@ class DownloadService : Service() {
             if (n < 0) break
             out.write(buf, 0, n)
             done += n
-            DownloadStore.update(rec.id) { it.copy(total = total, done = done) }
-            if (System.currentTimeMillis() - lastNotify > 500) {
-                lastNotify = System.currentTimeMillis()
-                notifyProgress(DownloadStore.records.value.find { it.id == rec.id } ?: return)
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastUpdate > 400 || (total > 0 && done >= total)) {
+                lastUpdate = now
+                DownloadStore.update(rec.id) {
+                    if (it.status == DownloadStore.Status.RUNNING) {
+                        it.copy(total = total, done = done)
+                    } else it
+                }
+                if (now - lastNotify > 500) {
+                    lastNotify = now
+                    DownloadStore.find(rec.id)?.let { notifyProgress(it) }
+                }
             }
         }
         out.flush()
+        DownloadStore.update(rec.id) {
+            if (it.status == DownloadStore.Status.RUNNING) {
+                it.copy(total = if (total > 0) total else done, done = done)
+            } else it
+        }
+    }
+
+    private fun finalizeDirect(
+        tmp: File,
+        rec: DownloadStore.Record,
+        url: String,
+        mime: String?,
+    ): String {
+        val size = tmp.length()
+        DownloadStore.update(rec.id) {
+            if (it.status == DownloadStore.Status.RUNNING) {
+                it.copy(total = size, done = size, fileBytes = size)
+            } else it
+        }
+        val ext = guessExt(url, mime)
+        val name = sanitize(rec.title + "_" + rec.sub)
+        val uri = copyTempToMediaStore(tmp, rec, name, ext, mime ?: "video/mp4")
+        runCatching { tmp.delete() }
+        return uri
+    }
+
+    // ---------- HLS 断点续传 ----------
+
+    private fun downloadHls(
+        rec: DownloadStore.Record,
+        initialUrl: String,
+        headers: Map<String, String>,
+    ): String {
+        var playlistUrl = initialUrl
+        var text = fetchTextWithRetry(playlistUrl, headers)
+        if (text.contains("#EXT-X-STREAM-INF")) {
+            val variant = parseMasterPlaylist(text) ?: throw IOException("播放列表解析失败")
+            playlistUrl = resolveUrl(playlistUrl, variant)
+            text = fetchTextWithRetry(playlistUrl, headers)
+        }
+        val segs = parseMediaPlaylist(text, playlistUrl)
+        val list = segs.segments
+        if (list.isEmpty()) throw IOException("无媒体分片")
+
+        val ext = if (segs.fmp4) ".mp4" else ".ts"
+        val mime = if (segs.fmp4) "video/mp4" else "video/mp2t"
+        val name = sanitize(rec.title + "_" + rec.sub)
+        val tmp = DownloadStore.partFile(rec.id, "hls")
+
+        var done = rec.done.coerceAtLeast(0L).toInt()
+        // 临时文件丢失或播放列表长度变了：断点作废，从头下
+        if (done > 0 && (!tmp.exists() || (rec.total > 0 && rec.total != list.size.toLong()))) {
+            runCatching { tmp.delete() }
+            done = 0
+        }
+        if (done > list.size) {
+            runCatching { tmp.delete() }
+            done = 0
+        }
+        if (done == 0) {
+            DownloadStore.update(rec.id) {
+                if (it.status == DownloadStore.Status.RUNNING) {
+                    it.copy(total = list.size.toLong(), done = 0)
+                } else it
+            }
+        }
+        // 全部片段已在临时文件中（上次完成前被杀）：直接封装输出
+        if (done == list.size && tmp.exists()) {
+            val fileSize = tmp.length()
+            val uri = copyTempToMediaStore(tmp, rec, name, ext, mime)
+            DownloadStore.update(rec.id) {
+                if (it.status == DownloadStore.Status.RUNNING) it.copy(fileBytes = fileSize) else it
+            }
+            runCatching { tmp.delete() }
+            return uri
+        }
+
+        val out = FileOutputStream(tmp, done > 0)
+        var committedBytes = if (done > 0) tmp.length() else 0L
+        var idx = done
+        try {
+            if (done == 0 && segs.initUrl != null) {
+                if (isCancelled(rec.id)) throw IOException("已取消")
+                val bytes = fetchWithRetry(segs.initUrl!!, headers)
+                out.write(segs.initKey?.let { decrypt(bytes, it, headers) } ?: bytes)
+                out.flush()
+                committedBytes = tmp.length()
+            }
+            var lastNotify = 0L
+            while (idx < list.size) {
+                if (isCancelled(rec.id)) throw IOException("已取消")
+                val threads = segmentThreads(rec)
+                val end = minOf(idx + threads, list.size)
+                val batch = list.subList(idx, end)
+                val futures = batch.map { seg ->
+                    fetchPool.submit<ByteArray> { fetchWithRetry(seg.url, headers) }
+                }
+                try {
+                    for ((bi, f) in futures.withIndex()) {
+                        if (isCancelled(rec.id)) throw IOException("已取消")
+                        val bytes = try {
+                            f.get()
+                        } catch (e: ExecutionException) {
+                            throw (e.cause as? Exception) ?: e
+                        }
+                        val seg = batch[bi]
+                        val plain = seg.key?.let { decrypt(bytes, it, headers) } ?: bytes
+                        out.write(plain)
+                        out.flush()
+                        idx++
+                        committedBytes = tmp.length()
+                        DownloadStore.update(rec.id) {
+                            if (it.status == DownloadStore.Status.RUNNING) {
+                                it.copy(total = list.size.toLong(), done = idx.toLong())
+                            } else it
+                        }
+                        val now = SystemClock.elapsedRealtime()
+                        if (now - lastNotify > 500) {
+                            lastNotify = now
+                            DownloadStore.find(rec.id)?.let { notifyProgress(it) }
+                        }
+                    }
+                } catch (e: Exception) {
+                    futures.forEach { it.cancel(true) }
+                    throw e
+                }
+            }
+            out.flush()
+            runCatching { out.close() }
+        } catch (e: Exception) {
+            runCatching { out.close() }
+            // 丢弃半截分片，保证断点落在完整分片边界
+            runCatching {
+                RandomAccessFile(tmp, "rw").use { raf -> raf.setLength(committedBytes) }
+            }
+            throw e
+        } finally {
+            runCatching { out.close() }
+        }
+
+        val fileSize = tmp.length()
+        val uri = copyTempToMediaStore(tmp, rec, name, ext, mime)
+        DownloadStore.update(rec.id) {
+            if (it.status == DownloadStore.Status.RUNNING) it.copy(fileBytes = fileSize) else it
+        }
+        runCatching { tmp.delete() }
+        return uri
+    }
+
+    /** 临时文件 → MediaStore。中途取消会删除半成品（临时文件保留供下次续传） */
+    private fun copyTempToMediaStore(
+        tmp: File,
+        rec: DownloadStore.Record,
+        name: String,
+        ext: String,
+        mime: String,
+    ): String {
+        val (uri, out) = createOutput(name, ext, mime)
+        try {
+            FileInputStream(tmp).use { input ->
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    if (isCancelled(rec.id)) throw IOException("已取消")
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    out.write(buf, 0, n)
+                }
+            }
+            out.flush()
+            finishPending(uri)
+            return uri.toString()
+        } catch (e: Exception) {
+            runCatching { out.close() }
+            runCatching { contentResolver.delete(uri, null, null) }
+            throw e
+        } finally {
+            runCatching { out.close() }
+        }
     }
 
     // ---------- m3u8 解析 ----------
 
-    /** AES-128 密钥描述 */
     data class AesKey(val keyUrl: String, val ivHex: String?)
 
     data class Segment(val url: String, val key: AesKey?)
@@ -330,7 +637,6 @@ class DownloadService : Service() {
         val fmp4: Boolean,
     )
 
-    /** 主清单 → 变体 URL 列表（带宽降序），返回最高带宽 */
     private fun parseMasterPlaylist(text: String): String? {
         var bestBw = -1L
         var bestUrl: String? = null
@@ -365,7 +671,8 @@ class DownloadService : Service() {
         var mediaSeq = 0L
         var fmp4 = false
 
-        Regex("#EXT-X-MEDIA-SEQUENCE:(\\d+)").find(text)?.groupValues?.get(1)?.toLongOrNull()?.let { mediaSeq = it }
+        Regex("#EXT-X-MEDIA-SEQUENCE:(\\d+)").find(text)?.groupValues?.get(1)?.toLongOrNull()
+            ?.let { mediaSeq = it }
 
         for (raw in lines) {
             val line = raw.trim()
@@ -375,11 +682,9 @@ class DownloadService : Service() {
                     if (method == "AES-128") {
                         val uri = Regex("URI=\"([^\"]+)\"").find(line)?.groupValues?.get(1)
                         val iv = Regex("IV=0[xX]([0-9a-fA-F]+)").find(line)?.groupValues?.get(1)
-                        if (uri != null) {
-                            curKey = AesKey(resolveUrl(playlistUrl, uri), iv)
-                        }
+                        if (uri != null) curKey = AesKey(resolveUrl(playlistUrl, uri), iv)
                     } else {
-                        curKey = null // NONE / 其他
+                        curKey = null
                     }
                 }
 
@@ -396,7 +701,6 @@ class DownloadService : Service() {
 
                 else -> {
                     var key = curKey
-                    // 无显式 IV: 按媒体序号生成
                     if (key != null && key.ivHex == null) {
                         key = key.copy(ivHex = "%032x".format(mediaSeq + segments.size))
                     }
@@ -407,28 +711,39 @@ class DownloadService : Service() {
         return Playlist(segments, initUrl, initKey, fmp4)
     }
 
-    /** AES-128-CBC 解密（NoPadding，分片按 16 字节块）；key 请求带上源站 headers（防盗链） */
     private fun decrypt(data: ByteArray, key: AesKey, headers: Map<String, String>): ByteArray {
-        val keyBytes = keyCache.getOrPut(key.keyUrl) {
-            fetch(key.keyUrl, headers)
-        }
+        val keyBytes = keyCache.getOrPut(key.keyUrl) { fetch(key.keyUrl, headers) }
         val ivBytes = ByteArray(16)
         val hex = (key.ivHex ?: "").padStart(32, '0').take(32)
         for (i in 0 until 16) {
-            ivBytes[i] = ((Character.digit(hex[i * 2], 16) shl 4) or Character.digit(hex[i * 2 + 1], 16)).toByte()
+            ivBytes[i] = ((Character.digit(hex[i * 2], 16) shl 4) or
+                Character.digit(hex[i * 2 + 1], 16)).toByte()
         }
         val cipher = Cipher.getInstance("AES/CBC/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(keyBytes, "AES"), IvParameterSpec(ivBytes))
         return cipher.doFinal(data)
     }
 
-    private val keyCache = mutableMapOf<String, ByteArray>()
+    private val keyCache = ConcurrentHashMap<String, ByteArray>()
 
     private fun fetchWithRetry(url: String, headers: Map<String, String>): ByteArray {
         var last: Exception? = null
         repeat(SEGMENT_RETRY + 1) {
             try {
                 return fetch(url, headers)
+            } catch (e: Exception) {
+                last = e
+                Thread.sleep(800)
+            }
+        }
+        throw last ?: IOException("下载失败: $url")
+    }
+
+    private fun fetchTextWithRetry(url: String, headers: Map<String, String>): String {
+        var last: Exception? = null
+        repeat(SEGMENT_RETRY + 1) {
+            try {
+                return fetchText(url, headers)
             } catch (e: Exception) {
                 last = e
                 Thread.sleep(800)
@@ -449,6 +764,16 @@ class DownloadService : Service() {
             "$dir/$ref"
         }
     }
+
+    // ---------- HTTP Range 解析 ----------
+
+    private fun parseContentRangeStart(header: String?): Long? =
+        header?.let { Regex("bytes\\s+(\\d+)-(\\d+)/(\\d+|\\*)").find(it) }
+            ?.groupValues?.getOrNull(1)?.toLongOrNull()
+
+    private fun parseContentRangeTotal(header: String?): Long? =
+        header?.let { Regex("bytes\\s+(\\d+)-(\\d+)/(\\d+|\\*)").find(it) }
+            ?.groupValues?.getOrNull(3)?.toLongOrNull()
 
     // ---------- MediaStore 输出 ----------
 
@@ -510,17 +835,16 @@ class DownloadService : Service() {
         if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL_ID)
         else Notification.Builder(this)
 
-    private fun buildProgressNotification(title: String, sub: String?, done: Long, total: Long): Notification {
+    private fun buildProgressNotification(title: String, done: Long, total: Long): Notification {
         val b = baseBuilder()
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle(title)
             .setContentIntent(contentIntent())
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-        sub?.let { b.setContentText(it) }
         if (total > 0) {
             b.setProgress(100, ((done * 100) / total).toInt().coerceIn(0, 100), false)
-            b.setContentText("${fmtMb(done)} / ${fmtMb(total)} · ${done * 100 / total}%")
+            b.setContentText("${done * 100 / total}%")
         } else {
             b.setProgress(0, 0, true)
         }
@@ -528,11 +852,12 @@ class DownloadService : Service() {
     }
 
     private fun notifyProgress(rec: DownloadStore.Record) {
+        val active = DownloadStore.activeCount().coerceAtLeast(1)
         nm.notify(
             NOTIF_ID,
             buildProgressNotification(
-                "正在下载 · ${rec.title}${rec.sub}",
-                null, rec.done, rec.total,
+                "正在下载 · ${rec.title} ${rec.sub}（共 $active 项）",
+                rec.done, rec.total,
             ),
         )
     }

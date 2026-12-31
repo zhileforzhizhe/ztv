@@ -2,51 +2,106 @@ package com.zysher.ztv.download
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.net.Uri
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 
 /**
- * 下载历史存储：SharedPreferences 持久化 + StateFlow 供 UI 观察。
- * 下载队列由 [DownloadService] 串行消费，这里只管记录与状态。
+ * 下载记录 + 影视缓存：
+ * - SharedPreferences 持久化 + StateFlow 供所有页面共享下载状态
+ * - 记录按「剧集」分组，保留影片元信息/封面/线路信息，支持离线打开展示
+ * - 临时分片保存在 filesDir/download_tmp，支持断点续传
  */
 object DownloadStore {
 
-    /** 下载状态 */
     enum class Status { QUEUED, RUNNING, DONE, FAILED }
 
-    /** 单条下载记录 */
+    /** 单条下载记录（一集） */
     data class Record(
-        val id: String,            // 唯一 id: url 的稳定 hash
-        val title: String,         // 影片名
-        val sub: String,           // 集数/线路说明
-        val url: String,           // 已解析的直链 (m3u8 / mp4)
+        val id: String,
+        val vodId: Long = 0L,
+        val title: String,
+        val sub: String,
+        /** 原始播放地址（可能是需要解析的短链） */
+        val url: String,
         val headers: Map<String, String>,
         val status: Status,
-        val total: Long,           // 总片段数（未知资源型下载为字节总数）
-        val done: Long,            // 已完成片段数（或字节数）
-        val localUri: String?,     // 完成后的 MediaStore uri
-        val ts: Long,              // 创建时间
+        /** 直链下载=总字节数；HLS=总片段数 */
+        val total: Long,
+        /** 直链下载=已完成字节数；HLS=已完成片段数 */
+        val done: Long,
+        val localUri: String?,
+        val ts: Long,
         val error: String? = null,
+        // 影片缓存信息（离线详情页展示用）
+        val cover: String = "",
+        val year: String = "",
+        val area: String = "",
+        val remarks: String = "",
+        val actor: String = "",
+        val director: String = "",
+        val blurb: String = "",
+        // 线路 / 集数定位
+        val sourceIndex: Int = 0,
+        val sourceCode: String = "",
+        val sourceName: String = "",
+        val parseApi: String = "",
+        val extraParseApis: List<String> = emptyList(),
+        val episodeIndex: Int = -1,
+        val episodeName: String = "",
+        val batch: Boolean = false,
+        /** 最近一次解析出的直链 */
+        val resolvedUrl: String? = null,
+        /** 完成后文件大小（字节，用于完成态展示） */
+        val fileBytes: Long = 0L,
+    )
+
+    /** 影片离线缓存：即使没网也展示完整剧集列表（未下载的灰掉） */
+    data class CachedVod(
+        val vodId: Long,
+        val name: String,
+        val pic: String = "",
+        val year: String = "",
+        val area: String = "",
+        val remarks: String = "",
+        val actor: String = "",
+        val director: String = "",
+        val blurb: String = "",
+        val sourceIndex: Int = 0,
+        val sourceCode: String = "",
+        val sourceName: String = "",
+        val episodes: List<String> = emptyList(),
+        val updatedAt: Long = 0L,
     )
 
     private lateinit var sp: SharedPreferences
+    private lateinit var appContext: Context
+    private val lock = Any()
+
     private val _records = MutableStateFlow<List<Record>>(emptyList())
     val records: StateFlow<List<Record>> = _records
 
+    private val _cachedVods = MutableStateFlow<Map<Long, CachedVod>>(emptyMap())
+    val cachedVods: StateFlow<Map<Long, CachedVod>> = _cachedVods
+
+    private val _catalogVersion = MutableStateFlow(0)
+    val catalogVersion: StateFlow<Int> = _catalogVersion
+
     fun init(context: Context) {
-        sp = context.getSharedPreferences("ztv_downloads", Context.MODE_PRIVATE)
-        // 进程重启恢复：上次被杀时标记 RUNNING 的任务不可能还在跑，归位 QUEUED，
-        // 由应用启动时的 hasQueued() 检查自动拉起服务续传
+        appContext = context.applicationContext
+        sp = appContext.getSharedPreferences("ztv_downloads", Context.MODE_PRIVATE)
+        // 进程重启恢复：上次被杀时 RUNNING 的任务归位 QUEUED，保留断点（临时文件仍在）
         val list = load().map {
-            if (it.status == Status.RUNNING) it.copy(status = Status.QUEUED) else it
+            if (it.status == Status.RUNNING) it.copy(status = Status.QUEUED, error = null) else it
         }
         _records.value = list
         save(list)
+        _cachedVods.value = loadCatalog()
     }
 
-    /** 是否有未开始的排队任务（应用启动时据此恢复下载服务） */
     fun hasQueued(): Boolean = _records.value.any { it.status == Status.QUEUED }
 
     // ---------- 持久化 ----------
@@ -65,19 +120,47 @@ object DownloadStore {
     }
 
     private fun toJson(r: Record) = JSONObject().apply {
-        put("id", r.id); put("title", r.title); put("sub", r.sub); put("url", r.url)
+        put("id", r.id)
+        put("vodId", r.vodId)
+        put("title", r.title)
+        put("sub", r.sub)
+        put("url", r.url)
         put("headers", JSONObject(r.headers))
-        put("status", r.status.name); put("total", r.total); put("done", r.done)
+        put("status", r.status.name)
+        put("total", r.total)
+        put("done", r.done)
         r.localUri?.let { put("localUri", it) }
-        put("ts", r.ts); r.error?.let { put("error", it) }
+        put("ts", r.ts)
+        r.error?.let { put("error", it) }
+        put("cover", r.cover)
+        put("year", r.year)
+        put("area", r.area)
+        put("remarks", r.remarks)
+        put("actor", r.actor)
+        put("director", r.director)
+        put("blurb", r.blurb)
+        put("sourceIndex", r.sourceIndex)
+        put("sourceCode", r.sourceCode)
+        put("sourceName", r.sourceName)
+        put("parseApi", r.parseApi)
+        put("extraParseApis", JSONArray(r.extraParseApis))
+        put("episodeIndex", r.episodeIndex)
+        put("episodeName", r.episodeName)
+        put("batch", r.batch)
+        r.resolvedUrl?.let { put("resolvedUrl", it) }
+        put("fileBytes", r.fileBytes)
     }
 
     private fun fromJson(o: JSONObject): Record {
         val headers = mutableMapOf<String, String>()
         val h = o.optJSONObject("headers")
         h?.keys()?.forEach { k -> h.optString(k).takeIf { it.isNotEmpty() }?.let { headers[k] = it } }
+        val extras = o.optJSONArray("extraParseApis")?.let { a ->
+            (0 until a.length()).map { a.optString(it) }.filter { it.isNotBlank() }
+        } ?: emptyList()
         return Record(
             id = o.optString("id"),
+            vodId = o.optLong("vodId", 0L),
             title = o.optString("title"),
             sub = o.optString("sub"),
             url = o.optString("url"),
@@ -88,45 +171,202 @@ object DownloadStore {
             localUri = o.optString("localUri").takeIf { it.isNotEmpty() },
             ts = o.optLong("ts"),
             error = o.optString("error").takeIf { it.isNotEmpty() },
+            cover = o.optString("cover"),
+            year = o.optString("year"),
+            area = o.optString("area"),
+            remarks = o.optString("remarks"),
+            actor = o.optString("actor"),
+            director = o.optString("director"),
+            blurb = o.optString("blurb"),
+            sourceIndex = o.optInt("sourceIndex", 0),
+            sourceCode = o.optString("sourceCode"),
+            sourceName = o.optString("sourceName"),
+            parseApi = o.optString("parseApi"),
+            extraParseApis = extras,
+            episodeIndex = o.optInt("episodeIndex", -1),
+            episodeName = o.optString("episodeName"),
+            batch = o.optBoolean("batch", false),
+            resolvedUrl = o.optString("resolvedUrl").takeIf { it.isNotEmpty() },
+            fileBytes = o.optLong("fileBytes", 0L),
         )
+    }
+
+    private fun loadCatalog(): Map<Long, CachedVod> {
+        val raw = runCatching { JSONArray(sp.getString("vod_catalog", "[]")) }.getOrNull() ?: JSONArray()
+        val map = LinkedHashMap<Long, CachedVod>()
+        for (i in 0 until raw.length()) {
+            val o = raw.optJSONObject(i) ?: continue
+            runCatching {
+                val eps = o.optJSONArray("episodes")?.let { a ->
+                    (0 until a.length()).map { a.optString(it) }
+                } ?: emptyList()
+                val v = CachedVod(
+                    vodId = o.optLong("vodId"),
+                    name = o.optString("name"),
+                    pic = o.optString("pic"),
+                    year = o.optString("year"),
+                    area = o.optString("area"),
+                    remarks = o.optString("remarks"),
+                    actor = o.optString("actor"),
+                    director = o.optString("director"),
+                    blurb = o.optString("blurb"),
+                    sourceIndex = o.optInt("sourceIndex", 0),
+                    sourceCode = o.optString("sourceCode"),
+                    sourceName = o.optString("sourceName"),
+                    episodes = eps,
+                    updatedAt = o.optLong("updatedAt"),
+                )
+                if (v.vodId > 0) map[v.vodId] = v
+            }
+        }
+        return map
+    }
+
+    private fun saveCatalog(map: Map<Long, CachedVod>) {
+        val arr = JSONArray()
+        map.values.forEach { v ->
+            arr.put(JSONObject().apply {
+                put("vodId", v.vodId)
+                put("name", v.name)
+                put("pic", v.pic)
+                put("year", v.year)
+                put("area", v.area)
+                put("remarks", v.remarks)
+                put("actor", v.actor)
+                put("director", v.director)
+                put("blurb", v.blurb)
+                put("sourceIndex", v.sourceIndex)
+                put("sourceCode", v.sourceCode)
+                put("sourceName", v.sourceName)
+                put("episodes", JSONArray(v.episodes))
+                put("updatedAt", v.updatedAt)
+            })
+        }
+        sp.edit().putString("vod_catalog", arr.toString()).apply()
+    }
+
+    // ---------- 影视缓存 ----------
+
+    fun cacheVod(v: CachedVod) {
+        if (v.vodId <= 0) return
+        synchronized(lock) {
+            val next = _cachedVods.value.toMutableMap()
+            next[v.vodId] = v.copy(updatedAt = System.currentTimeMillis())
+            _cachedVods.value = next
+            saveCatalog(next)
+            _catalogVersion.value = _catalogVersion.value + 1
+        }
+    }
+
+    fun cachedVod(vodId: Long): CachedVod? = _cachedVods.value[vodId]
+
+    fun removeCachedVod(vodId: Long) {
+        if (vodId <= 0) return
+        synchronized(lock) {
+            val next = _cachedVods.value.toMutableMap()
+            next.remove(vodId)
+            _cachedVods.value = next
+            saveCatalog(next)
+        }
+    }
+
+    // ---------- 临时文件 ----------
+
+    private fun ensureTempDir(): File =
+        File(appContext.filesDir, "download_tmp").apply { mkdirs() }
+
+    private fun safeStem(id: String): String =
+        id.replace(Regex("[^A-Za-z0-9_.-]"), "_").take(120).ifBlank { "download" }
+
+    /** 临时文件：kind=direct / hls */
+    fun partFile(id: String, kind: String): File =
+        File(ensureTempDir(), "${safeStem(id)}.$kind.part")
+
+    fun cleanupTemp(id: String) {
+        val prefix = safeStem(id) + "."
+        runCatching {
+            ensureTempDir().listFiles()?.forEach { f ->
+                if (f.name.startsWith(prefix)) runCatching { f.delete() }
+            }
+        }
     }
 
     // ---------- 队列操作 ----------
 
+    fun find(id: String): Record? = _records.value.find { it.id == id }
+
     /** 入队（幂等：同 id 已存在则忽略），返回是否成功入队 */
-    fun enqueue(title: String, sub: String, url: String, headers: Map<String, String>): Boolean {
-        val id = url.hashCode().toLong().toString()
-        if (_records.value.any { it.id == id }) return false
-        val rec = Record(
-            id = id, title = title, sub = sub, url = url, headers = headers,
-            status = Status.QUEUED, total = 0, done = 0, localUri = null,
+    fun enqueue(record: Record): Boolean = synchronized(lock) {
+        if (_records.value.any { it.id == record.id }) return false
+        val rec = record.copy(
+            status = Status.QUEUED,
+            total = 0,
+            done = 0,
+            localUri = null,
+            error = null,
             ts = System.currentTimeMillis(),
         )
-        update { listOf(rec) + it }
-        return true
+        val list = listOf(rec) + _records.value
+        _records.value = list
+        save(list)
+        true
     }
 
-    /** 取队首的排队记录（仅 QUEUED；FAILED 由用户在下载页手动「重试」归队，防失败死循环） */
-    fun pollNext(): Record? {
-        val list = _records.value
-        return list.lastOrNull { it.status == Status.QUEUED }
+    /** 原子领取一个排队任务（按 batch 区分单集/批量），置为 RUNNING */
+    fun claimNext(batch: Boolean): Record? = synchronized(lock) {
+        val rec = _records.value.lastOrNull { it.status == Status.QUEUED && it.batch == batch } ?: return null
+        val updated = rec.copy(status = Status.RUNNING, error = null)
+        val list = _records.value.map { if (it.id == rec.id) updated else it }
+        _records.value = list
+        save(list)
+        updated
     }
 
-    fun update(id: String, transform: (Record) -> Record) {
-        update { list -> list.map { if (it.id == id) transform(it) else it } }
+    fun update(id: String, transform: (Record) -> Record) = synchronized(lock) {
+        var changed = false
+        val list = _records.value.map {
+            if (it.id == id) {
+                changed = true
+                transform(it)
+            } else it
+        }
+        if (changed) {
+            _records.value = list
+            save(list)
+        }
     }
 
-    fun remove(id: String) {
-        update { list -> list.filter { it.id != id } }
-    }
-
-    fun activeCount(): Int = _records.value.count { it.status == Status.QUEUED || it.status == Status.RUNNING }
-
-    fun doneCount(): Int = _records.value.count { it.status == Status.DONE }
-
-    private inline fun update(crossinline mutate: (List<Record>) -> List<Record>) {
-        val list = mutate(_records.value)
+    fun retry(id: String) = synchronized(lock) {
+        val list = _records.value.map {
+            if (it.id == id && it.status == Status.FAILED) {
+                it.copy(status = Status.QUEUED, error = null)
+            } else it
+        }
         _records.value = list
         save(list)
     }
+
+    /** 删除记录 + 已落盘文件 + 临时文件（运行中任务会在下一次检查时自动中止） */
+    fun removeAndCleanup(id: String) {
+        val rec = synchronized(lock) {
+            val target = _records.value.find { it.id == id } ?: return
+            val list = _records.value.filter { it.id != id }
+            _records.value = list
+            save(list)
+            target
+        }
+        runCatching {
+            rec.localUri?.let { uri ->
+                appContext.contentResolver.delete(Uri.parse(uri), null, null)
+            }
+        }
+        cleanupTemp(id)
+    }
+
+    fun remove(id: String) = removeAndCleanup(id)
+
+    fun activeCount(): Int =
+        _records.value.count { it.status == Status.QUEUED || it.status == Status.RUNNING }
+
+    fun doneCount(): Int = _records.value.count { it.status == Status.DONE }
 }

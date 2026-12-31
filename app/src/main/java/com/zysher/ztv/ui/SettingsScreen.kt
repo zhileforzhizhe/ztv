@@ -102,10 +102,7 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
     }
 
     val history by com.zysher.ztv.history.WatchHistory.entries.collectAsState()
-    val threads by ZtvPrefs.downloadThreadsFlow.collectAsState()
     val flowSpeed by ZtvPrefs.monetFlowSpeedFlow.collectAsState()
-    var showThreadDialog by remember { mutableStateOf(false) }
-    var threadInput by remember { mutableStateOf("16") }
     var showLineDialog by remember { mutableStateOf(false) }
     var lineSel by remember { mutableStateOf(com.zysher.ztv.net.Protocol.currentLine()) }
 
@@ -326,12 +323,11 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
                                 },
                             )
                             ArrowPreference(
-                                title = "下载线程数",
-                                summary = "同时下载 $threads 个分片 · 点击输入（1-64）",
+                                title = "下载设置",
+                                summary = "单集线程上限 · 批量总线程/并发任务 · 单次最多集数",
                                 onClick = {
                                     com.zysher.ztv.ui.util.Haptics.tap()
-                                    threadInput = threads.toString()
-                                    showThreadDialog = true
+                                    navigator.push(Route.DownloadSettings)
                                 },
                             )
                         }
@@ -356,64 +352,6 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
                 }
             }
         }
-    }
-
-    // 下载线程数键盘输入对话框（正则校验 1-64）
-    if (showThreadDialog) {
-        val valid = Regex("^[1-9][0-9]{0,1}$").matches(threadInput.trim()) &&
-            threadInput.trim().toInt() in 1..64
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { showThreadDialog = false },
-            title = { Text("下载线程数", style = MaterialTheme.typography.titleMedium) },
-            text = {
-                Column {
-                    Text(
-                        "同时下载的分片数量（1-64）。线程越多速度越快，" +
-                            "但过高可能被源站限流或占用较多内存。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    androidx.compose.material3.OutlinedTextField(
-                        value = threadInput,
-                        onValueChange = { v ->
-                            if (Regex("^[0-9]{0,2}$").matches(v)) threadInput = v
-                        },
-                        singleLine = true,
-                        isError = threadInput.isNotBlank() && !valid,
-                        supportingText = {
-                            if (threadInput.isNotBlank() && !valid) {
-                                Text("请输入 1-64 之间的整数", color = MaterialTheme.colorScheme.error)
-                            }
-                        },
-                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                            keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
-                        ),
-                    )
-                }
-            },
-            confirmButton = {
-                androidx.compose.material3.TextButton(
-                    onClick = {
-                        val n = threadInput.trim().toIntOrNull() ?: return@TextButton
-                        if (n in 1..64) {
-                            com.zysher.ztv.ui.util.Haptics.tick()
-                            ZtvPrefs.setDownloadThreads(n)
-                        }
-                        showThreadDialog = false
-                    },
-                    enabled = valid,
-                ) { Text("确定") }
-            },
-            dismissButton = {
-                androidx.compose.material3.TextButton(onClick = {
-                    com.zysher.ztv.ui.util.Haptics.tick()
-                    showThreadDialog = false
-                }) {
-                    Text("取消")
-                }
-            },
-        )
     }
 
     // 线路选择对话框

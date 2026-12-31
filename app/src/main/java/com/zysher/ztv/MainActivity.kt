@@ -50,6 +50,8 @@ import com.zysher.ztv.ui.AboutScreen
 import com.zysher.ztv.ui.AudioSettingsScreen
 import com.zysher.ztv.ui.ColorPaletteScreen
 import com.zysher.ztv.ui.DownloadsScreen
+import com.zysher.ztv.ui.DownloadDetailScreen
+import com.zysher.ztv.ui.DownloadSettingsScreen
 import com.zysher.ztv.ui.HistoryScreen
 import com.zysher.ztv.ui.PlayerScreen
 import com.zysher.ztv.ui.PlayerSettingsScreen
@@ -359,6 +361,16 @@ private fun App(snapshot: ZtvPrefs.Snapshot, immersiveStatusHeightDp: Float = 30
                         }
                         entry<Route.Downloads>(swipeDismiss = swipeDismiss) {
                             DownloadsScreen(onBack = { navigator.pop() })
+                        }
+                        entry<Route.DownloadSettings>(swipeDismiss = swipeDismiss) {
+                            DownloadSettingsScreen(onBack = { navigator.pop() })
+                        }
+                        entry<Route.DownloadDetail>(swipeDismiss = swipeDismiss) { key ->
+                            DownloadDetailScreen(
+                                vodId = key.vodId,
+                                title = key.title,
+                                onBack = { navigator.pop() },
+                            )
                         }
                         entry<Route.Audio>(swipeDismiss = swipeDismiss) {
                             AudioSettingsScreen(onBack = { navigator.pop() })

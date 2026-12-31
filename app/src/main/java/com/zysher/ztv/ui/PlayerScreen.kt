@@ -25,7 +25,9 @@ import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.FlowRow
@@ -194,6 +196,13 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
         PlayerSkeleton(onClose)
         return
     }
+    val downloadRecords by DownloadStore.records.collectAsState()
+    val myDownloadRecords = remember(downloadRecords, s.vodId, s.vodName) {
+        if (s.vodId > 0) downloadRecords.filter { it.vodId == s.vodId }
+        else downloadRecords.filter { it.vodId <= 0 && it.title == s.vodName }
+    }
+    val myDownloadById = remember(myDownloadRecords) { myDownloadRecords.associateBy { it.id } }
+    val myActiveProgress = aggregateActiveProgress(myDownloadRecords)
 
     // 挂 trackSelector: 声道偏好(自动/立体声/单声道)经 maxAudioChannelCount 选轨
     val trackSelector = remember { androidx.media3.exoplayer.trackselection.DefaultTrackSelector(context) }
@@ -274,6 +283,9 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
     var showEpSheet by remember { mutableStateOf(false) }
     var showAudioFxSheet by remember { mutableStateOf(false) } // v5.3.0: 播放器内音效弹层
     var showCastSheet by remember { mutableStateOf(false) }
+    var showDownloadChoice by remember { mutableStateOf(false) }
+    var showBatchDownload by remember { mutableStateOf(false) }
+    var recordAction by remember { mutableStateOf<DownloadStore.Record?>(null) }
     var speedBoost by remember { mutableStateOf(false) } // 长按倍速快进畅看中
     var infoExpanded by remember { mutableStateOf(false) } // 简介展开
     val epListLayout by com.zysher.ztv.ZtvPrefs.epListLayoutFlow.collectAsState() // 选集布局: 方格/列表
@@ -676,7 +688,8 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
     }
 
     // 控制层自动隐藏 (播放中 4s)
-    val sheetOpen = showSpeedSheet || showEpSheet || showAudioFxSheet || showCastSheet
+    val sheetOpen = showSpeedSheet || showEpSheet || showAudioFxSheet || showCastSheet ||
+        showDownloadChoice || showBatchDownload
     LaunchedEffect(controllerVisible, isPlaying, scrubbing, barScrubbing, sheetOpen, speedBoost) {
         if (controllerVisible && isPlaying && !scrubbing && !barScrubbing && !sheetOpen && !speedBoost) {
             delay(4000)
@@ -750,6 +763,8 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                 showEpSheet -> showEpSheet = false
                 showAudioFxSheet -> showAudioFxSheet = false
                 showCastSheet -> showCastSheet = false
+                showDownloadChoice -> showDownloadChoice = false
+                showBatchDownload -> showBatchDownload = false
                 landscape ->
                     activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
                 portraitFull -> {
@@ -769,6 +784,8 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
             showEpSheet -> showEpSheet = false
             showAudioFxSheet -> showAudioFxSheet = false
             showCastSheet -> showCastSheet = false
+            showDownloadChoice -> showDownloadChoice = false
+            showBatchDownload -> showBatchDownload = false
         }
     }
 
@@ -806,36 +823,47 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
         }
     }
 
-    // 下载/复制: 供 View 层注入按钮调用, 读 vm 实时会话(按钮生命周期长于组合)
-    fun downloadCurrent() {
+    // v5.4.32: 下载入口支持「下载本集 / 批量下载」；下载记录按剧集缓存并支持离线展示
+    fun enqueueSessionEpisodes(indices: List<Int>, batch: Boolean): Int {
+        val cur = vm.session.value ?: return 0
+        val d = detail.detail
+        cacheSessionVod(d, cur)
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(
+                context,
+                android.Manifest.permission.POST_NOTIFICATIONS,
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notifPermLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        }
+        var added = 0
+        indices.forEach { idx ->
+            val rec = buildDownloadRecord(d, cur, idx, batch) ?: return@forEach
+            if (DownloadStore.enqueue(rec)) added++
+        }
+        if (added > 0) DownloadService.start(context)
+        return added
+    }
+
+    fun downloadSingleCurrent() {
         val cur = vm.session.value ?: return
-        val st = cur.state
-        if (st is AppViewModel.PlayState.Ready) {
-            // Android 13+ 请求通知权限（下载进度可见）
-            if (Build.VERSION.SDK_INT >= 33 &&
-                ContextCompat.checkSelfPermission(
-                    context,
-                    android.Manifest.permission.POST_NOTIFICATIONS,
-                ) != PackageManager.PERMISSION_GRANTED
-            ) {
-                notifPermLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-            }
-            val ok = DownloadStore.enqueue(
-                title = cur.vodName,
-                sub = "第${cur.index + 1}集",
-                url = st.url,
-                headers = st.headers,
-            )
-            if (ok) {
-                DownloadService.start(context)
-                Toast.makeText(context, "已加入下载", Toast.LENGTH_SHORT).show()
-            } else {
-                Toast.makeText(context, "已在下载列表中", Toast.LENGTH_SHORT).show()
-            }
+        val added = enqueueSessionEpisodes(listOf(cur.index), batch = false)
+        if (added > 0) {
+            Toast.makeText(context, "已加入下载", Toast.LENGTH_SHORT).show()
         } else {
-            Toast.makeText(context, "链接解析中，请稍候", Toast.LENGTH_SHORT).show()
+            val epName = cur.episodes.getOrNull(cur.index)?.name.orEmpty()
+            val existing = myDownloadById[downloadRecordId(cur.vodId, cur.sourceIndex, cur.index, epName)]
+            val msg = when (existing?.status) {
+                DownloadStore.Status.DONE -> "该集已下载，可在下载管理中查看"
+                DownloadStore.Status.RUNNING, DownloadStore.Status.QUEUED -> "该集正在下载"
+                DownloadStore.Status.FAILED -> "该集下载失败，可在下载管理中重试"
+                null -> "已在下载列表中"
+            }
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
         }
     }
+
+    // 复制: 供 View 层注入按钮调用, 读 vm 实时会话(按钮生命周期长于组合)
 
     fun copyCurrent() {
         val cur = vm.session.value ?: return
@@ -1554,9 +1582,9 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                         }
                         if (fullscreen) {
                             PlayerIconBtn(Icons.Filled.ContentCopy, "复制") { copyCurrent() }
-                            PlayerIconBtn(Icons.Filled.Download, "下载") { downloadCurrent() }
+                            PlayerDownloadBtn(progress = myActiveProgress) { showDownloadChoice = true }
                         } else {
-                            PlayerIconBtn(Icons.Filled.Download, "下载") { downloadCurrent() }
+                            PlayerDownloadBtn(progress = myActiveProgress) { showDownloadChoice = true }
                             PlayerIconBtn(Icons.Filled.ContentCopy, "复制") { copyCurrent() }
                         }
                         PlayerIconBtn(
@@ -1778,7 +1806,11 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                                         .animateItem(fadeInSpec = tween(350, delayMillis = 60 + (i % 6) * 40))
                                         .padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
                                 ) {
-                                    EpisodeRow(vm, s, i, ep)
+                                    EpisodeRow(
+                                        vm, s, i, ep,
+                                        rec = myDownloadById[downloadRecordId(s.vodId, s.sourceIndex, i, ep.name)],
+                                        onRecordLongClick = { recordAction = it },
+                                    )
                                 }
                             }
                         } else {
@@ -1796,7 +1828,12 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                                 ) {
                                     row.forEachIndexed { colIdx, ep ->
                                         Box(Modifier.weight(1f)) {
-                                            EpisodeCell(vm, s, rowIdx * 4 + colIdx, ep)
+                                            val epIndex = rowIdx * 4 + colIdx
+                                            EpisodeCell(
+                                                vm, s, epIndex, ep,
+                                                rec = myDownloadById[downloadRecordId(s.vodId, s.sourceIndex, epIndex, ep.name)],
+                                                onRecordLongClick = { recordAction = it },
+                                            )
                                         }
                                     }
                                     repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
@@ -2005,10 +2042,76 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
             vm = vm,
             s = s,
             sources = detail.detail?.sources.orEmpty(),
+            existingDownloads = myDownloadById,
+            onRecordLongClick = { recordAction = it },
             onSwitchSource = { vm.switchSource(it, currentPlaybackPosMs()) },
             onDismiss = { showEpSheet = false },
         )
     }
+
+    // ---- 下载入口：下载本集 / 批量下载 ----
+    if (showDownloadChoice) {
+        val curEpName = s.episodes.getOrNull(s.index)?.name?.ifBlank { "第${s.index + 1}集" }
+            ?: "第${s.index + 1}集"
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showDownloadChoice = false },
+            title = { Text("下载", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(Modifier.fillMaxWidth()) {
+                    Text(
+                        "请选择下载方式",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Button(
+                        onClick = {
+                            com.zysher.ztv.ui.util.Haptics.tap()
+                            showDownloadChoice = false
+                            downloadSingleCurrent()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("下载本集 · $curEpName") }
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = {
+                            com.zysher.ztv.ui.util.Haptics.tap()
+                            showDownloadChoice = false
+                            showBatchDownload = true
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("批量下载") }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    com.zysher.ztv.ui.util.Haptics.tap()
+                    showDownloadChoice = false
+                }) { Text("取消") }
+            },
+        )
+    }
+    if (showBatchDownload) {
+        val maxSelect by com.zysher.ztv.ZtvPrefs.batchDownloadMaxFlow.collectAsState()
+        BatchDownloadDialog(
+            episodes = s.episodes,
+            vodId = s.vodId,
+            sourceIndex = s.sourceIndex,
+            existingById = myDownloadById,
+            maxSelect = maxSelect,
+            onConfirm = { indices ->
+                showBatchDownload = false
+                val added = enqueueSessionEpisodes(indices, batch = true)
+                if (added > 0) {
+                    Toast.makeText(context, "已加入批量下载 $added 集", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(context, "所选剧集已在下载列表中", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onDismiss = { showBatchDownload = false },
+        )
+    }
+    DownloadRecordDialog(rec = recordAction, onDismiss = { recordAction = null })
     } // v5.4.10: 关闭全屏粒子层外层 Box
 }
 
@@ -2175,6 +2278,8 @@ private fun EpisodeSheet(
     vm: AppViewModel,
     s: AppViewModel.Session,
     sources: List<com.zysher.ztv.data.PlaySource>,
+    existingDownloads: Map<String, DownloadStore.Record>,
+    onRecordLongClick: (DownloadStore.Record) -> Unit,
     onSwitchSource: (Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -2236,7 +2341,11 @@ private fun EpisodeSheet(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 itemsIndexed(s.episodes) { i, ep ->
-                    EpisodeCell(vm, s, i, ep)
+                    EpisodeCell(
+                        vm, s, i, ep,
+                        rec = existingDownloads[downloadRecordId(s.vodId, s.sourceIndex, i, ep.name)],
+                        onRecordLongClick = onRecordLongClick,
+                    )
                 }
             }
             Spacer(Modifier.height(20.dp))
@@ -2376,101 +2485,397 @@ private fun SourceChip(text: String, selected: Boolean, onClick: () -> Unit) {
     }
 }
 
-/** 方格模式: 单个选集方格——等宽(weight) 等高(40dp) 固定尺寸，黑白规范 */
+/** 方格模式: 单个选集方格——等宽(weight) 等高(40dp) 固定尺寸，黑白规范；附带下载状态 */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun EpisodeCell(vm: AppViewModel, s: AppViewModel.Session, i: Int, ep: Episode) {
+private fun EpisodeCell(
+    vm: AppViewModel,
+    s: AppViewModel.Session,
+    i: Int,
+    ep: Episode,
+    rec: DownloadStore.Record? = null,
+    onRecordLongClick: (DownloadStore.Record) -> Unit = {},
+) {
     val current = i == s.index
     val resolving = current && s.state is AppViewModel.PlayState.Resolving
     val solid = monoSolid()
     val invert = monoInvert()
-    Row(
+    val done = rec?.status == DownloadStore.Status.DONE
+    val failed = rec?.status == DownloadStore.Status.FAILED
+    val running = rec?.status == DownloadStore.Status.RUNNING
+    val queued = rec?.status == DownloadStore.Status.QUEUED
+    val progress = if (running && rec != null && rec.total > 0) {
+        (rec.done.toFloat() / rec.total.toFloat()).coerceIn(0f, 1f)
+    } else 0f
+    Box(
         Modifier
             .fillMaxWidth()
-            .height(40.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(
-                when {
-                    resolving -> solid.copy(alpha = 0.45f)
-                    current -> solid
-                    else -> solid.copy(alpha = 0.08f)
-                },
-            )
-            .clickable {
-                com.zysher.ztv.ui.util.Haptics.tap()
-                vm.playEpisodeAt(i)
-            },
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
+            .height(40.dp),
     ) {
-        if (current) {
-            Icon(
-                Icons.Filled.PlayArrow,
-                contentDescription = null,
-                tint = invert,
-                modifier = Modifier.size(13.dp),
+        Row(
+            Modifier
+                .fillMaxSize()
+                .clip(RoundedCornerShape(10.dp))
+                .background(
+                    when {
+                        resolving -> solid.copy(alpha = 0.45f)
+                        current -> solid
+                        else -> solid.copy(alpha = 0.08f)
+                    },
+                )
+                .combinedClickable(
+                    onClick = {
+                        com.zysher.ztv.ui.util.Haptics.tap()
+                        vm.playEpisodeAt(i)
+                    },
+                    onLongClick = {
+                        if (rec != null) {
+                            com.zysher.ztv.ui.util.Haptics.tick()
+                            onRecordLongClick(rec)
+                        }
+                    },
+                ),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (current) {
+                Icon(
+                    Icons.Filled.PlayArrow,
+                    contentDescription = null,
+                    tint = invert,
+                    modifier = Modifier.size(13.dp),
+                )
+                Spacer(Modifier.width(3.dp))
+            }
+            Text(
+                ep.name.ifBlank { "第${i + 1}集" },
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (current) FontWeight.Bold else FontWeight.Normal,
+                color = if (current) invert else solid,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
-            Spacer(Modifier.width(3.dp))
         }
-        Text(
-            ep.name.ifBlank { "第${i + 1}集" },
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = if (current) FontWeight.Bold else FontWeight.Normal,
-            color = if (current) invert else solid,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        if (running) {
+            DownloadProgressBorder(
+                progress = progress,
+                modifier = Modifier.matchParentSize(),
+                color = MaterialTheme.colorScheme.primary,
+            )
+        } else if (queued) {
+            DownloadProgressBorder(
+                progress = 0f,
+                modifier = Modifier.matchParentSize(),
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
+            )
+        }
+        if (done) {
+            DownloadStatusDot(
+                color = Color(0xFF22C55E),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(3.dp),
+                size = 7.dp,
+            )
+        } else if (failed) {
+            DownloadStatusDot(
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(3.dp),
+                size = 7.dp,
+            )
+        }
     }
 }
 
-/** 列表模式: 一行一集（46dp 等高，黑白规范） */
+/** 列表模式: 一行一集（46dp 等高，黑白规范）；附带下载状态 */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun EpisodeRow(vm: AppViewModel, s: AppViewModel.Session, i: Int, ep: Episode) {
+private fun EpisodeRow(
+    vm: AppViewModel,
+    s: AppViewModel.Session,
+    i: Int,
+    ep: Episode,
+    rec: DownloadStore.Record? = null,
+    onRecordLongClick: (DownloadStore.Record) -> Unit = {},
+) {
     val current = i == s.index
     val resolving = current && s.state is AppViewModel.PlayState.Resolving
     val solid = monoSolid()
     val invert = monoInvert()
-    Row(
+    val done = rec?.status == DownloadStore.Status.DONE
+    val failed = rec?.status == DownloadStore.Status.FAILED
+    val running = rec?.status == DownloadStore.Status.RUNNING
+    val queued = rec?.status == DownloadStore.Status.QUEUED
+    val progress = if (running && rec != null && rec.total > 0) {
+        (rec.done.toFloat() / rec.total.toFloat()).coerceIn(0f, 1f)
+    } else 0f
+    Box(
         Modifier
             .fillMaxWidth()
-            .height(46.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(
-                when {
-                    resolving -> solid.copy(alpha = 0.45f)
-                    current -> solid
-                    else -> solid.copy(alpha = 0.06f)
-                },
-            )
-            .clickable {
-                com.zysher.ztv.ui.util.Haptics.tap()
-                vm.playEpisodeAt(i)
-            }
-            .padding(horizontal = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .height(46.dp),
     ) {
-        if (current) {
-            Icon(
-                Icons.Filled.PlayArrow,
-                contentDescription = null,
-                tint = invert,
-                modifier = Modifier.size(14.dp),
+        Row(
+            Modifier
+                .fillMaxSize()
+                .clip(RoundedCornerShape(10.dp))
+                .background(
+                    when {
+                        resolving -> solid.copy(alpha = 0.45f)
+                        current -> solid
+                        else -> solid.copy(alpha = 0.06f)
+                    },
+                )
+                .combinedClickable(
+                    onClick = {
+                        com.zysher.ztv.ui.util.Haptics.tap()
+                        vm.playEpisodeAt(i)
+                    },
+                    onLongClick = {
+                        if (rec != null) {
+                            com.zysher.ztv.ui.util.Haptics.tick()
+                            onRecordLongClick(rec)
+                        }
+                    },
+                )
+                .padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (current) {
+                Icon(
+                    Icons.Filled.PlayArrow,
+                    contentDescription = null,
+                    tint = invert,
+                    modifier = Modifier.size(14.dp),
+                )
+                Spacer(Modifier.width(5.dp))
+            }
+            Text(
+                "第${i + 1}集",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (current) FontWeight.Bold else FontWeight.Normal,
+                color = if (current) invert else solid,
             )
-            Spacer(Modifier.width(5.dp))
+            Spacer(Modifier.width(10.dp))
+            Text(
+                ep.name,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (current) invert else solid.copy(alpha = 0.75f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
-        Text(
-            "第${i + 1}集",
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = if (current) FontWeight.Bold else FontWeight.Normal,
-            color = if (current) invert else solid,
-        )
-        Spacer(Modifier.width(10.dp))
-        Text(
-            ep.name,
-            style = MaterialTheme.typography.labelMedium,
-            color = if (current) invert else solid.copy(alpha = 0.75f),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        if (running) {
+            DownloadProgressBorder(
+                progress = progress,
+                modifier = Modifier.matchParentSize(),
+                color = MaterialTheme.colorScheme.primary,
+            )
+        } else if (queued) {
+            DownloadProgressBorder(
+                progress = 0f,
+                modifier = Modifier.matchParentSize(),
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
+            )
+        }
+        if (done) {
+            DownloadStatusDot(
+                color = Color(0xFF22C55E),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(4.dp),
+                size = 7.dp,
+            )
+        } else if (failed) {
+            DownloadStatusDot(
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(4.dp),
+                size = 7.dp,
+            )
+        }
+    }
+}
+
+/** 批量下载选集弹窗：手动勾选，最多 maxSelect 集；已存在下载记录的集数不可选并显示状态 */
+@Composable
+private fun BatchDownloadDialog(
+    episodes: List<Episode>,
+    vodId: Long,
+    sourceIndex: Int,
+    existingById: Map<String, DownloadStore.Record>,
+    maxSelect: Int,
+    onConfirm: (List<Int>) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val dialogContext = LocalContext.current
+    var selected by remember { mutableStateOf(listOf<Int>()) }
+    val available = remember(episodes, existingById, vodId, sourceIndex) {
+        episodes.indices.filter { i ->
+            existingById[downloadRecordId(vodId, sourceIndex, i, episodes[i].name)] == null
+        }
+    }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("批量下载", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(Modifier.fillMaxWidth()) {
+                Text(
+                    "已选 ${selected.size}/$maxSelect · 一次最多下载 $maxSelect 集",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (selected.size >= maxSelect) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(10.dp))
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(4),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(300.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    itemsIndexed(episodes) { i, ep ->
+                        val rec = existingById[downloadRecordId(vodId, sourceIndex, i, ep.name)]
+                        val isSelected = i in selected
+                        BatchDownloadCell(
+                            label = ep.name.ifBlank { "第${i + 1}集" },
+                            selected = isSelected,
+                            rec = rec,
+                            onClick = {
+                                if (rec == null) {
+                                    com.zysher.ztv.ui.util.Haptics.tap()
+                                    selected = if (isSelected) {
+                                        selected - i
+                                    } else if (selected.size < maxSelect) {
+                                        selected + i
+                                    } else {
+                                        Toast.makeText(
+                                            dialogContext,
+                                            "一次最多选择 $maxSelect 集",
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                        selected
+                                    }
+                                }
+                            },
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(selected) },
+                enabled = selected.isNotEmpty(),
+            ) { Text("一键下载（${selected.size}）") }
+        },
+        dismissButton = {
+            Row {
+                TextButton(
+                    onClick = {
+                        val remain = available.filter { it !in selected }
+                            .take((maxSelect - selected.size).coerceAtLeast(0))
+                        if (remain.isNotEmpty()) {
+                            com.zysher.ztv.ui.util.Haptics.tap()
+                            selected = selected + remain
+                        }
+                    },
+                    enabled = selected.size < maxSelect && available.any { it !in selected },
+                ) { Text("全选") }
+                TextButton(onClick = {
+                    com.zysher.ztv.ui.util.Haptics.tap()
+                    onDismiss()
+                }) { Text("取消") }
+            }
+        },
+    )
+}
+
+@Composable
+private fun BatchDownloadCell(
+    label: String,
+    selected: Boolean,
+    rec: DownloadStore.Record?,
+    onClick: () -> Unit,
+) {
+    val done = rec?.status == DownloadStore.Status.DONE
+    val failed = rec?.status == DownloadStore.Status.FAILED
+    val running = rec?.status == DownloadStore.Status.RUNNING
+    val queued = rec?.status == DownloadStore.Status.QUEUED
+    val progress = if (running && rec != null && rec.total > 0) {
+        (rec.done.toFloat() / rec.total.toFloat()).coerceIn(0f, 1f)
+    } else 0f
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(40.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .clip(RoundedCornerShape(9.dp))
+                .background(
+                    when {
+                        selected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.20f)
+                        rec != null -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f)
+                    },
+                )
+                .then(
+                    if (selected) Modifier.border(
+                        2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(9.dp),
+                    ) else Modifier
+                )
+                .clickable(enabled = rec == null, onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                color = MaterialTheme.colorScheme.onSurface.copy(
+                    alpha = if (rec != null) 0.45f else 1f,
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+        }
+        if (running) {
+            DownloadProgressBorder(
+                progress = progress,
+                modifier = Modifier.matchParentSize(),
+            )
+        } else if (queued) {
+            DownloadProgressBorder(
+                progress = 0f,
+                modifier = Modifier.matchParentSize(),
+                trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
+            )
+        }
+        if (done) {
+            DownloadStatusDot(
+                color = Color(0xFF22C55E),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(3.dp),
+                size = 7.dp,
+            )
+        } else if (failed) {
+            DownloadStatusDot(
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(3.dp),
+                size = 7.dp,
+            )
+        }
     }
 }
 
@@ -2948,6 +3353,53 @@ private class ZoomController {
         offX = 0f
         offY = 0f
         apply()
+    }
+}
+
+/** 下载按钮：该视频有下载任务时外圈跑进度条（环形），无任务时普通图标 */
+@Composable
+private fun PlayerDownloadBtn(progress: Float?, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .size(38.dp)
+            .clip(RoundedCornerShape(50))
+            .clickable {
+                com.zysher.ztv.ui.util.Haptics.tap()
+                onClick()
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        if (progress != null) {
+            if (progress > 0f) {
+                CircularProgressIndicator(
+                    progress = { progress.coerceIn(0f, 1f) },
+                    modifier = Modifier.size(34.dp),
+                    strokeWidth = 2.dp,
+                    color = Color.White,
+                    trackColor = Color.White.copy(alpha = 0.22f),
+                )
+            } else {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(34.dp),
+                    strokeWidth = 2.dp,
+                    color = Color.White,
+                    trackColor = Color.White.copy(alpha = 0.22f),
+                )
+            }
+            Icon(
+                Icons.Filled.Download,
+                contentDescription = "下载",
+                tint = Color.White,
+                modifier = Modifier.size(16.dp),
+            )
+        } else {
+            Icon(
+                Icons.Filled.Download,
+                contentDescription = "下载",
+                tint = Color.White,
+                modifier = Modifier.size(21.dp),
+            )
+        }
     }
 }
 

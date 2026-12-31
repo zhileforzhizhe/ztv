@@ -25,9 +25,17 @@ sealed interface Route : NavKey {
     @Serializable
     data class Player(val vodId: Long) : Route
 
-    /** 下载管理（设置页入口，查看历史下载） */
+    /** 下载管理（设置页入口，按影视作品分组） */
     @Serializable
     data object Downloads : Route
+
+    /** 下载设置（下载管理二级页：单集/批量线程、并发任务、单次上限） */
+    @Serializable
+    data object DownloadSettings : Route
+
+    /** 下载详情（某部剧的下载剧集页） */
+    @Serializable
+    data class DownloadDetail(val vodId: Long, val title: String = "") : Route
 
     /** 播放历史（设置页入口，断点续播入口） */
     @Serializable

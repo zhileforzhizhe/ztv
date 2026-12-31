@@ -1,8 +1,7 @@
 package com.zysher.ztv.ui
 
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -15,35 +14,42 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.zysher.ztv.download.DownloadStore
+import com.zysher.ztv.ui.navigation.LocalNavigator
+import com.zysher.ztv.ui.navigation.Route
 import com.zysher.ztv.ui.theme.LocalEnableBlur
+import com.zysher.ztv.ui.util.GlassCard
 import com.zysher.ztv.ui.util.TopImmersiveBar
 import com.zysher.ztv.ui.util.monetActive
 import com.zysher.ztv.ui.util.monetBarTint
-import com.zysher.ztv.ui.util.monetBarSolid
 import com.zysher.ztv.ui.util.monetGradient
 import com.zysher.ztv.ui.util.rememberBlurBackdrop
-import top.yukonga.miuix.kmp.basic.Card
-import com.zysher.ztv.ui.util.GlassCard
 import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
 import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
@@ -54,24 +60,38 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Back
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-/**
- * 下载管理页：历史下载列表（进行中/已完成/失败），
- * 完成项可点击播放（外部播放器）或删除。
- */
+private data class DownloadGroup(
+    val key: String,
+    val vodId: Long,
+    val title: String,
+    val records: List<DownloadStore.Record>,
+)
+
+/** 下载管理：按影视作品分组（一部剧/电影一个条目，可点进详情、可整部删除） */
 @Composable
 fun DownloadsScreen(onBack: () -> Unit) {
-    val context = LocalContext.current
     val records by DownloadStore.records.collectAsState()
+    val navigator = LocalNavigator.current
     val scrollBehavior = MiuixScrollBehavior()
     val enableBlur = LocalEnableBlur.current
     val backdrop = rememberBlurBackdrop(enableBlur)
-    // v5.0.3: 全页莫奈渐变背景 + 顶栏跟随背景着色
     val monetOn = monetActive()
     val barTint = monetBarTint()
+    var deleteGroup by remember { mutableStateOf<DownloadGroup?>(null) }
 
-    // v5.4.2: 渐变画在 Scaffold 后 + 顶栏纯透明（颜色统一）；内容层喂 backdrop
-    // v5.4.4 残影修复: 根容器补实底（containerColor=Transparent 后半透明渐变下无实底,
-    // 推入页透出 MainApp 页面 = 用户看到的"上一页残影"）
+    val groups = remember(records) {
+        records.groupBy { downloadGroupKey(it) }.map { (key, list) ->
+            val sorted = list.sortedByDescending { it.ts }
+            val first = sorted.first()
+            DownloadGroup(
+                key = key,
+                vodId = if (list.any { it.vodId > 0 }) list.firstOrNull { it.vodId > 0 }!!.vodId else 0L,
+                title = first.title,
+                records = sorted,
+            )
+        }.sortedByDescending { g -> g.records.maxOf { it.ts } }
+    }
+
     Box(
         Modifier
             .fillMaxSize()
@@ -90,10 +110,7 @@ fun DownloadsScreen(onBack: () -> Unit) {
                                 com.zysher.ztv.ui.util.Haptics.tap()
                                 onBack()
                             }) {
-                                MiuixIcon(
-                                    imageVector = MiuixIcons.Back,
-                                    contentDescription = "返回",
-                                )
+                                MiuixIcon(imageVector = MiuixIcons.Back, contentDescription = "返回")
                             }
                         },
                         scrollBehavior = scrollBehavior,
@@ -102,139 +119,179 @@ fun DownloadsScreen(onBack: () -> Unit) {
             },
             popupHost = { },
         ) { innerPadding ->
-        if (records.isEmpty()) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("暂无下载记录", style = MaterialTheme.typography.bodyMedium)
+            if (groups.isEmpty()) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text("暂无下载记录", style = MaterialTheme.typography.bodyMedium)
+                }
+                return@Scaffold
             }
-            return@Scaffold
-        }
-        LazyColumn(
-            Modifier
-                .fillMaxSize()
-                .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)
-                .padding(horizontal = 12.dp),
-            contentPadding = innerPadding,
-        ) {
-            items(records, key = { it.id }) { rec ->
-                GlassCard(
-                    modifier = Modifier
-                        .padding(top = 10.dp)
-                        .fillMaxWidth(),
-                ) {
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        // 状态指示
-                        Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
-                            when (rec.status) {
-                                DownloadStore.Status.QUEUED, DownloadStore.Status.RUNNING ->
-                                    CircularProgressIndicator(
-                                        progress = { if (rec.total > 0) rec.done.toFloat() / rec.total else 0f },
-                                        modifier = Modifier.size(24.dp),
-                                        strokeWidth = 2.dp,
-                                    )
-
-                                DownloadStore.Status.DONE -> Icon(
-                                    Icons.Filled.PlayArrow,
-                                    contentDescription = "播放",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                )
-
-                                DownloadStore.Status.FAILED -> Box(
-                                    Modifier
-                                        .size(10.dp)
-                                        .background(
-                                            MaterialTheme.colorScheme.error,
-                                            CircleShape,
-                                        ),
-                                )
-                            }
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                rec.title + rec.sub,
-                                style = MaterialTheme.typography.bodyMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Spacer(Modifier.height(3.dp))
-                            Text(
-                                statusText(rec),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        // 操作
-                        if (rec.status == DownloadStore.Status.DONE && rec.localUri != null) {
-                            TextButton(onClick = {
-                                com.zysher.ztv.ui.util.Haptics.tap()
-                                playLocal(context, rec.localUri!!)
-                            }) {
-                                Text("播放")
-                            }
-                        }
-                        if (rec.status == DownloadStore.Status.FAILED) {
-                            TextButton(onClick = {
-                                com.zysher.ztv.ui.util.Haptics.tap()
-                                DownloadStore.update(rec.id) { it.copy(status = DownloadStore.Status.QUEUED, done = 0) }
-                                com.zysher.ztv.download.DownloadService.start(context)
-                            }) {
-                                Text("重试")
-                            }
-                        }
-                        IconButton(onClick = {
+            LazyColumn(
+                Modifier
+                    .fillMaxSize()
+                    .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)
+                    .padding(horizontal = 12.dp),
+                contentPadding = innerPadding,
+            ) {
+                items(groups, key = { it.key }) { g ->
+                    DownloadGroupCard(
+                        group = g,
+                        onClick = {
+                            com.zysher.ztv.ui.util.Haptics.tap()
+                            navigator.push(Route.DownloadDetail(g.vodId, g.title))
+                        },
+                        onDelete = {
                             com.zysher.ztv.ui.util.Haptics.tick()
-                            // 同时删除已落盘文件
-                            rec.localUri?.let { uri ->
-                                runCatching { context.contentResolver.delete(Uri.parse(uri), null, null) }
-                            }
-                            DownloadStore.remove(rec.id)
-                        }) {
-                            Icon(
-                                Icons.Filled.Delete,
-                                contentDescription = "删除",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                            deleteGroup = g
+                        },
+                    )
+                }
+                item { Spacer(Modifier.height(24.dp)) }
+            }
+        }
+    }
+
+    val deleting = deleteGroup
+    if (deleting != null) {
+        AlertDialog(
+            onDismissRequest = { deleteGroup = null },
+            title = { Text("删除整部剧", style = MaterialTheme.typography.titleMedium) },
+            text = {
+                Text("确定删除《${deleting.title}》的全部 ${deleting.records.size} 个下载记录及本地文件吗？正在下载的任务也会被取消。")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    com.zysher.ztv.ui.util.Haptics.tick()
+                    deleting.records.forEach { DownloadStore.removeAndCleanup(it.id) }
+                    if (deleting.vodId > 0) DownloadStore.removeCachedVod(deleting.vodId)
+                    deleteGroup = null
+                }) { Text("删除", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    com.zysher.ztv.ui.util.Haptics.tap()
+                    deleteGroup = null
+                }) { Text("取消") }
+            },
+        )
+    }
+}
+
+@Composable
+private fun DownloadGroupCard(
+    group: DownloadGroup,
+    onClick: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val first = group.records.first()
+    val cover = group.records.firstNotNullOfOrNull { it.cover.takeIf { c -> c.isNotBlank() } }.orEmpty()
+    val year = group.records.firstNotNullOfOrNull { it.year.takeIf { c -> c.isNotBlank() } }.orEmpty()
+    val area = group.records.firstNotNullOfOrNull { it.area.takeIf { c -> c.isNotBlank() } }.orEmpty()
+    val remarks = group.records.firstNotNullOfOrNull { it.remarks.takeIf { c -> c.isNotBlank() } }.orEmpty()
+    val meta = listOf(year, area, remarks).filter { it.isNotBlank() }.joinToString(" · ")
+    val done = group.records.count { it.status == DownloadStore.Status.DONE }
+    val failed = group.records.count { it.status == DownloadStore.Status.FAILED }
+    val active = group.records.count {
+        it.status == DownloadStore.Status.RUNNING || it.status == DownloadStore.Status.QUEUED
+    }
+    val progress = aggregateActiveProgress(group.records)
+    val status = buildString {
+        if (active > 0) append("下载中 $active 项 · ")
+        append("已下载 $done 集")
+        if (failed > 0) append(" · 失败 $failed 集")
+    }
+
+    GlassCard(
+        modifier = Modifier
+            .padding(top = 10.dp)
+            .fillMaxWidth(),
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                Modifier
+                    .weight(1f)
+                    .clickable(onClick = onClick),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier
+                        .size(width = 64.dp, height = 86.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (cover.isNotBlank()) {
+                        AsyncImage(
+                            model = cover,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        Icon(
+                            Icons.Filled.Movie,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        group.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (meta.isNotBlank()) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            meta,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Spacer(Modifier.height(5.dp))
+                    Text(
+                        status,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (progress != null) {
+                        Spacer(Modifier.height(6.dp))
+                        LinearProgressIndicator(
+                            progress = { progress },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(3.dp)
+                                .clip(RoundedCornerShape(50)),
+                        )
+                    } else {
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            "${group.records.size} 个下载任务",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                        )
                     }
                 }
             }
-            item { Spacer(Modifier.height(24.dp)) }
+            IconButton(onClick = onDelete) {
+                Icon(
+                    Icons.Filled.Delete,
+                    contentDescription = "删除整部剧",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
-        }
-    }
-    }
-
-
-/** 字节数 → 人类可读（以 MB 为主单位：≥1GB 用 GB，其余一律 MB，不显示 B/KB 小单位） */
-private fun formatBytes(b: Long): String = when {
-    b >= 1L shl 30 -> String.format("%.2f GB", b / 1073741824.0)
-    else -> String.format("%.1f MB", b / 1048576.0)
-}
-
-private fun statusText(rec: DownloadStore.Record): String = when (rec.status) {
-    DownloadStore.Status.QUEUED -> "排队中"
-    DownloadStore.Status.RUNNING ->
-        if (rec.total > 0) "下载中 ${formatBytes(rec.done)} / ${formatBytes(rec.total)}（${rec.done * 100 / rec.total}%）"
-        else "下载中"
-
-    DownloadStore.Status.DONE -> "已完成 · ${formatBytes(rec.total)} · Downloads/ZTV"
-    DownloadStore.Status.FAILED -> "失败：${rec.error ?: "未知错误"}"
-}
-
-private fun playLocal(context: android.content.Context, uriStr: String) {
-    runCatching {
-        context.startActivity(
-            Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(Uri.parse(uriStr), "video/*")
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-            },
-        )
     }
 }
