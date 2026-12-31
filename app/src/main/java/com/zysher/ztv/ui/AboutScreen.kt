@@ -63,7 +63,7 @@ import kotlin.math.sin
  * - 整页纯黑底 + 缓慢流动的黑金极光/金尘动态背景（Canvas 轻量绘制）
  * - 顶部居中大圆角矩形应用图标（金色描边 + 柔光晕）
  * - 金色渐变「ZTV」标题、白色正文；
- * - 当前版本 / 版本号 / 包名 + 软件介绍（DeepSeek 全自动自主搭建，仅供逆向与调试学习，24 小时内自行删除）
+ * - 当前版本 / 版本号 / 包名 + 软件介绍（DeepSeek 全自动自主搭建，仅供研究与调试学习，24 小时内自行删除）
  */
 @Composable
 fun AboutScreen(onBack: () -> Unit) {
@@ -290,7 +290,7 @@ fun AboutScreen(onBack: () -> Unit) {
                         Text(
                             text = "本软件由 DeepSeek 全自动自主搭建、搜集数据而成，" +
                                 "目的在于把网络上找到的公开接口整合到一个美观、顺手的界面里，" +
-                                "供逆向分析与调试学习使用。\n\n" +
+                                "供研究分析与调试学习使用。\n\n" +
                                 "全部内容来自第三方公开接口，本软件不存储、不分发任何媒体资源。" +
                                 "如果你已经研究清楚，请在 24 小时内自行删除。",
                             color = whiteSoft,
@@ -304,7 +304,7 @@ fun AboutScreen(onBack: () -> Unit) {
             Spacer(Modifier.height(22.dp))
 
             Text(
-                text = "仅供逆向与调试学习 · 请于 24 小时内自行删除",
+                text = "仅供研究与调试学习 · 请于 24 小时内自行删除",
                 color = gold.copy(alpha = 0.62f),
                 fontSize = 11.sp,
                 letterSpacing = 1.sp,
