@@ -415,7 +415,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         _detail.value = DetailUi(vodId = vodId, loading = false, detail = d, selectedSource = si)
                         val old = DownloadStore.cachedVod(vodId)
                         val sameCache = old == null ||
-                            (old.sourceCode == src.code && old.sourceIndex == si) ||
+                            (old.sourceCode == src.code && old.sourceCode.isNotBlank()) ||
                             (old.sourceCode.isBlank() && old.sourceIndex == si)
                         if (sameCache) {
                             DownloadStore.cacheVod(
@@ -440,7 +440,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                             vodId = vodId,
                             vodName = d.name,
                             source = src,
-                            sourceIndex = if (lockedSourceIndex >= 0) lockedSourceIndex else si,
+                            // v5.4.36: 用按 sourceCode 重新解析出的 si，不能沿用旧 index
+                            sourceIndex = si,
                             episodes = src.episodes,
                             index = 0,
                             state = PlayState.Idle,
@@ -459,13 +460,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }.sortedBy { it.episodeIndex }
             val cached = if (vodId > 0) DownloadStore.cachedVod(vodId) else null
             val meta = all.firstOrNull()
-            val si = if (lockedSourceIndex >= 0) lockedSourceIndex else meta?.sourceIndex ?: 0
             val code = lockedSourceCode.ifBlank { meta?.sourceCode.orEmpty() }
             val srcName = lockedSourceName.ifBlank { meta?.sourceName.orEmpty() }
+            // v5.4.36: 优先按 sourceCode 匹配缓存（线路顺序变化后 index 可能已不同）
             val cacheMatches = cached != null && (
-                (code.isNotBlank() && cached.sourceCode == code && cached.sourceIndex == si) ||
-                    (cached.sourceCode.isBlank() && cached.sourceIndex == si)
+                (code.isNotBlank() && cached.sourceCode == code) ||
+                    (cached.sourceCode.isBlank() && cached.sourceIndex ==
+                        (if (lockedSourceIndex >= 0) lockedSourceIndex else meta?.sourceIndex ?: 0))
                 )
+            val si = when {
+                cacheMatches && cached != null -> cached.sourceIndex
+                lockedSourceIndex >= 0 -> lockedSourceIndex
+                else -> meta?.sourceIndex ?: 0
+            }
             val vodName = cached?.name?.takeIf { it.isNotBlank() }
                 ?: meta?.title?.takeIf { it.isNotBlank() }
                 ?: title.ifBlank { "未命名影片" }
@@ -549,8 +556,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         } else if (rec.vodId > 0 || rec.title != title) {
             return false
         }
-        if (lockedSourceCode.isNotBlank() && rec.sourceCode.isNotBlank() && rec.sourceCode != lockedSourceCode) {
-            return false
+        if (lockedSourceCode.isNotBlank()) {
+            if (rec.sourceCode.isNotBlank()) return rec.sourceCode == lockedSourceCode
+            // 旧记录没有 sourceCode：退回按 index 匹配
         }
         if (lockedSourceIndex >= 0 && rec.sourceIndex != lockedSourceIndex) return false
         return true

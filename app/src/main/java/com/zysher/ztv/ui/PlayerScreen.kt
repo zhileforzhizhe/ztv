@@ -198,12 +198,33 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
         return
     }
     val downloadRecords by DownloadStore.records.collectAsState()
-    val myDownloadRecords = remember(downloadRecords, s.vodId, s.vodName, s.sourceIndex, s.downloadMode) {
+    val myDownloadRecords = remember(downloadRecords, s.vodId, s.vodName, s.sourceIndex, s.source.code) {
         val base = if (s.vodId > 0) downloadRecords.filter { it.vodId == s.vodId }
         else downloadRecords.filter { it.vodId <= 0 && it.title == s.vodName }
-        if (s.downloadMode) base.filter { it.sourceIndex == s.sourceIndex } else base
+        // v5.4.36: 按 sourceCode 归属当前线路（线路顺序变化后旧记录 index 可能不同）
+        base.filter { downloadRecordMatchesSource(it, s.sourceIndex, s.source.code) }
     }
-    val myDownloadById = remember(myDownloadRecords) { myDownloadRecords.associateBy { it.id } }
+    // 兼容旧记录 id：同时把记录映射到当前会话的集数 key，线路顺序变化后绿点/进度条/长按仍对得上
+    val myDownloadById = remember(myDownloadRecords, s.episodes, s.sourceIndex, s.vodId) {
+        val map = HashMap<String, DownloadStore.Record>()
+        myDownloadRecords.forEach { rec ->
+            map[rec.id] = rec
+            val byName = if (rec.episodeName.isNotBlank()) {
+                s.episodes.indexOfFirst { it.name == rec.episodeName }
+            } else -1
+            val epIdx = when {
+                byName >= 0 -> byName
+                rec.episodeIndex in s.episodes.indices &&
+                    (rec.episodeName.isBlank() || s.episodes[rec.episodeIndex].name == rec.episodeName) ->
+                    rec.episodeIndex
+                else -> -1
+            }
+            if (epIdx >= 0) {
+                map[downloadRecordId(s.vodId, s.sourceIndex, epIdx, s.episodes[epIdx].name)] = rec
+            }
+        }
+        map
+    }
     val myActiveProgress = aggregateActiveProgress(myDownloadRecords)
     val onlineNow by rememberIsOnline()
     fun downloadRecordFor(epIndex: Int): DownloadStore.Record? {
@@ -878,12 +899,29 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
             notifPermLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
         }
         var added = 0
+        var retried = 0
         indices.forEach { idx ->
+            val ep = cur.episodes.getOrNull(idx) ?: return@forEach
+            // v5.4.36: 按源 + 集名查已有记录，避免线路顺序变化/旧 id 造成重复下载；
+            // 已失败的集直接断点重试而不是新建一条。
+            val existing = DownloadStore.records.value.firstOrNull { ex ->
+                ex.vodId == cur.vodId &&
+                    downloadRecordMatchesSource(ex, cur.sourceIndex, cur.source.code) &&
+                    ((ex.episodeName.isNotBlank() && ex.episodeName == ep.name) ||
+                        (ex.episodeName.isBlank() && ex.episodeIndex == idx))
+            }
+            if (existing != null) {
+                if (existing.status == DownloadStore.Status.FAILED) {
+                    DownloadStore.retry(existing.id)
+                    retried++
+                }
+                return@forEach
+            }
             val rec = buildDownloadRecord(d, cur, idx, batch) ?: return@forEach
             if (DownloadStore.enqueue(rec)) added++
         }
-        if (added > 0) DownloadService.start(context)
-        return added
+        if (added > 0 || retried > 0) DownloadService.start(context)
+        return added + retried
     }
 
     fun downloadSingleCurrent() {
@@ -2751,21 +2789,44 @@ private fun EpisodeCell(
             )
         }
         if (done) {
-            DownloadStatusDot(
-                color = Color(0xFF22C55E),
-                modifier = Modifier
+            Box(
+                Modifier
                     .align(Alignment.TopEnd)
-                    .padding(3.dp),
-                size = 7.dp,
-            )
+                    .size(24.dp)
+                    .clickable(enabled = rec != null) {
+                        if (rec != null) {
+                            com.zysher.ztv.ui.util.Haptics.tick()
+                            onRecordLongClick(rec)
+                        }
+                    },
+                contentAlignment = Alignment.TopEnd,
+            ) {
+                DownloadStatusDot(
+                    color = Color(0xFF22C55E),
+                    modifier = Modifier.padding(3.dp),
+                    size = 7.dp,
+                )
+            }
         } else if (failed) {
-            DownloadStatusDot(
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier
+            // v5.4.36: 点红点直接弹「重试 / 放弃」；长按整格同样打开操作弹窗
+            Box(
+                Modifier
                     .align(Alignment.TopEnd)
-                    .padding(3.dp),
-                size = 7.dp,
-            )
+                    .size(24.dp)
+                    .clickable(enabled = rec != null) {
+                        if (rec != null) {
+                            com.zysher.ztv.ui.util.Haptics.tick()
+                            onRecordLongClick(rec)
+                        }
+                    },
+                contentAlignment = Alignment.TopEnd,
+            ) {
+                DownloadStatusDot(
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(3.dp),
+                    size = 7.dp,
+                )
+            }
         }
     }
 }
@@ -2867,21 +2928,43 @@ private fun EpisodeRow(
             )
         }
         if (done) {
-            DownloadStatusDot(
-                color = Color(0xFF22C55E),
-                modifier = Modifier
+            Box(
+                Modifier
                     .align(Alignment.TopEnd)
-                    .padding(4.dp),
-                size = 7.dp,
-            )
+                    .size(24.dp)
+                    .clickable(enabled = rec != null) {
+                        if (rec != null) {
+                            com.zysher.ztv.ui.util.Haptics.tick()
+                            onRecordLongClick(rec)
+                        }
+                    },
+                contentAlignment = Alignment.TopEnd,
+            ) {
+                DownloadStatusDot(
+                    color = Color(0xFF22C55E),
+                    modifier = Modifier.padding(4.dp),
+                    size = 7.dp,
+                )
+            }
         } else if (failed) {
-            DownloadStatusDot(
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier
+            Box(
+                Modifier
                     .align(Alignment.TopEnd)
-                    .padding(4.dp),
-                size = 7.dp,
-            )
+                    .size(24.dp)
+                    .clickable(enabled = rec != null) {
+                        if (rec != null) {
+                            com.zysher.ztv.ui.util.Haptics.tick()
+                            onRecordLongClick(rec)
+                        }
+                    },
+                contentAlignment = Alignment.TopEnd,
+            ) {
+                DownloadStatusDot(
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(4.dp),
+                    size = 7.dp,
+                )
+            }
         }
     }
 }
@@ -2916,11 +2999,14 @@ private fun BatchDownloadDialog(
                     else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(Modifier.height(10.dp))
+                // 横屏时对话框高度有限，网格高度随屏高收缩，底部按钮不被挤出屏幕
+                val gridHeight = (LocalConfiguration.current.screenHeightDp - 250)
+                    .coerceIn(130, 300).dp
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(4),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(300.dp),
+                        .height(gridHeight),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {

@@ -94,6 +94,7 @@ class DownloadService : Service() {
             url: String,
             headers: Map<String, String>,
             rangeStart: Long?,
+            rangeLength: Long? = null,
         ): HttpURLConnection =
             (URL(url).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 15000
@@ -101,11 +102,23 @@ class DownloadService : Service() {
                 instanceFollowRedirects = true
                 headers.forEach { (k, v) -> setRequestProperty(k, v) }
                 if (rangeStart != null && rangeStart > 0) {
-                    setRequestProperty("Range", "bytes=$rangeStart-")
+                    val range = if (rangeLength != null && rangeLength > 0) {
+                        "bytes=$rangeStart-${rangeStart + rangeLength - 1}"
+                    } else {
+                        "bytes=$rangeStart-"
+                    }
+                    setRequestProperty("Range", range)
+                    setRequestProperty("Accept-Encoding", "identity")
+                } else if (rangeStart != null && rangeLength != null && rangeLength > 0) {
+                    // 0 起点 + 有限长度（EXT-X-BYTERANGE 常见从 0 开始的单一资源分片）
+                    setRequestProperty("Range", "bytes=0-${rangeLength - 1}")
                     setRequestProperty("Accept-Encoding", "identity")
                 }
             }
     }
+
+    @Volatile
+    private var latestStartId = 0
 
     private lateinit var nm: NotificationManager
     private var wakeLock: PowerManager.WakeLock? = null
@@ -155,6 +168,7 @@ class DownloadService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        latestStartId = startId
         startForegroundCompat(buildProgressNotification("准备下载…", 0, 0))
         synchronized(schedulerLock) {
             if (!running) {
@@ -202,26 +216,42 @@ class DownloadService : Service() {
                             it.status == DownloadStore.Status.RUNNING
                     }
                 ) {
-                    // 竞态缓冲：enqueue+start 与退出撞车
+                    // 竞态缓冲：enqueue+start 与退出撞车。
+                    // v5.4.36: 「确认无任务 → running=false → stopSelf」必须在同一把
+                    // schedulerLock 内完成，否则新任务在检查与置 false 之间入队时，
+                    // onStartCommand 看到 running=true 不启动而旧调度器已退出 → 任务卡排队。
                     Thread.sleep(300)
-                    if (DownloadStore.records.value.none {
+                    var exitStartId = -1
+                    synchronized(schedulerLock) {
+                        val stillIdle = DownloadStore.records.value.none {
                             it.status == DownloadStore.Status.QUEUED ||
                                 it.status == DownloadStore.Status.RUNNING
                         }
-                    ) break
+                        if (stillIdle) {
+                            exitStartId = latestStartId
+                            running = false
+                        }
+                    }
+                    if (exitStartId >= 0) {
+                        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+                        // 若退出瞬间又有新 start 命令到达，stopSelfResult 返回 false 不停止服务
+                        stopSelfResult(exitStartId)
+                        break
+                    }
                     continue
                 }
                 Thread.sleep(200)
             }
         } finally {
-            runCatching { fetchPool.shutdown() }
-            releaseWake()
-            synchronized(schedulerLock) {
-                running = false
-                runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
-                stopSelf()
-            }
+            // 注意：资源释放放到 onDestroy；调度器退出瞬间可能已有新 start 命令复用本 Service
         }
+    }
+
+    override fun onDestroy() {
+        runCatching { fetchPool.shutdownNow() }
+        runCatching { releaseWake() }
+        synchronized(schedulerLock) { running = false }
+        super.onDestroy()
     }
 
     /** 当前任务可用分片线程数：单集用单集上限；批量按总预算 / 活跃批量任务数动态平分 */
@@ -302,26 +332,27 @@ class DownloadService : Service() {
     private fun downloadRecord(rec: DownloadStore.Record): String {
         val free = runCatching { StatFs(filesDir.absolutePath).availableBytes }.getOrDefault(Long.MAX_VALUE)
         if (free in 0 until MIN_FREE_BYTES) throw IOException("存储空间不足")
-        var target = rec.resolvedUrl?.takeIf { it.startsWith("http") }
+        // v5.4.36: 解析型短链每次都重新解析，避免重试/续传时使用已过期的 resolvedUrl
+        var target: String? = if (rec.url.startsWith("http://") || rec.url.startsWith("https://")) {
+            rec.url
+        } else {
+            null
+        }
         if (target == null) {
-            if (rec.url.startsWith("http")) {
-                target = rec.url
-            } else {
-                // 解析接口短链：服务内现场解析，不要求播放器先解析过
-                val src = PlaySource(
-                    name = rec.sourceName,
-                    code = rec.sourceCode,
-                    parseApi = rec.parseApi,
-                    extraParseApis = rec.extraParseApis,
-                    headers = rec.headers,
-                    coreParams = emptyList(),
-                    episodes = listOf(Episode(rec.episodeName, rec.url)),
-                )
-                val link = runBlocking { Repository.resolvePlay(src, Episode(rec.episodeName, rec.url)) }
-                target = link.url
-                DownloadStore.update(rec.id) {
-                    if (it.status == DownloadStore.Status.RUNNING) it.copy(resolvedUrl = target) else it
-                }
+            // 解析接口短链：服务内现场解析，不要求播放器先解析过
+            val src = PlaySource(
+                name = rec.sourceName,
+                code = rec.sourceCode,
+                parseApi = rec.parseApi,
+                extraParseApis = rec.extraParseApis,
+                headers = rec.headers,
+                coreParams = emptyList(),
+                episodes = listOf(Episode(rec.episodeName, rec.url)),
+            )
+            val link = runBlocking { Repository.resolvePlay(src, Episode(rec.episodeName, rec.url)) }
+            target = link.url
+            DownloadStore.update(rec.id) {
+                if (it.status == DownloadStore.Status.RUNNING) it.copy(resolvedUrl = target) else it
             }
         }
         val url = target ?: throw IOException("播放地址为空")
@@ -533,16 +564,18 @@ class DownloadService : Service() {
         }
         if (done > 0 && tmp.exists()) {
             val savedBytes = rec.doneBytes
-            if (savedBytes > 0) {
-                if (tmp.length() < savedBytes) {
-                    // 已记账的分片数据不完整：不能假装完成，作废重下
-                    runCatching { tmp.delete() }
-                    done = 0
-                } else if (tmp.length() > savedBytes) {
-                    // 进程在写分片中途或写完后、记录完成前被杀：截回最后一个完整分片的边界
-                    runCatching {
-                        RandomAccessFile(tmp, "rw").use { raf -> raf.setLength(savedBytes) }
-                    }
+            if (savedBytes <= 0) {
+                // v5.4.36: 旧记录或异常持久化缺少分片边界，无法保证对齐 → 安全起见重下
+                runCatching { tmp.delete() }
+                done = 0
+            } else if (tmp.length() < savedBytes) {
+                // 已记账的分片数据不完整：不能假装完成，作废重下
+                runCatching { tmp.delete() }
+                done = 0
+            } else if (tmp.length() > savedBytes) {
+                // 进程在写分片中途或写完后、记录完成前被杀：截回最后一个完整分片的边界
+                runCatching {
+                    RandomAccessFile(tmp, "rw").use { raf -> raf.setLength(savedBytes) }
                 }
             }
         }
@@ -581,13 +614,23 @@ class DownloadService : Service() {
                 val threads = segmentThreads(rec)
                 val end = minOf(idx + threads, list.size)
                 val batch = list.subList(idx, end)
-                val futures = batch.map { seg ->
+                // v5.4.36: 分片先流式落到临时文件再按序拼接/解密，不再把一整批分片
+                // 同时整块读进内存——批量 24 线程遇大码率分片时不会再 OOM 闪退。
+                val futures = batch.mapIndexed { bi, seg ->
+                    val segNo = idx + bi
                     val useBatchPermit = rec.batch
                     if (useBatchPermit) acquireBatchPermit(rec.id)
                     try {
-                        fetchPool.submit<ByteArray> {
+                        fetchPool.submit<java.io.File> {
+                            val sf = DownloadStore.partFile(rec.id, "seg_$segNo")
                             try {
-                                fetchWithRetry(seg.url, headers)
+                                fetchToFileWithRetry(
+                                    seg.url, headers, sf, rec.id,
+                                    seg.rangeStart, seg.rangeLength,
+                                )
+                            } catch (e: Exception) {
+                                runCatching { sf.delete() }
+                                throw e
                             } finally {
                                 if (useBatchPermit) releaseBatchPermit()
                             }
@@ -600,13 +643,19 @@ class DownloadService : Service() {
                 try {
                     for ((bi, f) in futures.withIndex()) {
                         if (isCancelled(rec.id)) throw IOException("已取消")
-                        val bytes = try {
+                        val segNo = idx + bi
+                        val segFile = try {
                             f.get()
                         } catch (e: ExecutionException) {
                             throw (e.cause as? Exception) ?: e
                         }
+                        val raw = try {
+                            segFile.readBytes()
+                        } finally {
+                            runCatching { segFile.delete() }
+                        }
                         val seg = batch[bi]
-                        val plain = seg.key?.let { decrypt(bytes, it, headers) } ?: bytes
+                        val plain = seg.key?.let { decrypt(raw, it, headers) } ?: raw
                         out.write(plain)
                         out.flush()
                         idx++
@@ -628,6 +677,9 @@ class DownloadService : Service() {
                     }
                 } catch (e: Exception) {
                     futures.forEach { it.cancel(true) }
+                    for (bi in batch.indices) {
+                        runCatching { DownloadStore.partFile(rec.id, "seg_${idx + bi}").delete() }
+                    }
                     throw e
                 }
             }
@@ -693,7 +745,12 @@ class DownloadService : Service() {
 
     data class AesKey(val keyUrl: String, val ivHex: String?)
 
-    data class Segment(val url: String, val key: AesKey?)
+    data class Segment(
+        val url: String,
+        val key: AesKey?,
+        val rangeStart: Long? = null,
+        val rangeLength: Long? = null,
+    )
 
     data class Playlist(
         val segments: List<Segment>,
@@ -735,6 +792,9 @@ class DownloadService : Service() {
         var curKey: AesKey? = null
         var mediaSeq = 0L
         var fmp4 = false
+        var pendingRangeStart: Long? = null
+        var pendingRangeLen: Long? = null
+        var lastRangeEnd = 0L
 
         Regex("#EXT-X-MEDIA-SEQUENCE:(\\d+)").find(text)?.groupValues?.get(1)?.toLongOrNull()
             ?.let { mediaSeq = it }
@@ -762,6 +822,18 @@ class DownloadService : Service() {
                     }
                 }
 
+                // v5.4.36: 支持 EXT-X-BYTERANGE 字节区间分片（单文件多分片 HLS）
+                line.startsWith("#EXT-X-BYTERANGE:") -> {
+                    val spec = line.substringAfter("#EXT-X-BYTERANGE:").trim()
+                    val len = spec.substringBefore('@').toLongOrNull()
+                    val off = spec.substringAfter('@', "").toLongOrNull()
+                    if (len != null && len > 0) {
+                        val st = if (off != null) off else lastRangeEnd
+                        pendingRangeStart = st
+                        pendingRangeLen = len
+                    }
+                }
+
                 line.startsWith("#") || line.isEmpty() -> {}
 
                 else -> {
@@ -769,7 +841,19 @@ class DownloadService : Service() {
                     if (key != null && key.ivHex == null) {
                         key = key.copy(ivHex = "%032x".format(mediaSeq + segments.size))
                     }
-                    segments.add(Segment(resolveUrl(playlistUrl, line), key))
+                    val rs = pendingRangeStart
+                    val rl = pendingRangeLen
+                    if (rs != null && rl != null) lastRangeEnd = rs + rl
+                    pendingRangeStart = null
+                    pendingRangeLen = null
+                    segments.add(
+                        Segment(
+                            url = resolveUrl(playlistUrl, line),
+                            key = key,
+                            rangeStart = rs,
+                            rangeLength = rl,
+                        ),
+                    )
                 }
             }
         }
@@ -784,9 +868,19 @@ class DownloadService : Service() {
             ivBytes[i] = ((Character.digit(hex[i * 2], 16) shl 4) or
                 Character.digit(hex[i * 2 + 1], 16)).toByte()
         }
-        val cipher = Cipher.getInstance("AES/CBC/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(keyBytes, "AES"), IvParameterSpec(ivBytes))
-        return cipher.doFinal(data)
+        // RFC 8216: AES-128 HLS 使用 PKCS7 填充（JCE 对 AES 即 PKCS5Padding）；
+        // 少数非标服务端给的是整块无填充密文，填充校验失败时退回 NoPadding。
+        val spec = SecretKeySpec(keyBytes, "AES")
+        val iv = IvParameterSpec(ivBytes)
+        return runCatching {
+            val c = Cipher.getInstance("AES/CBC/PKCS5Padding")
+            c.init(Cipher.DECRYPT_MODE, spec, iv)
+            c.doFinal(data)
+        }.getOrElse {
+            val c = Cipher.getInstance("AES/CBC/NoPadding")
+            c.init(Cipher.DECRYPT_MODE, spec, iv)
+            c.doFinal(data)
+        }
     }
 
     private val keyCache = ConcurrentHashMap<String, ByteArray>()
@@ -798,6 +892,86 @@ class DownloadService : Service() {
                 return fetch(url, headers)
             } catch (e: Exception) {
                 last = e
+                Thread.sleep(800)
+            }
+        }
+        throw last ?: IOException("下载失败: $url")
+    }
+
+    /** 流式下载到临时文件（分片用）：支持字节区间、重试、取消检查，不占用整块堆内存 */
+    private fun fetchToFile(url: String, headers: Map<String, String>, outFile: File, id: String): File {
+        val conn = open(url, headers, null)
+        try {
+            val code = conn.responseCode
+            if (code !in 200..299) throw IOException("HTTP $code")
+            conn.inputStream.use { input ->
+                FileOutputStream(outFile).use { out ->
+                    val buf = ByteArray(64 * 1024)
+                    while (true) {
+                        if (isCancelled(id)) throw IOException("已取消")
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                    }
+                    out.flush()
+                }
+            }
+            return outFile
+        } finally {
+            runCatching { conn.disconnect() }
+        }
+    }
+
+    private fun fetchToFile(
+        url: String,
+        headers: Map<String, String>,
+        outFile: File,
+        id: String,
+        rangeStart: Long?,
+        rangeLength: Long?,
+    ): File {
+        if (rangeStart == null && rangeLength == null) return fetchToFile(url, headers, outFile, id)
+        val conn = open(url, headers, rangeStart, rangeLength)
+        try {
+            val code = conn.responseCode
+            if (code !in 200..299) throw IOException("HTTP $code")
+            if (code != 206) throw IOException("服务端不支持字节区间分片(HTTP $code)")
+            conn.inputStream.use { input ->
+                FileOutputStream(outFile).use { out ->
+                    val buf = ByteArray(64 * 1024)
+                    while (true) {
+                        if (isCancelled(id)) throw IOException("已取消")
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                    }
+                    out.flush()
+                }
+            }
+            if (rangeLength != null && rangeLength > 0 && outFile.length() != rangeLength) {
+                throw IOException("分片区间长度不符（${outFile.length()}/$rangeLength）")
+            }
+            return outFile
+        } finally {
+            runCatching { conn.disconnect() }
+        }
+    }
+
+    private fun fetchToFileWithRetry(
+        url: String,
+        headers: Map<String, String>,
+        outFile: File,
+        id: String,
+        rangeStart: Long?,
+        rangeLength: Long?,
+    ): File {
+        var last: Exception? = null
+        repeat(SEGMENT_RETRY + 1) {
+            try {
+                return fetchToFile(url, headers, outFile, id, rangeStart, rangeLength)
+            } catch (e: Exception) {
+                last = e
+                if (isCancelled(id)) throw IOException("已取消")
                 Thread.sleep(800)
             }
         }
@@ -868,11 +1042,14 @@ class DownloadService : Service() {
     private fun guessExt(url: String, mime: String?): String {
         val clean = url.substringBefore('?').substringBefore('#')
         val ext = clean.substringAfterLast('.', "").lowercase()
-        if (ext.length in 2..4 && ext.all { it.isLetterOrDigit() }) return ".$ext"
+        // v5.4.36: 只接受真正的视频后缀，.php/.jsp/.html 等动态地址回退按 MIME 推断
+        val okExt = setOf("mp4", "mkv", "webm", "mov", "avi", "ts", "flv", "m4v", "3gp")
+        if (ext in okExt) return ".$ext"
         return when {
             mime?.contains("mp4") == true -> ".mp4"
             mime?.contains("mp2t") == true -> ".ts"
             mime?.contains("mpegurl") == true -> ".m3u8"
+            mime?.contains("webm") == true -> ".webm"
             else -> ".mp4"
         }
     }

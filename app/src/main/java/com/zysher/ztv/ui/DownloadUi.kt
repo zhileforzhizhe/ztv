@@ -46,14 +46,29 @@ fun downloadSourceLabel(rec: DownloadStore.Record): String = when {
     else -> "线路 ${rec.sourceIndex + 1}"
 }
 
-/** 下载分组：同一部剧的不同下载源拆成不同条目，方便分别进入且锁定各自源 */
+/** 下载分组：同一部剧的不同下载源拆成不同条目，方便分别进入且锁定各自源。
+ * v5.4.36: 有 sourceCode 时只按 sourceCode 分组（不再拼 sourceIndex），
+ * 避免资源站线路顺序变化后同一线路被拆成两个下载条目。 */
 fun downloadGroupKey(rec: DownloadStore.Record): String {
     val src = if (rec.sourceCode.isNotBlank()) {
-        "c:${rec.sourceCode}:i:${rec.sourceIndex}"
+        "c:${rec.sourceCode}"
     } else {
         "i:${rec.sourceIndex}:n:${rec.sourceName.hashCode()}"
     }
     return if (rec.vodId > 0) "v:${rec.vodId}:$src" else "t:${rec.title}:$src"
+}
+
+/** 记录是否属于当前会话的锁定的下载源：优先按 sourceCode 判定，旧记录缺 code 才退回 index */
+fun downloadRecordMatchesSource(
+    rec: DownloadStore.Record,
+    sourceIndex: Int,
+    sourceCode: String,
+): Boolean {
+    if (sourceCode.isNotBlank()) {
+        if (rec.sourceCode.isNotBlank()) return rec.sourceCode == sourceCode
+        return rec.sourceIndex == sourceIndex
+    }
+    return rec.sourceIndex == sourceIndex
 }
 
 fun isNetworkOnline(context: Context): Boolean {
