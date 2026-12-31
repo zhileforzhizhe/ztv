@@ -111,14 +111,14 @@ class DownloadService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private val fetchPool = Executors.newCachedThreadPool()
     private val schedulerLock = Any()
-    private val batchBudgetLock = Any()
+    private val batchBudgetLock = Object()
     private var batchInFlight = 0
 
     /** 批量下载严格线程预算：所有批量任务的分片在途数之和不超过「批量下载总线程数」 */
     private fun acquireBatchPermit(id: String) {
         while (true) {
             if (isCancelled(id)) throw IOException("已取消")
-            val ok = synchronized(batchBudgetLock) {
+            val ok: Boolean = synchronized(batchBudgetLock) {
                 val budget = ZtvPrefs.batchDownloadThreadsFlow.value.coerceIn(1, 64)
                 if (batchInFlight < budget) {
                     batchInFlight++
