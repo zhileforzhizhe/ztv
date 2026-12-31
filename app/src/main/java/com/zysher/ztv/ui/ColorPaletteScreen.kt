@@ -411,7 +411,7 @@ fun ColorPaletteScreen(
                                         label = { Text(text = label) },
                                         colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
                                             containerColor = colorScheme.surfaceContainerHigh,
-                                            labelColor = colorScheme.onSurfaceVariant,
+                                            labelColor = colorScheme.onBackgroundVariant,
                                             selectedContainerColor = colorScheme.primary,
                                             selectedLabelColor = colorScheme.onPrimary,
                                         ),

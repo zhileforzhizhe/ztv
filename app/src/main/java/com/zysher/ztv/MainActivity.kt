@@ -53,6 +53,7 @@ import com.zysher.ztv.ui.DownloadsScreen
 import com.zysher.ztv.ui.DownloadDetailScreen
 import com.zysher.ztv.ui.DownloadSettingsScreen
 import com.zysher.ztv.ui.HistoryScreen
+import com.zysher.ztv.ui.LineSettingsScreen
 import com.zysher.ztv.ui.PlayerScreen
 import com.zysher.ztv.ui.PlayerSettingsScreen
 import com.zysher.ztv.ui.SearchHistoryScreen
