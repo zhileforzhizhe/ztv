@@ -4,11 +4,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -18,6 +22,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.Alignment
+import kotlinx.coroutines.launch
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.zysher.ztv.AppViewModel
 import com.zysher.ztv.data.VideoItem
@@ -45,6 +51,17 @@ fun HomeScreen(
     // 内 → RenderEffect 自引用 → RenderThread 爆栈闪退)
     val enableBlur = LocalEnableBlur.current
     val backdrop = rememberBlurBackdrop(enableBlur)
+    // v5.4.35: 首页回顶按钮
+    val homeListState = rememberLazyListState()
+    val homeScope = rememberCoroutineScope()
+    val showBackTop by remember {
+        derivedStateOf {
+            backToTopVisible(
+                homeListState.firstVisibleItemIndex,
+                homeListState.firstVisibleItemScrollOffset,
+            )
+        }
+    }
 
     // ---- 整页莫奈背景(v5.0.3 全局化): 首页轮播取色写入 MonetBg 单例 ----
     // 五个主 tab + 所有推入页共用同一组渐变色(monetGradient), 跨页视觉连续。
@@ -112,6 +129,7 @@ fun HomeScreen(
                         ErrorBox(home.error ?: "") { vm.refreshHome() }
                     else -> LazyColumn(
                         Modifier.fillMaxSize(),
+                        state = homeListState,
                         // v5.4.6: topBar=状态栏+10dp → 轮播与屏幕顶端保持距离不顶格
                         contentPadding = PaddingValues(
                             top = innerPadding.calculateTopPadding(),
@@ -156,6 +174,13 @@ fun HomeScreen(
             }
             }
         }
+        BackToTopButton(
+            visible = showBackTop && !home.loading && home.sections.isNotEmpty(),
+            onClick = { homeScope.launch { homeListState.animateScrollToItem(0) } },
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 18.dp, bottom = bottomInnerPadding + 18.dp),
+        )
     }
     }
 }

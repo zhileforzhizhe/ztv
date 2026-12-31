@@ -68,7 +68,7 @@ internal fun fmtSkipSec(sec: Int): String {
 
 /** 设置二级页通用外壳：莫奈渐变背景 + 玻璃顶栏 + 返回 */
 @Composable
-private fun SettingsSubpage(
+internal fun SettingsSubpage(
     title: String,
     onBack: () -> Unit,
     content: @Composable () -> Unit,
@@ -235,6 +235,22 @@ fun PlayerSettingsScreen(onBack: () -> Unit) {
                 onClick = {
                     com.zysher.ztv.ui.util.Haptics.tap()
                     navigator.push(Route.SkipIntroOutro)
+                },
+            )
+        }
+
+        // ---- 声音（v5.4.35：声音设置移入播放器设置） ----
+        GlassCard(
+            modifier = Modifier
+                .padding(top = 12.dp)
+                .fillMaxWidth(),
+        ) {
+            ArrowPreference(
+                title = "声音设置",
+                summary = "声道偏好 · 音效增强 · 播放器音量 · 静音",
+                onClick = {
+                    com.zysher.ztv.ui.util.Haptics.tap()
+                    navigator.push(Route.Audio)
                 },
             )
         }

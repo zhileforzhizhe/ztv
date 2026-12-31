@@ -91,7 +91,6 @@ object ZtvPrefs {
     /** v5.1.0: 播放失败自动换源（默认开：首次进入自动跳活线直到能播；手动选的线路失败先询问；关=不干预） */
     private val autoSwitchSource = BoolPref("autoSwitchSource", true)
     /** v5.2.0: 线路名中文化（TX→腾讯/QY→爱奇艺，识别不出保留原名；默认开，设置可关） */
-    private val sourceNames = BoolPref("sourceNames", true)
     /** v5.4.24: 线路拟合（切换线路时对齐当前观看集数，不跳回第 1 集；默认开） */
     private val lineAlign = BoolPref("lineAlign", true)
     /** v5.4.26: 竖屏播放画面距状态栏的额外下沉高度(dp)；默认 28 同旧版，0=贴状态栏，越大越靠屏幕中间 */
@@ -157,7 +156,6 @@ object ZtvPrefs {
     val pagerInterceptionModeFlow: StateFlow<Int> get() = pagerInterceptionMode.flow
     val monetBgFlow: StateFlow<Boolean> get() = monetBg.flow
     val autoSwitchSourceFlow: StateFlow<Boolean> get() = autoSwitchSource.flow
-    val sourceNamesFlow: StateFlow<Boolean> get() = sourceNames.flow
     val lineAlignFlow: StateFlow<Boolean> get() = lineAlign.flow
     val videoTopOffsetFlow: StateFlow<Int> get() = videoTopOffset.flow
     val skipIntroOutroFlow: StateFlow<Boolean> get() = skipIntroOutro.flow
@@ -221,7 +219,6 @@ object ZtvPrefs {
         autoSwitchSource.load()
         // v5.4.17 修复: 这批之前漏 load——冷启动永远读默认值, 开关关了重启
         // 也失效(用户实测"震动开关关了遮罩还震"的根因); 音效参数同理丢配置
-        sourceNames.load()
         lineAlign.load()
         videoTopOffset.load()
         skipIntroOutro.load()
@@ -282,7 +279,6 @@ object ZtvPrefs {
     fun setPagerInterceptionMode(v: Int) = pagerInterceptionMode.set(v)
     fun setMonetBg(v: Boolean) = monetBg.set(v)
     fun setAutoSwitchSource(v: Boolean) = autoSwitchSource.set(v)
-    fun setSourceNames(v: Boolean) = sourceNames.set(v)
     fun setLineAlign(v: Boolean) = lineAlign.set(v)
     fun setVideoTopOffset(v: Int) = videoTopOffset.set(v.coerceIn(0, 220))
     fun setSkipIntroOutro(v: Boolean) = skipIntroOutro.set(v)

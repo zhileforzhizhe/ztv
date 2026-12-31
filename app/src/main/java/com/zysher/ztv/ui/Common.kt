@@ -6,6 +6,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -31,6 +32,7 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -612,3 +614,67 @@ fun HeroCarousel(
         }
     }
 }
+
+/**
+ * 回到顶部悬浮按钮（v5.4.35）：首页/分类/搜索/榜单共用。
+ * 滚动超过一定距离后淡入，圆形深色玻璃质感 + 细描边，点按轻微缩放回顶。
+ */
+@Composable
+fun BackToTopButton(
+    visible: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    androidx.compose.animation.AnimatedVisibility(
+        visible = visible,
+        modifier = modifier,
+        enter = androidx.compose.animation.fadeIn(
+            androidx.compose.animation.core.tween(180),
+        ) + androidx.compose.animation.scaleIn(
+            animationSpec = androidx.compose.animation.core.tween(220),
+            initialScale = 0.78f,
+        ),
+        exit = androidx.compose.animation.fadeOut(
+            androidx.compose.animation.core.tween(140),
+        ) + androidx.compose.animation.scaleOut(
+            animationSpec = androidx.compose.animation.core.tween(140),
+            targetScale = 0.78f,
+        ),
+    ) {
+        Box(
+            Modifier
+                .size(44.dp)
+                .clip(androidx.compose.foundation.shape.CircleShape)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color.White.copy(alpha = 0.20f),
+                            Color.Black.copy(alpha = 0.58f),
+                        ),
+                    ),
+                )
+                .border(
+                    1.dp,
+                    Color.White.copy(alpha = 0.26f),
+                    androidx.compose.foundation.shape.CircleShape,
+                )
+                .clickable {
+                    com.zysher.ztv.ui.util.Haptics.tap()
+                    onClick()
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                Icons.Rounded.KeyboardArrowUp,
+                contentDescription = "回到顶部",
+                tint = Color.White,
+                modifier = Modifier.size(24.dp),
+            )
+        }
+    }
+}
+
+/** 滚动列表是否已远离顶部（回顶按钮显隐阈值，避免刚滑一点就弹出） */
+fun backToTopVisible(firstVisibleIndex: Int, firstVisibleOffset: Int): Boolean =
+    firstVisibleIndex > 2 || (firstVisibleIndex == 2 && firstVisibleOffset > 160) ||
+        (firstVisibleIndex == 1 && firstVisibleOffset > 520)

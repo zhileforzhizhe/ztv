@@ -68,6 +68,10 @@ sealed interface Route : NavKey {
     /** 跳过片头片尾（播放器设置二级页：开关/预设/自定义时长，v5.4.30） */
     @Serializable
     data object SkipIntroOutro : Route
+
+    /** 关于线路（v5.4.35：线路选择/自动切换线路/线路拟合 统一收纳的二级页） */
+    @Serializable
+    data object LineSettings : Route
 }
 
 /**

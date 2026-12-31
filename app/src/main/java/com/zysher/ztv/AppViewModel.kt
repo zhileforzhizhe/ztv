@@ -720,7 +720,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             s.userPicked ->
                 _switchPrompt.value = com.zysher.ztv.data.SourceNames.display(
                     s.source.name, s.source.code, s.sourceIndex,
-                    com.zysher.ztv.ZtvPrefs.sourceNamesFlow.value,
+                    false,
                 )
             else -> autoAdvanceSource()
         }
@@ -732,7 +732,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             msg = msg,
             lineName = com.zysher.ztv.data.SourceNames.display(
                 s.source.name, s.source.code, s.sourceIndex,
-                com.zysher.ztv.ZtvPrefs.sourceNamesFlow.value,
+                false,
             ),
             canSwitch = !s.downloadMode && (_detail.value.detail?.sources?.size ?: 0) > 1,
         )
@@ -791,7 +791,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         } else if (s.index in src.episodes.indices) s.index else 0
         _switchNotice.value = com.zysher.ztv.data.SourceNames.display(
             src.name, src.code, next,
-            com.zysher.ztv.ZtvPrefs.sourceNamesFlow.value,
+            false,
         )
         _session.value = s.copy(
             source = src, sourceIndex = next, episodes = src.episodes, index = ei,

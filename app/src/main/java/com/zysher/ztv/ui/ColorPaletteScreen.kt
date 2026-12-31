@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material3.FilterChip
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.MenuOpen
@@ -89,7 +90,7 @@ import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Slider
 import top.yukonga.miuix.kmp.basic.SliderDefaults
 import com.zysher.ztv.ui.component.SegmentedControl
-import top.yukonga.miuix.kmp.basic.Text
+import androidx.compose.material3.Text
 import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -132,6 +133,10 @@ fun ColorPaletteScreen(
     var enableSwipeDismiss by remember { mutableStateOf(true) }
     var pagerInterceptionMode by remember { mutableStateOf(1) }
     var pageScale by remember { mutableStateOf(1.1f) }
+    // v5.4.35: 粒子特效 / 莫奈背景渐变 / 飘动速度 从设置主页移入主题设置
+    var particleFx by remember { mutableStateOf(true) }
+    var monetBg by remember { mutableStateOf(true) }
+    var flowSpeed by remember { mutableStateOf(1) }
 
     androidx.compose.runtime.LaunchedEffect(Unit) { ZtvPrefs.themeModeFlow.collect { themeMode = it } }
     androidx.compose.runtime.LaunchedEffect(Unit) { ZtvPrefs.themeKeyColorFlow.collect { keyColor = it } }
@@ -144,6 +149,9 @@ fun ColorPaletteScreen(
     androidx.compose.runtime.LaunchedEffect(Unit) { ZtvPrefs.enableSwipeDismissFlow.collect { enableSwipeDismiss = it } }
     androidx.compose.runtime.LaunchedEffect(Unit) { ZtvPrefs.pagerInterceptionModeFlow.collect { pagerInterceptionMode = it } }
     androidx.compose.runtime.LaunchedEffect(Unit) { ZtvPrefs.pageScaleFlow.collect { pageScale = it } }
+    androidx.compose.runtime.LaunchedEffect(Unit) { ZtvPrefs.particleFxFlow.collect { particleFx = it } }
+    androidx.compose.runtime.LaunchedEffect(Unit) { ZtvPrefs.monetBgFlow.collect { monetBg = it } }
+    androidx.compose.runtime.LaunchedEffect(Unit) { ZtvPrefs.monetFlowSpeedFlow.collect { flowSpeed = it } }
 
     val currentColorMode = ColorMode.fromValue(themeMode)
     val currentPaletteStyle = runCatching { PaletteStyle.valueOf(colorStyle) }.getOrDefault(PaletteStyle.TonalSpot)
@@ -343,6 +351,71 @@ fun ColorPaletteScreen(
                                             }
                                         )
                                     }
+                                }
+                            }
+                        }
+                    }
+
+                    // ---- v5.4.35 特效与背景（原设置主页的外观细项，统一收进主题设置） ----
+                    GlassCard(
+                        modifier = Modifier
+                            .padding(top = 12.dp)
+                            .fillMaxWidth(),
+                    ) {
+                        SwitchPreference(
+                            title = "粒子特效",
+                            summary = "全局粒子特效开关：榜单/分类/搜索框相变、播放器过渡与拖动特效；关闭后全部停用",
+                            checked = particleFx,
+                            onCheckedChange = {
+                                com.zysher.ztv.ui.util.Haptics.tick()
+                                particleFx = it
+                                ZtvPrefs.setParticleFx(it)
+                            },
+                        )
+                        SwitchPreference(
+                            title = "莫奈背景渐变",
+                            summary = "页面背景跟随封面取色渐变，换色 3.5s 无感过渡；关闭后回纯色背景（播放页不受影响）",
+                            checked = monetBg,
+                            onCheckedChange = {
+                                com.zysher.ztv.ui.util.Haptics.tick()
+                                monetBg = it
+                                ZtvPrefs.setMonetBg(it)
+                            },
+                        )
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp)
+                                .padding(top = 6.dp, bottom = 10.dp),
+                        ) {
+                            Text(
+                                text = "详情背景飘动速度",
+                                style = androidx.compose.material3.MaterialTheme.typography.titleSmall,
+                                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                            )
+                            Text(
+                                text = "莫奈取色背景的颜色流动快慢（背景取色常开）",
+                                style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                                color = colorScheme.onBackgroundVariant,
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf("低", "中", "高").forEachIndexed { i, label ->
+                                    FilterChip(
+                                        selected = flowSpeed == i,
+                                        onClick = {
+                                            com.zysher.ztv.ui.util.Haptics.tap()
+                                            flowSpeed = i
+                                            ZtvPrefs.setMonetFlowSpeed(i)
+                                        },
+                                        label = { Text(text = label) },
+                                        colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
+                                            containerColor = colorScheme.surfaceContainerHigh,
+                                            labelColor = colorScheme.onSurfaceVariant,
+                                            selectedContainerColor = colorScheme.primary,
+                                            selectedLabelColor = colorScheme.onPrimary,
+                                        ),
+                                    )
                                 }
                             }
                         }

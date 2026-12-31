@@ -402,6 +402,9 @@ private fun App(snapshot: ZtvPrefs.Snapshot, immersiveStatusHeightDp: Float = 30
                         entry<Route.SkipIntroOutro>(swipeDismiss = swipeDismiss) {
                             SkipIntroOutroScreen(onBack = { navigator.pop() })
                         }
+                        entry<Route.LineSettings>(swipeDismiss = swipeDismiss) {
+                            LineSettingsScreen(onBack = { navigator.pop() })
+                        }
                     }
                 }
                 }

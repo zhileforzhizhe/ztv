@@ -1,31 +1,21 @@
 package com.zysher.ztv.ui
 
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -55,9 +45,13 @@ import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 
 /**
- * 设置页（v5.4.30 重新分组）：
- * 同功能归入同一张卡；子选项多的功能（播放器设置 / 跳过片头片尾）点进二级页。
- * 分组：播放 · 线路 · 外观与交互 · 通用 · 下载 · 关于。
+ * 设置页（v5.4.35 再分组）：
+ * - 顶部：下载管理（下载设置已收进下载管理右上角）
+ * - 播放：播放器设置（声音设置已并入播放器设置页）
+ * - 线路：关于线路（线路选择/自动切换/线路拟合 全部收进二级页）
+ * - 外观：主题设置（粒子特效/莫奈背景/飘动速度移入主题设置）+ 震动反馈
+ * - 历史记录：播放历史 + 搜索历史 同一分类
+ * - 关于：应用信息
  */
 @Composable
 fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
@@ -96,15 +90,15 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
         it.status == DownloadStore.Status.QUEUED || it.status == DownloadStore.Status.RUNNING
     }
     val dlSummary = when {
-        downloads.isEmpty() -> "查看历史下载"
+        downloads.isEmpty() -> "查看历史下载 · 下载设置"
         dlActive > 0 -> "下载中 $dlActive 项 · 共 ${downloads.size} 条"
-        else -> "共 ${downloads.size} 条记录"
+        else -> "共 ${downloads.size} 条记录 · 下载设置"
     }
 
     val history by com.zysher.ztv.history.WatchHistory.entries.collectAsState()
-    val flowSpeed by ZtvPrefs.monetFlowSpeedFlow.collectAsState()
-    var showLineDialog by remember { mutableStateOf(false) }
-    var lineSel by remember { mutableStateOf(com.zysher.ztv.net.Protocol.currentLine()) }
+    val hapticsOn by ZtvPrefs.hapticsEnabledFlow.collectAsState()
+    val lineAlign by ZtvPrefs.lineAlignFlow.collectAsState()
+    val autoSwitch by ZtvPrefs.autoSwitchSourceFlow.collectAsState()
 
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.matchParentSize().monetGradient())
@@ -131,7 +125,7 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
                     item {
                         Spacer(Modifier.height(12.dp))
 
-                        // ---- 下载 ----
+                        // ---- 下载（置顶；下载设置收进下载管理页）----
                         GlassCard(
                             modifier = Modifier
                                 .padding(top = 12.dp)
@@ -145,18 +139,53 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
                                     navigator.push(Route.Downloads)
                                 },
                             )
+                        }
+
+                        // ---- 播放器设置（含声音设置）----
+                        GlassCard(
+                            modifier = Modifier
+                                .padding(top = 12.dp)
+                                .fillMaxWidth(),
+                        ) {
                             ArrowPreference(
-                                title = "下载设置",
-                                summary = "单集线程上限 · 批量总线程/并发任务 · 单次最多集数",
+                                title = "播放器设置",
+                                summary = "视频高度 · 长按快进 · 跳过片头片尾 · 声音设置",
                                 onClick = {
                                     com.zysher.ztv.ui.util.Haptics.tap()
-                                    navigator.push(Route.DownloadSettings)
+                                    navigator.push(Route.PlayerSettings)
                                 },
                             )
                         }
 
-                        // ---- 播放 ----
-                        GlassCard(modifier = Modifier.fillMaxWidth()) {
+                        // ---- 线路（收进「关于线路」二级页）----
+                        GlassCard(
+                            modifier = Modifier
+                                .padding(top = 12.dp)
+                                .fillMaxWidth(),
+                        ) {
+                            val lineSummary = buildString {
+                                append("线路选择")
+                                append(" · 自动切换")
+                                append(if (autoSwitch) "开" else "关")
+                                append(" · 线路拟合")
+                                append(if (lineAlign) "开" else "关")
+                            }
+                            ArrowPreference(
+                                title = "关于线路",
+                                summary = lineSummary,
+                                onClick = {
+                                    com.zysher.ztv.ui.util.Haptics.tap()
+                                    navigator.push(Route.LineSettings)
+                                },
+                            )
+                        }
+
+                        // ---- 历史记录：播放历史 + 搜索历史 ----
+                        GlassCard(
+                            modifier = Modifier
+                                .padding(top = 12.dp)
+                                .fillMaxWidth(),
+                        ) {
                             ArrowPreference(
                                 title = "播放历史",
                                 summary = if (history.isEmpty()) "暂无记录"
@@ -167,71 +196,16 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
                                 },
                             )
                             ArrowPreference(
-                                title = "播放器设置",
-                                summary = "视频高度 · 长按快进倍数 · 跳过片头片尾",
+                                title = "搜索历史",
+                                summary = "${search.history.size} 条记录 · 支持单条删除",
                                 onClick = {
                                     com.zysher.ztv.ui.util.Haptics.tap()
-                                    navigator.push(Route.PlayerSettings)
-                                },
-                            )
-                            ArrowPreference(
-                                title = "声音设置",
-                                summary = "声道偏好 · 音效增强 · 播放器音量 · 静音",
-                                onClick = {
-                                    com.zysher.ztv.ui.util.Haptics.tap()
-                                    navigator.push(Route.Audio)
+                                    navigator.push(Route.SearchHistory)
                                 },
                             )
                         }
 
-                        // ---- 线路 ----
-                        GlassCard(
-                            modifier = Modifier
-                                .padding(top = 12.dp)
-                                .fillMaxWidth(),
-                        ) {
-                            ArrowPreference(
-                                title = "线路选择",
-                                summary = "当前使用线路 ${lineSel + 1} · " +
-                                    com.zysher.ztv.net.Protocol.lineLabel(lineSel),
-                                onClick = {
-                                    com.zysher.ztv.ui.util.Haptics.tap()
-                                    showLineDialog = true
-                                },
-                            )
-                            val autoSwitch by ZtvPrefs.autoSwitchSourceFlow.collectAsState()
-                            SwitchPreference(
-                                title = "自动切换线路",
-                                summary = "播放失败时自动尝试其他线路；手动选择的线路失败会先询问；观看中失败只询问不自动跳",
-                                checked = autoSwitch,
-                                onCheckedChange = {
-                                    com.zysher.ztv.ui.util.Haptics.tick()
-                                    ZtvPrefs.setAutoSwitchSource(it)
-                                },
-                            )
-                            val sourceNamesZh by ZtvPrefs.sourceNamesFlow.collectAsState()
-                            SwitchPreference(
-                                title = "线路中文名",
-                                summary = "只翻译服务端下发的已知缩写/别名（TX→腾讯、QY→爱奇艺）；原名是「线路一」这类泛称保持原样，重名线路自动加序号",
-                                checked = sourceNamesZh,
-                                onCheckedChange = {
-                                    com.zysher.ztv.ui.util.Haptics.tick()
-                                    ZtvPrefs.setSourceNames(it)
-                                },
-                            )
-                            val lineAlign by ZtvPrefs.lineAlignFlow.collectAsState()
-                            SwitchPreference(
-                                title = "线路拟合",
-                                summary = "切换线路时按集名/集号对齐当前观看的集数，不跳回第 1 集；关闭后切线路从第 1 集播放",
-                                checked = lineAlign,
-                                onCheckedChange = {
-                                    com.zysher.ztv.ui.util.Haptics.tick()
-                                    ZtvPrefs.setLineAlign(it)
-                                },
-                            )
-                        }
-
-                        // ---- 外观与交互 ----
+                        // ---- 外观与交互：只留主题设置（含粒子/莫奈/飘动）+ 震动反馈 ----
                         GlassCard(
                             modifier = Modifier
                                 .padding(top = 12.dp)
@@ -239,71 +213,12 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
                         ) {
                             ArrowPreference(
                                 title = "主题设置",
-                                summary = themeSummary,
+                                summary = "$themeSummary · 粒子特效 · 莫奈背景渐变 · 飘动速度",
                                 onClick = {
                                     com.zysher.ztv.ui.util.Haptics.tap()
                                     navigator.push(Route.ColorPalette)
                                 },
                             )
-                            // v5.4.31: 粒子特效移到主题/外观一起（不只是播放器用）
-                            val particleFxOn by ZtvPrefs.particleFxFlow.collectAsState()
-                            SwitchPreference(
-                                title = "粒子特效",
-                                summary = "全局粒子特效开关：播放器拖动/进播放页过渡等特效；关闭后全部停用",
-                                checked = particleFxOn,
-                                onCheckedChange = {
-                                    com.zysher.ztv.ui.util.Haptics.tick()
-                                    ZtvPrefs.setParticleFx(it)
-                                },
-                            )
-                            val monetBg by ZtvPrefs.monetBgFlow.collectAsState()
-                            SwitchPreference(
-                                title = "莫奈背景渐变",
-                                summary = "页面背景跟随封面取色渐变，换色 3.5s 无感过渡；关闭后回纯色背景（播放页不受影响）",
-                                checked = monetBg,
-                                onCheckedChange = {
-                                    com.zysher.ztv.ui.util.Haptics.tick()
-                                    ZtvPrefs.setMonetBg(it)
-                                },
-                            )
-                            // 详情背景飘动速度: 低/中/高三档（同属外观，收在卡片内做小分组）
-                            Column(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp)
-                                    .padding(top = 6.dp, bottom = 6.dp),
-                            ) {
-                                Text(
-                                    "详情背景飘动速度",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                                Text(
-                                    "莫奈取色背景的颜色流动快慢（背景取色常开）",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MiuixTheme.colorScheme.onBackgroundVariant,
-                                )
-                                Spacer(Modifier.height(8.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    listOf("低", "中", "高").forEachIndexed { i, label ->
-                                        FilterChip(
-                                            selected = flowSpeed == i,
-                                            onClick = {
-                                                com.zysher.ztv.ui.util.Haptics.tap()
-                                                ZtvPrefs.setMonetFlowSpeed(i)
-                                            },
-                                            label = { Text(label) },
-                                            colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
-                                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                                labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                                            ),
-                                        )
-                                    }
-                                }
-                            }
-                            val hapticsOn by ZtvPrefs.hapticsEnabledFlow.collectAsState()
                             SwitchPreference(
                                 title = "震动反馈",
                                 summary = "所有交互的触感震动（点按/拨动/重按分级震感）",
@@ -312,22 +227,6 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
                                     ZtvPrefs.setHapticsEnabled(it)
                                     com.zysher.ztv.ui.util.Haptics.enabled = it
                                     if (it) com.zysher.ztv.ui.util.Haptics.tick()
-                                },
-                            )
-                        }
-
-                        // ---- 通用 ----
-                        GlassCard(
-                            modifier = Modifier
-                                .padding(top = 12.dp)
-                                .fillMaxWidth(),
-                        ) {
-                            ArrowPreference(
-                                title = "搜索历史",
-                                summary = "${search.history.size} 条记录 · 支持单条删除",
-                                onClick = {
-                                    com.zysher.ztv.ui.util.Haptics.tap()
-                                    navigator.push(Route.SearchHistory)
                                 },
                             )
                         }
@@ -352,49 +251,5 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
                 }
             }
         }
-    }
-
-    // 线路选择对话框
-    if (showLineDialog) {
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { showLineDialog = false },
-            title = { Text("线路选择", style = MaterialTheme.typography.titleMedium) },
-            text = {
-                Column {
-                    (0 until com.zysher.ztv.net.Protocol.lineCount()).forEach { i ->
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    com.zysher.ztv.ui.util.Haptics.tap()
-                                    com.zysher.ztv.net.Protocol.selectLine(i)
-                                    lineSel = i
-                                    showLineDialog = false
-                                }
-                                .padding(vertical = 10.dp),
-                        ) {
-                            RadioButton(selected = i == lineSel, onClick = null)
-                            Column {
-                                Text("线路 ${i + 1}", style = MaterialTheme.typography.bodyLarge)
-                                Text(
-                                    com.zysher.ztv.net.Protocol.lineLabel(i),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        "选择后立即生效。线路故障时仍会自动切换到可用线路，恢复后切回。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            },
-            confirmButton = {},
-        )
     }
 }

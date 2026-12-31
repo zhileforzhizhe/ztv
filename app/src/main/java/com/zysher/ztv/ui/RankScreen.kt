@@ -15,6 +15,8 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -24,6 +26,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.launch
 import com.zysher.ztv.AppViewModel
 import com.zysher.ztv.data.VideoItem
 import com.zysher.ztv.ui.theme.LocalEnableBlur
@@ -89,6 +92,15 @@ fun RankScreen(
                 //    松手按最后方向慢速收尾(1050ms), 每帧限速防猛滑炸裂
                 val panelState = rememberParticlePanelState(initialVisible = true)
                 val gridState: LazyGridState = rememberLazyGridState()
+                val rankScope = rememberCoroutineScope()
+                val showBackTop by remember {
+                    derivedStateOf {
+                        backToTopVisible(
+                            gridState.firstVisibleItemIndex,
+                            gridState.firstVisibleItemScrollOffset,
+                        )
+                    }
+                }
                 ParticlePanelSettle(panelState, gridState.isScrollInProgress)
                 // 内容(封面流)整体喂给本页 backdrop——悬浮玻璃面板取样真实封面流;
                 // 面板在 layerBackdrop 内容层之外(下方兄弟覆盖层), 无自引用
@@ -131,6 +143,13 @@ fun RankScreen(
                         }
                     }
                 }
+                BackToTopButton(
+                    visible = ui.items.isNotEmpty() && showBackTop,
+                    onClick = { rankScope.launch { gridState.animateScrollToItem(0) } },
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 18.dp, bottom = bottomInnerPadding + 72.dp),
+                )
                 // v5.4.11: 顶栏模糊带整条移除(同分类页)。详见 CategoryScreen 注释。
                 // ---- v5.4.14 悬浮玻璃胶囊面板: 底栏 tab 上方, 粒子分解/聚合 ----
                 ParticleDisintegrateBox(

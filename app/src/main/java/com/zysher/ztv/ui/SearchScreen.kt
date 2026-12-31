@@ -41,6 +41,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -56,6 +58,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.launch
 import com.zysher.ztv.AppViewModel
 import com.zysher.ztv.data.VideoItem
 import com.zysher.ztv.ui.fx.ParticleField
@@ -200,6 +203,15 @@ fun SearchScreen(
                     val emptyResult = !ui.loading && ui.items.isEmpty()
                     val panelState = rememberParticlePanelState(initialVisible = false, reverse = true)
                     val gridState: LazyGridState = rememberLazyGridState()
+                    val searchScope = rememberCoroutineScope()
+                    val showBackTop by remember {
+                        derivedStateOf {
+                            backToTopVisible(
+                                gridState.firstVisibleItemIndex,
+                                gridState.firstVisibleItemScrollOffset,
+                            )
+                        }
+                    }
                     ParticlePanelSettle(panelState, gridState.isScrollInProgress, paused = emptyResult)
                     LaunchedEffect(emptyResult) {
                         if (emptyResult) {
@@ -277,6 +289,13 @@ fun SearchScreen(
                                 )
                             }
                         }
+                        BackToTopButton(
+                            visible = !emptyResult && ui.items.isNotEmpty() && showBackTop,
+                            onClick = { searchScope.launch { gridState.animateScrollToItem(0) } },
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(end = 18.dp, bottom = bottomInnerPadding + 18.dp),
+                        )
                     }
                 }
             }

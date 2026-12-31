@@ -16,6 +16,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -25,6 +27,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.launch
 import com.zysher.ztv.AppViewModel
 import com.zysher.ztv.data.NavItem
 import com.zysher.ztv.data.VideoItem
@@ -86,6 +89,15 @@ fun CategoryScreen(
                 // 回顶→粒子四散隐藏; 初始隐藏; 顶部面板向下散
                 val panelState = rememberParticlePanelState(initialVisible = false, reverse = true)
                 val gridState: LazyGridState = rememberLazyGridState()
+                val categoryScope = rememberCoroutineScope()
+                val showBackTop by remember {
+                    derivedStateOf {
+                        backToTopVisible(
+                            gridState.firstVisibleItemIndex,
+                            gridState.firstVisibleItemScrollOffset,
+                        )
+                    }
+                }
                 ParticlePanelSettle(panelState, gridState.isScrollInProgress)
                 val statusH = LocalImmersiveStatusHeight.current
                 // 内容(封面流)整体喂给本页 backdrop——悬浮玻璃筛选器取样真实封面流;
@@ -129,6 +141,13 @@ fun CategoryScreen(
                         }
                     }
                 }
+                BackToTopButton(
+                    visible = ui.items.isNotEmpty() && showBackTop,
+                    onClick = { categoryScope.launch { gridState.animateScrollToItem(0) } },
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 18.dp, bottom = bottomInnerPadding + 18.dp),
+                )
                 // v5.4.11: 顶栏模糊带整条移除——
                 // 用户实测定案: 和首页一样"没有顶栏"; 此前页内自加的带子与
                 // MainApp 全局细带(状态栏)叠加 = 双层模糊+色罩 = 严重颜色断层,

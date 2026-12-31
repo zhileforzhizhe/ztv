@@ -197,6 +197,9 @@ private class Particle(
     val delay: Float,
     val radius: Float,
     val color: Color,
+    val phase: Float,
+    val glow: Boolean,
+    val glint: Boolean,
 )
 
 /** 粒子飞行窗口：delay∈[0,~0.58]，raw=(t-delay)/FLIGHT_WINDOW */
@@ -232,6 +235,8 @@ fun ParticleDisintegrateBox(
     val picture = remember { Picture() }
     // 诊断: 录制块运行计数(捕获时读——0=录制块从未跑过)
     val recCount = remember { intArrayOf(0) }
+    // v5.4.35: 录制节流时间戳(ms)——静止/过渡期间不再每帧反射录 GPU 层
+    val lastRecordMs = remember { longArrayOf(0L) }
     // 反射缓存: record-JVtK1S4 解析一次; null=解析失败(R8 改名等), 走软件兜底
     val gpuMethod = remember { arrayOfNulls<java.lang.reflect.Method>(1) }
     val gpuTried = remember { booleanArrayOf(false) }
@@ -263,6 +268,17 @@ fun ParticleDisintegrateBox(
                                 drawContent()
                                 return@onDrawWithContent
                             }
+                            // v5.4.35 性能: 只在首次捕获 / 面板完全成型(t≈0)时低频刷新录制;
+                            // 相变飞行与静止期间不重复录 GPU 层——旧版每帧反射录制整块面板,
+                            // 正是榜单/分类页掉帧与发热的主因。绘制本身始终正常上屏。
+                            val nowMs = android.os.SystemClock.uptimeMillis()
+                            val shouldRecord = lastRecordMs[0] == 0L ||
+                                (state.t.value <= 0.002f && nowMs - lastRecordMs[0] >= 700L)
+                            if (!shouldRecord) {
+                                drawContent()
+                                return@onDrawWithContent
+                            }
+                            lastRecordMs[0] = nowMs
                             recCount[0]++
                             // ── 主路径: 反射官方 record-JVtK1S4(完整换血配方)录进 GPU 层 ──
                             // LayoutNodeDrawScope.record$lambda 实锤: 换 drawContext 五字段后
@@ -346,25 +362,52 @@ fun ParticleDisintegrateBox(
                     val raw = ((t - p.delay) / FLIGHT_WINDOW).coerceIn(0f, 1f)
                     if (raw <= 0f) continue
                     // 散开: 淡出延后(先飞后散)更耐看; 聚合: 途中渐显、到位即融入
-                    val alpha = if (disperse) {
+                    val baseAlpha = if (disperse) {
                         1f - raw * sqrt(raw)
                     } else {
                         min(1f, (1f - raw) * 3f) * min(1f, raw * 6f)
                     }
+                    if (baseAlpha <= 0.015f) continue
+                    // 小心思(v5.4.35): 聚拢时加轻微闪烁，像玻璃尘被光唤醒
+                    val twinkle = if (disperse) 1f
+                    else 0.80f + 0.20f * sin(raw * 7f + p.phase)
+                    val alpha = (baseAlpha * twinkle).coerceIn(0f, 1f)
                     if (alpha <= 0.015f) continue
-                    // v5.4.16 smoothstep(实测"起飞太猛"): 双端零速度——
-                    // 起飞轻(不弹射)、入位轻(不急刹), 中段加速飘移
+                    // smoothstep 双端零速度——起飞轻、入位轻，中段加速飘移
                     val e = raw * raw * (3f - 2f * raw)
-                    // sin 弧线：垂直于四散方向的摆动——飘散轨迹有机不生硬
-                    val arc = sin(raw * 3.1415927f)
+                    // 主弧线 + 细微二次卷曲：轨迹更自然，不呆板
+                    val arc = sin(raw * 3.1415927f) +
+                        0.28f * sin(raw * 6.2831853f + p.phase * 0.35f)
+                    val center = Offset(
+                        p.x + p.vx * e + p.sx * arc,
+                        p.y + p.vy * e + p.sy * arc,
+                    )
+                    val radius = p.radius * (1f - 0.28f * raw)
+                    // 少量粒子带柔和光晕，叠出通透的玻璃微尘层次(不增加主体粒子数)
+                    if (p.glow) {
+                        val glowAlpha = alpha * (if (disperse) 0.12f else 0.22f) *
+                            (0.78f + 0.22f * sin(raw * 5f + p.phase))
+                        if (glowAlpha > 0.012f) {
+                            drawCircle(
+                                color = p.color.copy(alpha = glowAlpha),
+                                radius = radius * 2.5f,
+                                center = center,
+                            )
+                        }
+                    }
                     drawCircle(
                         color = p.color.copy(alpha = alpha),
-                        radius = p.radius * (1f - 0.25f * raw),
-                        center = Offset(
-                            p.x + p.vx * e + p.sx * arc,
-                            p.y + p.vy * e + p.sy * arc,
-                        ),
+                        radius = radius,
+                        center = center,
                     )
+                    // 更细的高光核心：少量颗粒顶部点白，像反光碎屑
+                    if (p.glint && alpha > 0.25f) {
+                        drawCircle(
+                            color = Color.White.copy(alpha = alpha * 0.36f),
+                            radius = radius * 0.32f,
+                            center = Offset(center.x - radius * 0.18f, center.y - radius * 0.18f),
+                        )
+                    }
                 }
             }
         }
@@ -386,6 +429,7 @@ fun ParticleDisintegrateBox(
         // ——空抓重试(最多 5 帧)而不是放弃; 放弃=本回合永远没粒子
         var tries = 0
         while (tries < 5) {
+            lastRecordMs[0] = 0L // 强制下一帧重新录制最新内容
             withFrameNanos { } // 等一帧确保内容已录进图层
             val w = bounds.width.toInt().coerceAtLeast(1)
             val h = bounds.height.toInt().coerceAtLeast(1)
@@ -412,31 +456,12 @@ fun ParticleDisintegrateBox(
                 }
             }.getOrNull()
             if (bmp != null) {
-                // 诊断扫描: 非透明像素计数 + 采样点(确认捕获非空)
-                var cnt = 0
-                val sx = (w / 90).coerceAtLeast(4)
-                val sy = (h / 90).coerceAtLeast(4)
-                var yy = 0
-                while (yy < h) {
-                    var xx = 0
-                    while (xx < w) {
-                        if ((bmp.getPixel(xx, yy) ushr 24) >= 26) cnt++
-                        xx += sx
-                    }
-                    yy += sy
-                }
-                android.util.Log.d(
-                    "ZTVP",
-                    "diag ${bmp.width}x${bmp.height} cnt=$cnt rec=${recCount[0]} " +
-                        "p80=${Integer.toHexString(bmp.getPixel(80, 80))} " +
-                        "pmid=${Integer.toHexString(bmp.getPixel(w / 2, h / 2))} tries=$tries",
-                )
                 if (bmp.width >= 4 && bmp.height >= 4) {
                     val ps = runCatching {
                         buildParticles(
                             bmp = bmp,
-                            spacingPx = with(density) { 5.dp.toPx() },
-                            radiusPx = with(density) { 1.7f.dp.toPx() },
+                            spacingPx = with(density) { 4.6f.dp.toPx() },
+                            radiusPx = with(density) { 1.55f.dp.toPx() },
                             cornerPx = with(density) { 24.dp.toPx() },
                             scatterDown = scatterDown,
                         )
@@ -491,27 +516,36 @@ private fun buildParticles(
 ): List<Particle> {
     val w = bmp.width.toFloat()
     val h = bmp.height.toFloat()
+    if (w < 2f || h < 2f) return emptyList()
+    // v5.4.35: 自适应采样密度——面板越大网格越疏，主体粒子稳定控制在 ~500 以内
+    // (旧版固定 5dp 网格在宽面板上会生成 700-900+ 粒，逐帧 Canvas 绘制偏重)
+    val spacing = maxOf(spacingPx, sqrt(w * h / 520f))
+    val baseRadius = radiusPx.coerceAtMost(spacing * 0.34f)
     val rnd = Random(20261214)
     // 四散偏置: 底部面板向上散(入内容区), 顶部面板向下散(入内容区)
     val bias = if (scatterDown) 1.5708f else -1.5708f
     val list = ArrayList<Particle>()
-    var y = spacingPx / 2f
+    val row = IntArray(bmp.width)
+    var y = spacing / 2f
     while (y < h) {
-        var x = spacingPx / 2f
+        val py = y.toInt().coerceAtMost(bmp.height - 1)
+        // 整行一次取出，避免逐点 getPixel 的高频 JNI 开销
+        bmp.getPixels(row, 0, bmp.width, 0, py, bmp.width, 1)
+        var x = spacing / 2f
         while (x < w) {
             val px = x.toInt().coerceAtMost(bmp.width - 1)
-            val py = y.toInt().coerceAtMost(bmp.height - 1)
-            val c = bmp.getPixel(px, py)
+            val c = row[px]
             // 透明剔除(图层快照自带 alpha 通道)+圆角剪影外剔除——粒子云即面板轮廓
             if ((c ushr 24) >= 26 && !outsideRoundedRect(x, y, w, h, cornerPx)) {
                 val theta = (rnd.nextFloat() * 2f - 1f) * 1.7f + bias // 偏置方向 ±97°
-                val dist = spacingPx * (8f + rnd.nextFloat() * 12f)
+                val dist = spacing * (7.5f + rnd.nextFloat() * 12.5f)
                 val vx = cos(theta) * dist
                 val vy = sin(theta) * dist
                 // 弧线扰动：单位垂直向量 × 随机摆幅（0~35% 飞行距离）
                 val sway = dist * 0.35f * rnd.nextFloat()
                 val sx = -vy / dist * sway
                 val sy = vx / dist * sway
+                val idx = list.size
                 list += Particle(
                     x = x,
                     y = y,
@@ -519,16 +553,19 @@ private fun buildParticles(
                     vy = vy,
                     sx = sx,
                     sy = sy,
-                    // v5.4.16 波次重调(实测"太齐/太散"): 弱横扫 0.14 + 空间块噪声 0.34
-                    // (相邻粒子成团同相位起飞, 有机不齐步) + 独立抖动 0.10
-                    delay = 0.14f * (x / w) + 0.34f * spatialNoise(x / w, y / h) + 0.10f * rnd.nextFloat(),
-                    radius = radiusPx * (0.7f + rnd.nextFloat() * 0.6f),
+                    // 波次：弱横扫 + 空间块噪声(相邻粒子成团错峰) + 纵向微差 + 独立抖动
+                    delay = 0.13f * (x / w) + 0.31f * spatialNoise(x / w, y / h) +
+                        0.04f * (y / h) + 0.08f * rnd.nextFloat(),
+                    radius = baseRadius * (0.62f + rnd.nextFloat() * 0.56f),
                     color = Color(c),
+                    phase = rnd.nextFloat() * 6.2831853f,
+                    glow = idx % 6 == 0,
+                    glint = idx % 4 == 0,
                 )
             }
-            x += spacingPx
+            x += spacing
         }
-        y += spacingPx
+        y += spacing
     }
     return list
 }

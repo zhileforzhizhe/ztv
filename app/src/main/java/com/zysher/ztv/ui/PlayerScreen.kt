@@ -111,6 +111,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.graphicsLayer
@@ -1778,11 +1779,9 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                     // 固定区 2: 线路(多线路换行, 摆不下进第二行/第三行)
                     // 下载管理入口锁定下载源，只展示当前下载资源的这一条源且不可切换
                     val sources = if (s.downloadMode) listOf(s.source) else detail.detail?.sources.orEmpty()
-                    // v5.2.0: 线路名中文化（TX→腾讯/QY→爱奇艺，识别不出保留原名；设置可关）
-                    val sourceNamesZh by com.zysher.ztv.ZtvPrefs.sourceNamesFlow.collectAsState()
-                    // v5.4.26: 重名线路消歧（两个腾讯 → 腾讯 1 / 腾讯 2）
-                    val sourceLabels = remember(sources, sourceNamesZh) {
-                        com.zysher.ztv.data.SourceNames.displayAll(sources, sourceNamesZh)
+                    // v5.4.35: 移除线路中文名功能——直接显示服务端原始线路名(仅做敏感词净化)
+                    val sourceLabels = remember(sources) {
+                        com.zysher.ztv.data.SourceNames.displayAll(sources, false)
                     }
                     if (sources.size > 1 || s.downloadMode) {
                         StaggerIn(1) {
@@ -2295,12 +2294,104 @@ private fun PlayerTopBar(
     }
 }
 
+/**
+ * 播放器内自绘底部弹层（v5.4.35）：
+ * 不再使用独立 Dialog 窗口的 ModalBottomSheet —— 之前选集/倍速/投屏弹层在返回键下
+ * 无法被系统正确分发关闭；改为窗口内自绘遮罩+面板，配合顶部 BackHandler 保证
+ * 返回键/返回手势 100% 先收起弹层。遮罩点击、拖杆下拉同样可关闭。
+ */
+@Composable
+private fun PlayerSheetScaffold(
+    onDismiss: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    BackHandler { onDismiss() }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val maxPanelH = (LocalConfiguration.current.screenHeightDp - 36).dp
+    val screenHpx = with(density) { maxPanelH.toPx() + 120.dp.toPx() }
+    val closeThresholdPx = with(density) { 80.dp.toPx() }
+    val showProgress = remember { Animatable(0f) }
+    val dragY = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    val scrimInteraction = remember { MutableInteractionSource() }
+    val panelInteraction = remember { MutableInteractionSource() }
+    LaunchedEffect(Unit) { showProgress.animateTo(1f, tween(220)) }
+    Box(
+        Modifier
+            .fillMaxSize()
+            .zIndex(20f)
+            .graphicsLayer { alpha = showProgress.value }
+            .background(Color.Black.copy(alpha = 0.55f))
+            .clickable(
+                interactionSource = scrimInteraction,
+                indication = null,
+            ) { onDismiss() },
+    ) {
+        Surface(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .heightIn(max = maxPanelH)
+                .graphicsLayer {
+                    translationY = (1f - showProgress.value) * screenHpx + dragY.value
+                }
+                // 吃掉面板空白处点击，防止穿透遮罩误关
+                .clickable(
+                    interactionSource = panelInteraction,
+                    indication = null,
+                ) {},
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+        ) {
+            Column(Modifier.fillMaxWidth()) {
+                // 拖杆：下拉超过阈值关闭，否则弹回
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .pointerInput(Unit) {
+                            detectVerticalDragGestures(
+                                onVerticalDrag = { change, dy ->
+                                    change.consume()
+                                    scope.launch {
+                                        dragY.snapTo((dragY.value + dy).coerceAtLeast(0f))
+                                    }
+                                },
+                                onDragEnd = {
+                                    if (dragY.value > closeThresholdPx) {
+                                        scope.launch {
+                                            dragY.animateTo(screenHpx, tween(160))
+                                            onDismiss()
+                                        }
+                                    } else {
+                                        scope.launch { dragY.animateTo(0f, tween(150)) }
+                                    }
+                                },
+                            )
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        Modifier
+                            .padding(top = 12.dp, bottom = 8.dp)
+                            .width(32.dp)
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                            ),
+                    )
+                }
+                content()
+            }
+        }
+    }
+}
+
 /** 倍速弹层 (底部弹层) */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SpeedSheet(current: Float, onSelect: (Float) -> Unit, onDismiss: () -> Unit) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        BackHandler { onDismiss() }
+    PlayerSheetScaffold(onDismiss = onDismiss) {
         Column(Modifier.padding(bottom = 24.dp)) {
             Text(
                 "播放倍速",
@@ -2357,16 +2448,21 @@ private fun EpisodeSheet(
     onDismiss: () -> Unit,
 ) {
     val gridState = rememberLazyGridState()
-    LaunchedEffect(Unit) { runCatching { gridState.scrollToItem(s.index) } }
-    // v5.2.0: 线路名中文化（与竖屏线路区同款开关）
-    val sourceNamesZh by com.zysher.ztv.ZtvPrefs.sourceNamesFlow.collectAsState()
-    // v5.4.26: 重名线路消歧（两个腾讯 → 腾讯 1 / 腾讯 2）
-    val sourceLabels = remember(sources, sourceNamesZh) {
-        com.zysher.ztv.data.SourceNames.displayAll(sources, sourceNamesZh)
+    // v5.4.35: 打开选集弹层时稳定滚动到当前播放集所在行（上方留一行上下文），
+    // 切线路/换集后同步定位；等两帧让网格完成首次布局再滚，避免首帧滚动失效。
+    LaunchedEffect(s.index, s.sourceIndex, s.episodes.size) {
+        withFrameNanos { }
+        withFrameNanos { }
+        val row = (s.index / 4 - 1).coerceAtLeast(0)
+        runCatching { gridState.scrollToItem(row) }
     }
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        BackHandler { onDismiss() }
-        Column(Modifier.heightIn(max = 460.dp)) {
+    // v5.4.35: 移除线路中文名功能——直接显示服务端原始线路名(仅做敏感词净化)
+    // 重名线路自动加序号(如两个同名线路 → 线路 1 / 线路 2)
+    val sourceLabels = remember(sources) {
+        com.zysher.ztv.data.SourceNames.displayAll(sources, false)
+    }
+    PlayerSheetScaffold(onDismiss = onDismiss) {
+        Column(Modifier.fillMaxWidth()) {
             if (sources.size > 1 || lockedSource) {
                 // 多线路换行排布, 不再左右滚动；下载管理入口只显示锁定的下载源
                 FlowRow(
@@ -2405,12 +2501,14 @@ private fun EpisodeSheet(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            // 横屏全屏高度有限：网格高度随屏高自适应，保证当前集与周边集都点得到
+            val gridH = (LocalConfiguration.current.screenHeightDp - 190).coerceIn(180, 340).dp
             LazyVerticalGrid(
                 columns = GridCells.Fixed(4),
                 state = gridState,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(340.dp),
+                    .height(gridH),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -3552,11 +3650,14 @@ private fun CastSheet(
     onPullBack: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        BackHandler { onDismiss() }
+    PlayerSheetScaffold(onDismiss = onDismiss) {
         if (!cast.active) {
             // ---- 设备选择 ----
-            Column(Modifier.padding(horizontal = 20.dp)) {
+            Column(
+                Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp),
+            ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.Cast, contentDescription = null, modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(8.dp))
@@ -3628,7 +3729,11 @@ private fun CastSheet(
             }
         } else {
             // ---- 投屏控制面板: 电视进度可控 ----
-            Column(Modifier.padding(horizontal = 20.dp)) {
+            Column(
+                Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp),
+            ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
                         Icons.Filled.CastConnected,

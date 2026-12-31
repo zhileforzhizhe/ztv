@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -117,6 +118,19 @@ fun DownloadsScreen(onBack: () -> Unit) {
                                 onBack()
                             }) {
                                 MiuixIcon(imageVector = MiuixIcons.Back, contentDescription = "返回")
+                            }
+                        },
+                        // v5.4.35: 下载设置收进下载管理右上角
+                        actions = {
+                            IconButton(onClick = {
+                                com.zysher.ztv.ui.util.Haptics.tap()
+                                navigator.push(Route.DownloadSettings)
+                            }) {
+                                Icon(
+                                    Icons.Filled.Settings,
+                                    contentDescription = "下载设置",
+                                    tint = MiuixTheme.colorScheme.onBackgroundVariant,
+                                )
                             }
                         },
                         scrollBehavior = scrollBehavior,
