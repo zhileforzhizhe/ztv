@@ -356,7 +356,11 @@ private fun App(snapshot: ZtvPrefs.Snapshot, immersiveStatusHeightDp: Float = 30
                         // 播放页: 禁右滑退出(左右滑只做快进/快退手势) + 恒定深色(不随 App 深浅)
                         entry<Route.Player>(swipeDismiss = NavSwipeDirection.None) { key ->
                             KernelSUTheme(appSettings = appSettings, forceDark = true) {
-                                PlayerRoute(vm, key.vodId, onClose = { navigator.pop() })
+                                PlayerRoute(
+                                    vm = vm,
+                                    key = key,
+                                    onClose = { navigator.pop() },
+                                )
                             }
                         }
                         entry<Route.Downloads>(swipeDismiss = swipeDismiss) {
@@ -427,12 +431,24 @@ private fun App(snapshot: ZtvPrefs.Snapshot, immersiveStatusHeightDp: Float = 30
 
 /** 播放器路由适配：session 为空（进程重建）时按 vodId 重新拉起 */
 @Composable
-private fun PlayerRoute(vm: AppViewModel, vodId: Long, onClose: () -> Unit) {
+private fun PlayerRoute(vm: AppViewModel, key: Route.Player, onClose: () -> Unit) {
     val session by vm.session.collectAsStateWithLifecycle()
-    // 唯一的 playDirect 调用点：所有入口（首页/继续观看/历史页/详情）都只 push 路由，
-    // 由这里统一加载。playDirect 内部自带播放历史续播（起播源/集 = 上次观看）。
-    LaunchedEffect(vodId) {
-        vm.playDirect(vodId)
+    // 首页/继续观看/历史页/详情：playDirect 内部自带播放历史续播。
+    // 下载管理入口：复用同一播放详情页，但锁定下载源、不自动播放、离线可播本地文件。
+    LaunchedEffect(
+        key.vodId, key.downloadMode, key.lockedSourceIndex, key.lockedSourceCode, key.downloadTitle,
+    ) {
+        if (key.downloadMode) {
+            vm.openDownloadSession(
+                vodId = key.vodId,
+                lockedSourceIndex = key.lockedSourceIndex,
+                lockedSourceCode = key.lockedSourceCode,
+                lockedSourceName = key.lockedSourceName,
+                title = key.downloadTitle,
+            )
+        } else {
+            vm.playDirect(key.vodId)
+        }
     }
     // 退出播放器时清 session：下次进任何视频都从 loading 干净启动，
     // 不闪上一个视频的残影。（Compose dispose 子先父后，

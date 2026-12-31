@@ -197,12 +197,38 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
         return
     }
     val downloadRecords by DownloadStore.records.collectAsState()
-    val myDownloadRecords = remember(downloadRecords, s.vodId, s.vodName) {
-        if (s.vodId > 0) downloadRecords.filter { it.vodId == s.vodId }
+    val myDownloadRecords = remember(downloadRecords, s.vodId, s.vodName, s.sourceIndex, s.downloadMode) {
+        val base = if (s.vodId > 0) downloadRecords.filter { it.vodId == s.vodId }
         else downloadRecords.filter { it.vodId <= 0 && it.title == s.vodName }
+        if (s.downloadMode) base.filter { it.sourceIndex == s.sourceIndex } else base
     }
     val myDownloadById = remember(myDownloadRecords) { myDownloadRecords.associateBy { it.id } }
     val myActiveProgress = aggregateActiveProgress(myDownloadRecords)
+    val onlineNow by rememberIsOnline()
+    fun downloadRecordFor(epIndex: Int): DownloadStore.Record? {
+        val ep = s.episodes.getOrNull(epIndex) ?: return null
+        return myDownloadById[downloadRecordId(s.vodId, s.sourceIndex, epIndex, ep.name)]
+    }
+    fun episodeEnabled(epIndex: Int): Boolean =
+        !s.downloadMode || onlineNow ||
+            downloadRecordFor(epIndex)?.status == DownloadStore.Status.DONE
+    fun playEpisodeFromUi(epIndex: Int) {
+        if (!episodeEnabled(epIndex)) return
+        s.episodes.getOrNull(epIndex) ?: return
+        if (s.downloadMode) {
+            val rec = downloadRecordFor(epIndex)
+            if (rec?.status == DownloadStore.Status.DONE && !rec.localUri.isNullOrBlank()) {
+                vm.playLocalDownload(rec.localUri, epIndex)
+                return
+            }
+            vm.playEpisodeAt(
+                epIndex,
+                force = s.state is AppViewModel.PlayState.Idle || s.index != epIndex,
+            )
+        } else {
+            vm.playEpisodeAt(epIndex)
+        }
+    }
 
     // 挂 trackSelector: 声道偏好(自动/立体声/单声道)经 maxAudioChannelCount 选轨
     val trackSelector = remember { androidx.media3.exoplayer.trackselection.DefaultTrackSelector(context) }
@@ -535,7 +561,14 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
     LaunchedEffect(ended) {
         if (ended) {
             ended = false
-            if (s.index < s.episodes.size - 1) vm.playAdjacent(1)
+            val next = s.index + 1
+            if (next in s.episodes.indices) {
+                if (s.downloadMode) {
+                    if (episodeEnabled(next)) playEpisodeFromUi(next)
+                } else {
+                    vm.playAdjacent(1)
+                }
+            }
         }
     }
 
@@ -734,18 +767,25 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
             player.clearMediaItems()
         }
         if (st is AppViewModel.PlayState.Ready) {
-            val ua = st.headers["user-agent"]
-            val rest = st.headers.filterKeys { it != "user-agent" }
-            val dsFactory = DefaultHttpDataSource.Factory()
-                .setAllowCrossProtocolRedirects(true)
-                .setConnectTimeoutMs(15000)
-                .setReadTimeoutMs(20000)
-                .apply {
-                    if (rest.isNotEmpty()) setDefaultRequestProperties(rest)
-                    if (!ua.isNullOrBlank()) setUserAgent(ua)
-                }
-            val mediaSource =
-                DefaultMediaSourceFactory(dsFactory).createMediaSource(MediaItem.fromUri(st.url))
+            val isLocal = st.url.startsWith("content://") || st.url.startsWith("file://")
+            val mediaSource = if (isLocal) {
+                // 下载管理入口：直接播放本地已下载文件，不走外链解析/外部播放器
+                DefaultMediaSourceFactory(context)
+                    .createMediaSource(MediaItem.fromUri(st.url))
+            } else {
+                val ua = st.headers["user-agent"]
+                val rest = st.headers.filterKeys { it != "user-agent" }
+                val dsFactory = DefaultHttpDataSource.Factory()
+                    .setAllowCrossProtocolRedirects(true)
+                    .setConnectTimeoutMs(15000)
+                    .setReadTimeoutMs(20000)
+                    .apply {
+                        if (rest.isNotEmpty()) setDefaultRequestProperties(rest)
+                        if (!ua.isNullOrBlank()) setUserAgent(ua)
+                    }
+                DefaultMediaSourceFactory(dsFactory)
+                    .createMediaSource(MediaItem.fromUri(st.url))
+            }
             player.setMediaSource(mediaSource, true)
             player.prepare()
             // 投屏中: 本机只装载不自动播(电视在放); 拉回手机/停投屏后由用户控制
@@ -996,7 +1036,14 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
     LaunchedEffect(cast.posSec, cast.durSec) {
         if (cast.active && !castEndHandled && cast.durSec > 30 && cast.posSec >= cast.durSec - 3) {
             castEndHandled = true
-            vm.playAdjacent(1)
+            val next = s.index + 1
+            if (next in s.episodes.indices) {
+                if (s.downloadMode) {
+                    if (episodeEnabled(next)) playEpisodeFromUi(next)
+                } else {
+                    vm.playAdjacent(1)
+                }
+            }
         }
     }
 
@@ -1280,11 +1327,11 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                             OutlinedButton(onClick = vm::retryResolve) { Text("重试") }
                             if (s.index > 0) {
                                 Spacer(Modifier.width(10.dp))
-                                TextButton(onClick = { com.zysher.ztv.ui.util.Haptics.tap(); vm.playAdjacent(-1) }) { Text("上一集") }
+                                TextButton(onClick = { com.zysher.ztv.ui.util.Haptics.tap(); if (episodeEnabled(s.index - 1)) playEpisodeFromUi(s.index - 1) }) { Text("上一集") }
                             }
                             if (s.index < s.episodes.size - 1) {
                                 Spacer(Modifier.width(10.dp))
-                                TextButton(onClick = { com.zysher.ztv.ui.util.Haptics.tap(); vm.playAdjacent(1) }) { Text("下一集") }
+                                TextButton(onClick = { com.zysher.ztv.ui.util.Haptics.tap(); if (episodeEnabled(s.index + 1)) playEpisodeFromUi(s.index + 1) }) { Text("下一集") }
                             }
                         }
                     }
@@ -1632,7 +1679,8 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                             } else {
                                 skipOutroDismissed = true
                                 if (s.index < s.episodes.size - 1) {
-                                    vm.playAdjacent(1)
+                                    val next = s.index + 1
+                                    if (episodeEnabled(next)) playEpisodeFromUi(next)
                                 } else if (cast.active) {
                                     com.zysher.ztv.dlna.DlnaCast.seek(skipCurDurMs / 1000L)
                                 } else {
@@ -1728,14 +1776,15 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                     }
 
                     // 固定区 2: 线路(多线路换行, 摆不下进第二行/第三行)
-                    val sources = detail.detail?.sources.orEmpty()
+                    // 下载管理入口锁定下载源，只展示当前下载资源的这一条源且不可切换
+                    val sources = if (s.downloadMode) listOf(s.source) else detail.detail?.sources.orEmpty()
                     // v5.2.0: 线路名中文化（TX→腾讯/QY→爱奇艺，识别不出保留原名；设置可关）
                     val sourceNamesZh by com.zysher.ztv.ZtvPrefs.sourceNamesFlow.collectAsState()
                     // v5.4.26: 重名线路消歧（两个腾讯 → 腾讯 1 / 腾讯 2）
                     val sourceLabels = remember(sources, sourceNamesZh) {
                         com.zysher.ztv.data.SourceNames.displayAll(sources, sourceNamesZh)
                     }
-                    if (sources.size > 1) {
+                    if (sources.size > 1 || s.downloadMode) {
                         StaggerIn(1) {
                             FlowRow(
                                 Modifier
@@ -1746,9 +1795,13 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                             ) {
                                 sources.forEachIndexed { i, src ->
                                     SourceChip(
-                                    text = sourceLabels.getOrElse(i) { src.name },
-                                        selected = i == s.sourceIndex,
-                                        onClick = { vm.switchSource(i, currentPlaybackPosMs()) },
+                                        text = if (s.downloadMode) {
+                                            "下载源：" + sourceLabels.getOrElse(i) { src.name.ifBlank { src.code } }
+                                        } else sourceLabels.getOrElse(i) { src.name },
+                                        selected = if (s.downloadMode) i == 0 else i == s.sourceIndex,
+                                        onClick = {
+                                            if (!s.downloadMode) vm.switchSource(i, currentPlaybackPosMs())
+                                        },
                                     )
                                 }
                             }
@@ -1808,8 +1861,10 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                                 ) {
                                     EpisodeRow(
                                         vm, s, i, ep,
-                                        rec = myDownloadById[downloadRecordId(s.vodId, s.sourceIndex, i, ep.name)],
+                                        rec = downloadRecordFor(i),
                                         onRecordLongClick = { recordAction = it },
+                                        enabled = episodeEnabled(i),
+                                        onEpisodeClick = { playEpisodeFromUi(i) },
                                     )
                                 }
                             }
@@ -1831,8 +1886,10 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                                             val epIndex = rowIdx * 4 + colIdx
                                             EpisodeCell(
                                                 vm, s, epIndex, ep,
-                                                rec = myDownloadById[downloadRecordId(s.vodId, s.sourceIndex, epIndex, ep.name)],
+                                                rec = downloadRecordFor(epIndex),
                                                 onRecordLongClick = { recordAction = it },
+                                                enabled = episodeEnabled(epIndex),
+                                                onEpisodeClick = { playEpisodeFromUi(epIndex) },
                                             )
                                         }
                                     }
@@ -2041,10 +2098,13 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
         EpisodeSheet(
             vm = vm,
             s = s,
-            sources = detail.detail?.sources.orEmpty(),
+            sources = if (s.downloadMode) listOf(s.source) else detail.detail?.sources.orEmpty(),
             existingDownloads = myDownloadById,
+            lockedSource = s.downloadMode,
             onRecordLongClick = { recordAction = it },
             onSwitchSource = { vm.switchSource(it, currentPlaybackPosMs()) },
+            onEpisodeClick = { playEpisodeFromUi(it) },
+            isEpisodeEnabled = { episodeEnabled(it) },
             onDismiss = { showEpSheet = false },
         )
     }
@@ -2182,8 +2242,16 @@ private fun PlayerTopBar(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            val idle = s.state is AppViewModel.PlayState.Idle
             val epName = s.episodes.getOrNull(s.index)?.name
-            if (!epName.isNullOrBlank()) {
+            if (idle) {
+                Text(
+                    "点击剧集开始播放",
+                    color = Color.White.copy(alpha = 0.7f),
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                )
+            } else if (!epName.isNullOrBlank()) {
                 Text(
                     epName,
                     color = Color.White.copy(alpha = 0.7f),
@@ -2192,12 +2260,14 @@ private fun PlayerTopBar(
                 )
             }
         }
-        Text(
-            "${s.index + 1}/${s.episodes.size}",
-            color = Color.White.copy(alpha = 0.85f),
-            style = MaterialTheme.typography.labelMedium,
-            modifier = Modifier.padding(end = 4.dp),
-        )
+        if (s.state !is AppViewModel.PlayState.Idle) {
+            Text(
+                "${s.index + 1}/${s.episodes.size}",
+                color = Color.White.copy(alpha = 0.85f),
+                style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.padding(end = 4.dp),
+            )
+        }
         // v5.4.18: 音效钮(投屏钮左边, 从底栏移来)
         IconButton(onClick = {
             com.zysher.ztv.ui.util.Haptics.tap()
@@ -2279,8 +2349,11 @@ private fun EpisodeSheet(
     s: AppViewModel.Session,
     sources: List<com.zysher.ztv.data.PlaySource>,
     existingDownloads: Map<String, DownloadStore.Record>,
+    lockedSource: Boolean = false,
     onRecordLongClick: (DownloadStore.Record) -> Unit,
     onSwitchSource: (Int) -> Unit,
+    onEpisodeClick: (Int) -> Unit,
+    isEpisodeEnabled: (Int) -> Boolean,
     onDismiss: () -> Unit,
 ) {
     val gridState = rememberLazyGridState()
@@ -2294,8 +2367,8 @@ private fun EpisodeSheet(
     ModalBottomSheet(onDismissRequest = onDismiss) {
         BackHandler { onDismiss() }
         Column(Modifier.heightIn(max = 460.dp)) {
-            if (sources.size > 1) {
-                // 多线路换行排布, 不再左右滚动
+            if (sources.size > 1 || lockedSource) {
+                // 多线路换行排布, 不再左右滚动；下载管理入口只显示锁定的下载源
                 FlowRow(
                     Modifier
                         .fillMaxWidth()
@@ -2305,9 +2378,11 @@ private fun EpisodeSheet(
                 ) {
                     sources.forEachIndexed { i, src ->
                         SourceChip(
-                            text = sourceLabels.getOrElse(i) { src.name },
-                            selected = i == s.sourceIndex,
-                            onClick = { onSwitchSource(i) },
+                            text = if (lockedSource) {
+                                "下载源：" + sourceLabels.getOrElse(i) { src.name.ifBlank { src.code } }
+                            } else sourceLabels.getOrElse(i) { src.name },
+                            selected = if (lockedSource) i == 0 else i == s.sourceIndex,
+                            onClick = { if (!lockedSource) onSwitchSource(i) },
                         )
                     }
                 }
@@ -2345,6 +2420,8 @@ private fun EpisodeSheet(
                         vm, s, i, ep,
                         rec = existingDownloads[downloadRecordId(s.vodId, s.sourceIndex, i, ep.name)],
                         onRecordLongClick = onRecordLongClick,
+                        enabled = isEpisodeEnabled(i),
+                        onEpisodeClick = { onEpisodeClick(i) },
                     )
                 }
             }
@@ -2495,8 +2572,10 @@ private fun EpisodeCell(
     ep: Episode,
     rec: DownloadStore.Record? = null,
     onRecordLongClick: (DownloadStore.Record) -> Unit = {},
+    enabled: Boolean = true,
+    onEpisodeClick: () -> Unit = { vm.playEpisodeAt(i) },
 ) {
-    val current = i == s.index
+    val current = i == s.index && s.state !is AppViewModel.PlayState.Idle
     val resolving = current && s.state is AppViewModel.PlayState.Resolving
     val solid = monoSolid()
     val invert = monoInvert()
@@ -2520,13 +2599,16 @@ private fun EpisodeCell(
                     when {
                         resolving -> solid.copy(alpha = 0.45f)
                         current -> solid
+                        !enabled -> solid.copy(alpha = 0.04f)
                         else -> solid.copy(alpha = 0.08f)
                     },
                 )
                 .combinedClickable(
                     onClick = {
-                        com.zysher.ztv.ui.util.Haptics.tap()
-                        vm.playEpisodeAt(i)
+                        if (enabled) {
+                            com.zysher.ztv.ui.util.Haptics.tap()
+                            onEpisodeClick()
+                        }
                     },
                     onLongClick = {
                         if (rec != null) {
@@ -2551,7 +2633,7 @@ private fun EpisodeCell(
                 ep.name.ifBlank { "第${i + 1}集" },
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = if (current) FontWeight.Bold else FontWeight.Normal,
-                color = if (current) invert else solid,
+                color = if (current) invert else solid.copy(alpha = if (enabled) 1f else 0.35f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -2560,14 +2642,14 @@ private fun EpisodeCell(
             DownloadProgressBorder(
                 progress = progress,
                 modifier = Modifier.matchParentSize(),
-                color = MaterialTheme.colorScheme.primary,
+                color = Color.Black,
             )
         } else if (queued) {
             DownloadProgressBorder(
                 progress = 0f,
                 modifier = Modifier.matchParentSize(),
-                color = MaterialTheme.colorScheme.primary,
-                trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
+                color = Color.Black,
+                trackColor = Color.Black.copy(alpha = 0.35f),
             )
         }
         if (done) {
@@ -2600,8 +2682,10 @@ private fun EpisodeRow(
     ep: Episode,
     rec: DownloadStore.Record? = null,
     onRecordLongClick: (DownloadStore.Record) -> Unit = {},
+    enabled: Boolean = true,
+    onEpisodeClick: () -> Unit = { vm.playEpisodeAt(i) },
 ) {
-    val current = i == s.index
+    val current = i == s.index && s.state !is AppViewModel.PlayState.Idle
     val resolving = current && s.state is AppViewModel.PlayState.Resolving
     val solid = monoSolid()
     val invert = monoInvert()
@@ -2625,13 +2709,16 @@ private fun EpisodeRow(
                     when {
                         resolving -> solid.copy(alpha = 0.45f)
                         current -> solid
+                        !enabled -> solid.copy(alpha = 0.04f)
                         else -> solid.copy(alpha = 0.06f)
                     },
                 )
                 .combinedClickable(
                     onClick = {
-                        com.zysher.ztv.ui.util.Haptics.tap()
-                        vm.playEpisodeAt(i)
+                        if (enabled) {
+                            com.zysher.ztv.ui.util.Haptics.tap()
+                            onEpisodeClick()
+                        }
                     },
                     onLongClick = {
                         if (rec != null) {
@@ -2656,13 +2743,13 @@ private fun EpisodeRow(
                 "第${i + 1}集",
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = if (current) FontWeight.Bold else FontWeight.Normal,
-                color = if (current) invert else solid,
+                color = if (current) invert else solid.copy(alpha = if (enabled) 1f else 0.35f),
             )
             Spacer(Modifier.width(10.dp))
             Text(
                 ep.name,
                 style = MaterialTheme.typography.labelMedium,
-                color = if (current) invert else solid.copy(alpha = 0.75f),
+                color = if (current) invert else solid.copy(alpha = if (enabled) 0.75f else 0.25f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -2671,14 +2758,14 @@ private fun EpisodeRow(
             DownloadProgressBorder(
                 progress = progress,
                 modifier = Modifier.matchParentSize(),
-                color = MaterialTheme.colorScheme.primary,
+                color = Color.Black,
             )
         } else if (queued) {
             DownloadProgressBorder(
                 progress = 0f,
                 modifier = Modifier.matchParentSize(),
-                color = MaterialTheme.colorScheme.primary,
-                trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
+                color = Color.Black,
+                trackColor = Color.Black.copy(alpha = 0.35f),
             )
         }
         if (done) {
@@ -2856,7 +2943,7 @@ private fun BatchDownloadCell(
             DownloadProgressBorder(
                 progress = 0f,
                 modifier = Modifier.matchParentSize(),
-                trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
+                trackColor = Color.Black.copy(alpha = 0.35f),
             )
         }
         if (done) {

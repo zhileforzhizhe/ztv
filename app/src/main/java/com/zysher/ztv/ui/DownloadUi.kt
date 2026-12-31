@@ -40,8 +40,21 @@ import com.zysher.ztv.download.DownloadStore
 fun downloadRecordId(vodId: Long, sourceIndex: Int, epIndex: Int, epName: String): String =
     "v${vodId}_s${sourceIndex}_e${epIndex}_${epName.hashCode()}"
 
-fun downloadGroupKey(rec: DownloadStore.Record): String =
-    if (rec.vodId > 0) "v:${rec.vodId}" else "t:${rec.title}"
+fun downloadSourceLabel(rec: DownloadStore.Record): String = when {
+    rec.sourceName.isNotBlank() -> rec.sourceName
+    rec.sourceCode.isNotBlank() -> rec.sourceCode
+    else -> "线路 ${rec.sourceIndex + 1}"
+}
+
+/** 下载分组：同一部剧的不同下载源拆成不同条目，方便分别进入且锁定各自源 */
+fun downloadGroupKey(rec: DownloadStore.Record): String {
+    val src = if (rec.sourceCode.isNotBlank()) {
+        "c:${rec.sourceCode}:i:${rec.sourceIndex}"
+    } else {
+        "i:${rec.sourceIndex}:n:${rec.sourceName.hashCode()}"
+    }
+    return if (rec.vodId > 0) "v:${rec.vodId}:$src" else "t:${rec.title}:$src"
+}
 
 fun isNetworkOnline(context: Context): Boolean {
     val cm = context.getSystemService(ConnectivityManager::class.java) ?: return false
@@ -210,7 +223,7 @@ fun formatDownloadBytes(b: Long): String = when {
 fun DownloadProgressBorder(
     progress: Float,
     modifier: Modifier = Modifier,
-    color: Color = MaterialTheme.colorScheme.primary,
+    color: Color = Color.Black,
     trackColor: Color = color.copy(alpha = 0.22f),
     strokeWidth: Dp = 2.dp,
     cornerRadius: Dp = 10.dp,

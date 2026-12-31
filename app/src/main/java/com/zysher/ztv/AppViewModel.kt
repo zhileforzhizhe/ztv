@@ -11,6 +11,7 @@ import com.zysher.ztv.data.PlaySource
 import com.zysher.ztv.data.Repository
 import com.zysher.ztv.data.Section
 import com.zysher.ztv.data.VideoItem
+import com.zysher.ztv.download.DownloadStore
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -26,6 +27,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // ---------- 播放会话 ----------
 
     sealed interface PlayState {
+        /** 下载管理入口：已加载详情但尚未点选剧集，不自动播放 */
+        data object Idle : PlayState
         data object Resolving : PlayState
         data class Ready(val url: String, val headers: Map<String, String>) : PlayState
         data class Failed(val msg: String) : PlayState
@@ -47,6 +50,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val everPlayed: Boolean = false,
         /** v5.4.30: 换源/重新加载时携带的待恢复播放进度（毫秒），新源就绪后 seek 到此位置 */
         val resumePosMs: Long = 0L,
+        /** 下载管理入口：复用正常播放详情页，锁定下载源、默认不播放 */
+        val downloadMode: Boolean = false,
     )
 
     private val _session = MutableStateFlow<Session?>(null)
@@ -385,6 +390,208 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         resolveCurrent()
     }
 
+    /** 下载管理入口：复用正常播放页，加载详情/离线缓存，锁定下载源，并且不自动播放 */
+    fun openDownloadSession(
+        vodId: Long,
+        lockedSourceIndex: Int,
+        lockedSourceCode: String,
+        lockedSourceName: String,
+        title: String,
+    ) {
+        viewModelScope.launch {
+            _interruptPrompt.value = null
+            _switchPrompt.value = null
+            _session.value = null
+            _detail.value = DetailUi(vodId = vodId, loading = true)
+            val app = getApplication<Application>()
+            val online = isOnlineNow(app)
+
+            if (online && vodId > 0) {
+                try {
+                    val d = Repository.videoDetail(vodId)
+                    val si = findLockedSourceIndex(d, lockedSourceIndex, lockedSourceCode, lockedSourceName)
+                    if (si >= 0) {
+                        val src = d.sources[si]
+                        _detail.value = DetailUi(vodId = vodId, loading = false, detail = d, selectedSource = si)
+                        val old = DownloadStore.cachedVod(vodId)
+                        val sameCache = old == null ||
+                            (old.sourceCode == src.code && old.sourceIndex == si) ||
+                            (old.sourceCode.isBlank() && old.sourceIndex == si)
+                        if (sameCache) {
+                            DownloadStore.cacheVod(
+                                DownloadStore.CachedVod(
+                                    vodId = vodId,
+                                    name = d.name,
+                                    pic = d.pic,
+                                    year = d.year,
+                                    area = d.area,
+                                    remarks = d.remarks,
+                                    actor = d.actor,
+                                    director = d.director,
+                                    blurb = d.content.takeIf { it.isNotBlank() } ?: d.blurb,
+                                    sourceIndex = si,
+                                    sourceCode = src.code,
+                                    sourceName = src.name,
+                                    episodes = src.episodes.map { it.name },
+                                ),
+                            )
+                        }
+                        _session.value = Session(
+                            vodId = vodId,
+                            vodName = d.name,
+                            source = src,
+                            sourceIndex = if (lockedSourceIndex >= 0) lockedSourceIndex else si,
+                            episodes = src.episodes,
+                            index = 0,
+                            state = PlayState.Idle,
+                            downloadMode = true,
+                            userPicked = true,
+                        )
+                        return@launch
+                    }
+                } catch (_: Exception) {
+                    // 网络失败时回退本地缓存/下载记录，仍可打开页面
+                }
+            }
+
+            val all = DownloadStore.records.value.filter {
+                matchesDownloadSource(it, vodId, title, lockedSourceIndex, lockedSourceCode)
+            }.sortedBy { it.episodeIndex }
+            val cached = if (vodId > 0) DownloadStore.cachedVod(vodId) else null
+            val meta = all.firstOrNull()
+            val si = if (lockedSourceIndex >= 0) lockedSourceIndex else meta?.sourceIndex ?: 0
+            val code = lockedSourceCode.ifBlank { meta?.sourceCode.orEmpty() }
+            val srcName = lockedSourceName.ifBlank { meta?.sourceName.orEmpty() }
+            val cacheMatches = cached != null && (
+                (code.isNotBlank() && cached.sourceCode == code && cached.sourceIndex == si) ||
+                    (cached.sourceCode.isBlank() && cached.sourceIndex == si)
+                )
+            val vodName = cached?.name?.takeIf { it.isNotBlank() }
+                ?: meta?.title?.takeIf { it.isNotBlank() }
+                ?: title.ifBlank { "未命名影片" }
+            val episodes = if (cacheMatches && cached != null && cached.episodes.isNotEmpty()) {
+                val fromCache = cached.episodes.mapIndexed { idx, epName ->
+                    val rec = all.firstOrNull { it.episodeIndex == idx && (it.episodeName == epName || it.episodeName.isBlank()) }
+                        ?: all.firstOrNull { it.episodeName == epName }
+                    Episode(epName, rec?.url.orEmpty())
+                }
+                val extras = all.filter { rec ->
+                    fromCache.none { it.name == rec.episodeName.ifBlank { rec.sub } }
+                }.map { rec ->
+                    Episode(rec.episodeName.ifBlank { rec.sub }, rec.url)
+                }
+                fromCache + extras
+            } else {
+                all.map { rec -> Episode(rec.episodeName.ifBlank { rec.sub }, rec.url) }
+            }
+            val source = PlaySource(
+                name = srcName,
+                code = code,
+                parseApi = meta?.parseApi.orEmpty(),
+                extraParseApis = meta?.extraParseApis ?: emptyList(),
+                headers = meta?.headers ?: emptyMap(),
+                coreParams = emptyList(),
+                episodes = episodes,
+            )
+            val pic = cached?.pic.orEmpty().ifBlank { meta?.cover.orEmpty() }
+            val year = cached?.year.orEmpty().ifBlank { meta?.year.orEmpty() }
+            val area = cached?.area.orEmpty().ifBlank { meta?.area.orEmpty() }
+            val remarks = cached?.remarks.orEmpty().ifBlank { meta?.remarks.orEmpty() }
+            val actor = cached?.actor.orEmpty().ifBlank { meta?.actor.orEmpty() }
+            val director = cached?.director.orEmpty().ifBlank { meta?.director.orEmpty() }
+            val blurb = cached?.blurb.orEmpty().ifBlank { meta?.blurb.orEmpty() }
+            val detail = com.zysher.ztv.data.VodDetail(
+                id = vodId,
+                name = vodName,
+                pic = pic,
+                remarks = remarks,
+                year = year,
+                area = area,
+                lang = "",
+                actor = actor,
+                director = director,
+                klass = "",
+                blurb = blurb,
+                content = blurb,
+                sources = listOf(source),
+            )
+            _detail.value = DetailUi(vodId = vodId, loading = false, detail = detail, selectedSource = si)
+            _session.value = Session(
+                vodId = vodId,
+                vodName = vodName,
+                source = source,
+                sourceIndex = si,
+                episodes = episodes,
+                index = 0,
+                state = PlayState.Idle,
+                downloadMode = true,
+                userPicked = true,
+            )
+        }
+    }
+
+    private fun isOnlineNow(app: Application): Boolean {
+        val cm = app.getSystemService(android.net.ConnectivityManager::class.java) ?: return false
+        val network = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(network) ?: return false
+        return caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    private fun matchesDownloadSource(
+        rec: DownloadStore.Record,
+        vodId: Long,
+        title: String,
+        lockedSourceIndex: Int,
+        lockedSourceCode: String,
+    ): Boolean {
+        if (vodId > 0) {
+            if (rec.vodId != vodId) return false
+        } else if (rec.vodId > 0 || rec.title != title) {
+            return false
+        }
+        if (lockedSourceCode.isNotBlank() && rec.sourceCode.isNotBlank() && rec.sourceCode != lockedSourceCode) {
+            return false
+        }
+        if (lockedSourceIndex >= 0 && rec.sourceIndex != lockedSourceIndex) return false
+        return true
+    }
+
+    private fun findLockedSourceIndex(
+        d: com.zysher.ztv.data.VodDetail,
+        lockedIndex: Int,
+        lockedCode: String,
+        lockedName: String,
+    ): Int {
+        if (lockedCode.isNotBlank()) {
+            val byCode = d.sources.indices.filter { d.sources[it].code == lockedCode }
+            if (lockedIndex in byCode) return lockedIndex
+            if (byCode.size == 1) return byCode[0]
+            val byName = byCode.filter { d.sources[it].name == lockedName }
+            if (lockedIndex in byName) return lockedIndex
+            if (byName.isNotEmpty()) return byName[0]
+            if (byCode.isNotEmpty()) return byCode[0]
+            return -1
+        }
+        return if (lockedIndex in d.sources.indices) lockedIndex else -1
+    }
+
+    /** 下载管理入口：点击已下载的剧集，直接用本地文件在正常播放器里播放 */
+    fun playLocalDownload(uri: String, epIndex: Int) {
+        val s = _session.value ?: return
+        if (epIndex !in s.episodes.indices || uri.isBlank()) return
+        _interruptPrompt.value = null
+        _switchPrompt.value = null
+        playbackReadySeen = false
+        _session.update {
+            it?.copy(
+                index = epIndex,
+                state = PlayState.Ready(uri, emptyMap()),
+                resumePosMs = 0L,
+                everPlayed = false,
+            )
+        }
+    }
+
     /** 播放器内切换线路:
      *  - v5.4.24 线路拟合开: 保持当前观看集数——按集名/集号对到新线路的同一集,
      *    对不上时按原序号对齐, 不再一律跳回第 1 集;
@@ -392,6 +599,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      *  - v5.1.0: 标记用户手动选定，失败时先询问不直接干预 */
     fun switchSource(i: Int, resumePosMs: Long = 0L) {
         val cur = _session.value ?: return
+        if (cur.downloadMode) return // 下载管理入口锁定下载源
         if (i == cur.sourceIndex) return
         val target = _detail.value.detail?.sources?.getOrNull(i) ?: return
         val fitOn = ZtvPrefs.lineAlignFlow.value
@@ -430,12 +638,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         resolveCurrent()
     }
 
-    /** 播放器内跳选集 */
-    fun playEpisodeAt(epIndex: Int) {
+    /** 播放器内跳选集；force=true 用于下载管理 Idle 状态点当前第 1 集也要起播 */
+    fun playEpisodeAt(epIndex: Int, force: Boolean = false) {
         _interruptPrompt.value = null
         val s = _session.value ?: return
-        if (epIndex !in s.episodes.indices || epIndex == s.index) return
-        _session.update { it?.copy(index = epIndex, state = PlayState.Resolving, resumePosMs = 0L) }
+        if (epIndex !in s.episodes.indices || (epIndex == s.index && !force)) return
+        _session.update {
+            it?.copy(index = epIndex, state = PlayState.Resolving, resumePosMs = 0L, everPlayed = false)
+        }
         resolveCurrent()
     }
 
@@ -496,6 +706,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      *  首次进入（自动模式，尚未播起）→ 自动切下一条，直到能播放为止。 */
     private fun handleSourceFailure(msg: String) {
         val s = _session.value ?: return
+        if (s.downloadMode) {
+            _session.update { it?.copy(state = PlayState.Failed(msg)) }
+            return
+        }
         when {
             s.everPlayed -> {
                 _session.update { it?.copy(state = PlayState.Failed(msg)) }
@@ -520,7 +734,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 s.source.name, s.source.code, s.sourceIndex,
                 com.zysher.ztv.ZtvPrefs.sourceNamesFlow.value,
             ),
-            canSwitch = (_detail.value.detail?.sources?.size ?: 0) > 1,
+            canSwitch = !s.downloadMode && (_detail.value.detail?.sources?.size ?: 0) > 1,
         )
     }
 
@@ -545,6 +759,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** v5.4.25: 中断询问 → 用户主动选择切换到下一条线路（保持当前集与进度，线路拟合生效） */
     fun switchFromPrompt(resumePosMs: Long = 0L) {
         _interruptPrompt.value = null
+        if (_session.value?.downloadMode == true) return
         val d = _detail.value.detail ?: return
         if (d.sources.size <= 1) return
         _session.update { it?.copy(autoTries = 0, userPicked = true) }
@@ -559,6 +774,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** 自动切下一条线路（保留当前集数/进度；一轮全试完 → 失败态收场） */
     private fun autoAdvanceSource(resumePosMs: Long = 0L) {
         val s = _session.value ?: return
+        if (s.downloadMode) return // 下载管理入口不允许切源
         val d = _detail.value.detail ?: return
         if (s.autoTries + 1 >= d.sources.size) {
             _session.update {

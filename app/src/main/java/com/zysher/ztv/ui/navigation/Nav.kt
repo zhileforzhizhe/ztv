@@ -21,9 +21,17 @@ sealed interface Route : NavKey {
     @Serializable
     data object ColorPalette : Route
 
-    /** 播放器（点开视频进入，vodId 由首页/分类/搜索/榜单传入） */
+    /** 播放器（点开视频进入，vodId 由首页/分类/搜索/榜单传入）
+     *  downloadMode=true 时为下载管理入口：复用同一个播放详情页，锁定下载源且不自动播放 */
     @Serializable
-    data class Player(val vodId: Long) : Route
+    data class Player(
+        val vodId: Long,
+        val downloadMode: Boolean = false,
+        val lockedSourceIndex: Int = -1,
+        val lockedSourceCode: String = "",
+        val lockedSourceName: String = "",
+        val downloadTitle: String = "",
+    ) : Route
 
     /** 下载管理（设置页入口，按影视作品分组） */
     @Serializable

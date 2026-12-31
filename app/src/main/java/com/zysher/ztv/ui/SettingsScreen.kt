@@ -131,6 +131,30 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
                     item {
                         Spacer(Modifier.height(12.dp))
 
+                        // ---- 下载 ----
+                        GlassCard(
+                            modifier = Modifier
+                                .padding(top = 12.dp)
+                                .fillMaxWidth(),
+                        ) {
+                            ArrowPreference(
+                                title = "下载管理",
+                                summary = dlSummary,
+                                onClick = {
+                                    com.zysher.ztv.ui.util.Haptics.tap()
+                                    navigator.push(Route.Downloads)
+                                },
+                            )
+                            ArrowPreference(
+                                title = "下载设置",
+                                summary = "单集线程上限 · 批量总线程/并发任务 · 单次最多集数",
+                                onClick = {
+                                    com.zysher.ztv.ui.util.Haptics.tap()
+                                    navigator.push(Route.DownloadSettings)
+                                },
+                            )
+                        }
+
                         // ---- 播放 ----
                         GlassCard(modifier = Modifier.fillMaxWidth()) {
                             ArrowPreference(
@@ -304,30 +328,6 @@ fun SettingsScreen(vm: AppViewModel, bottomInnerPadding: Dp = 0.dp) {
                                 onClick = {
                                     com.zysher.ztv.ui.util.Haptics.tap()
                                     navigator.push(Route.SearchHistory)
-                                },
-                            )
-                        }
-
-                        // ---- 下载 ----
-                        GlassCard(
-                            modifier = Modifier
-                                .padding(top = 12.dp)
-                                .fillMaxWidth(),
-                        ) {
-                            ArrowPreference(
-                                title = "下载管理",
-                                summary = dlSummary,
-                                onClick = {
-                                    com.zysher.ztv.ui.util.Haptics.tap()
-                                    navigator.push(Route.Downloads)
-                                },
-                            )
-                            ArrowPreference(
-                                title = "下载设置",
-                                summary = "单集线程上限 · 批量总线程/并发任务 · 单次最多集数",
-                                onClick = {
-                                    com.zysher.ztv.ui.util.Haptics.tap()
-                                    navigator.push(Route.DownloadSettings)
                                 },
                             )
                         }

@@ -64,6 +64,9 @@ private data class DownloadGroup(
     val key: String,
     val vodId: Long,
     val title: String,
+    val sourceIndex: Int,
+    val sourceCode: String,
+    val sourceName: String,
     val records: List<DownloadStore.Record>,
 )
 
@@ -87,6 +90,9 @@ fun DownloadsScreen(onBack: () -> Unit) {
                 key = key,
                 vodId = if (list.any { it.vodId > 0 }) list.firstOrNull { it.vodId > 0 }!!.vodId else 0L,
                 title = first.title,
+                sourceIndex = first.sourceIndex,
+                sourceCode = first.sourceCode,
+                sourceName = downloadSourceLabel(first),
                 records = sorted,
             )
         }.sortedByDescending { g -> g.records.maxOf { it.ts } }
@@ -137,7 +143,16 @@ fun DownloadsScreen(onBack: () -> Unit) {
                         group = g,
                         onClick = {
                             com.zysher.ztv.ui.util.Haptics.tap()
-                            navigator.push(Route.DownloadDetail(g.vodId, g.title))
+                            navigator.push(
+                                Route.Player(
+                                    vodId = g.vodId,
+                                    downloadMode = true,
+                                    lockedSourceIndex = g.sourceIndex,
+                                    lockedSourceCode = g.sourceCode,
+                                    lockedSourceName = g.records.first().sourceName,
+                                    downloadTitle = g.title,
+                                ),
+                            )
                         },
                         onDelete = {
                             com.zysher.ztv.ui.util.Haptics.tick()
@@ -156,13 +171,17 @@ fun DownloadsScreen(onBack: () -> Unit) {
             onDismissRequest = { deleteGroup = null },
             title = { Text("删除整部剧", style = MaterialTheme.typography.titleMedium) },
             text = {
-                Text("确定删除《${deleting.title}》的全部 ${deleting.records.size} 个下载记录及本地文件吗？正在下载的任务也会被取消。")
+                Text("确定删除《${deleting.title}》（${deleting.sourceName}）的全部 ${deleting.records.size} 个下载记录及本地文件吗？正在下载的任务也会被取消。")
             },
             confirmButton = {
                 TextButton(onClick = {
                     com.zysher.ztv.ui.util.Haptics.tick()
                     deleting.records.forEach { DownloadStore.removeAndCleanup(it.id) }
-                    if (deleting.vodId > 0) DownloadStore.removeCachedVod(deleting.vodId)
+                    if (deleting.vodId > 0 &&
+                        DownloadStore.records.value.none { it.vodId == deleting.vodId }
+                    ) {
+                        DownloadStore.removeCachedVod(deleting.vodId)
+                    }
                     deleteGroup = null
                 }) { Text("删除", color = MaterialTheme.colorScheme.error) }
             },
@@ -245,6 +264,14 @@ private fun DownloadGroupCard(
                         group.title,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        "下载源：${group.sourceName}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
