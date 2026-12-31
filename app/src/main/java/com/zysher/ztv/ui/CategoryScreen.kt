@@ -98,7 +98,7 @@ fun CategoryScreen(
                         )
                     }
                 }
-                ParticlePanelSettle(panelState, gridState.isScrollInProgress)
+                ParticlePanelSettle(panelState, gridState.isScrollInProgress, silky = true)
                 val statusH = LocalImmersiveStatusHeight.current
                 // 内容(封面流)整体喂给本页 backdrop——悬浮玻璃筛选器取样真实封面流;
                 // 面板在 layerBackdrop 内容层之外(下方兄弟覆盖层), 无自引用
@@ -107,7 +107,7 @@ fun CategoryScreen(
                         .fillMaxSize()
                         .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)
                         // v5.4.15: 反向粒子驱动(浏览→聚拢出现/回顶→散尽隐藏, 含 fling)
-                        .particlePanelScroll(panelState),
+                        .particlePanelScroll(panelState, silky = true),
                 ) {
                     // v5.4.9: 封面流从状态栏下开始(不再从玻璃筛选器下开始),
                     // 面板悬浮覆盖其上, 滚动时封面从玻璃后穿过
@@ -158,6 +158,8 @@ fun CategoryScreen(
                     state = panelState,
                     // 顶部面板: 粒子向下散入内容区
                     scatterDown = true,
+                    // v5.4.37: 丝滑细腻粒子（窄锥角微尘 + smootherstep + 弹簧收尾）
+                    silky = true,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .padding(top = statusH),

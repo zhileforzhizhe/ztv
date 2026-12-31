@@ -641,21 +641,18 @@ fun BackToTopButton(
             targetScale = 0.78f,
         ),
     ) {
+        // v5.4.37: 回顶按钮改为不透明「当前配色反色」——深色模式=暖白底深色箭头，
+        // 浅色模式=近黑底浅色箭头；不再使用半透明玻璃叠加，任何背景上轮廓都清晰。
+        val bg = MaterialTheme.colorScheme.inverseSurface
+        val fg = MaterialTheme.colorScheme.inverseOnSurface
         Box(
             Modifier
                 .size(44.dp)
                 .clip(androidx.compose.foundation.shape.CircleShape)
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            Color.White.copy(alpha = 0.20f),
-                            Color.Black.copy(alpha = 0.58f),
-                        ),
-                    ),
-                )
+                .background(bg)
                 .border(
                     1.dp,
-                    Color.White.copy(alpha = 0.26f),
+                    MaterialTheme.colorScheme.outlineVariant,
                     androidx.compose.foundation.shape.CircleShape,
                 )
                 .clickable {
@@ -667,7 +664,7 @@ fun BackToTopButton(
             Icon(
                 Icons.Rounded.KeyboardArrowUp,
                 contentDescription = "回到顶部",
-                tint = Color.White,
+                tint = fg,
                 modifier = Modifier.size(24.dp),
             )
         }

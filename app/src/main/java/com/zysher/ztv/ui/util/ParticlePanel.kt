@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Picture
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
@@ -101,15 +102,15 @@ private const val MIN_TRANSITION_S = 1.05f
  * （用户实测"短促滑动松手动画快到看不清"）——改为按真实流逝时间限额，
  * 与帧率、派发频率、滑动速度全部解耦。
  */
-private class ScrubRateLimiter {
+private class ScrubRateLimiter(private val minTransitionS: Float = MIN_TRANSITION_S) {
     private var lastNanos = 0L
 
     fun cap(rawDt: Float): Float {
         val now = System.nanoTime()
         val maxStep = if (lastNanos == 0L) {
-            1f / 60f / MIN_TRANSITION_S // 首个事件按一帧配额
+            1f / 60f / minTransitionS // 首个事件按一帧配额
         } else {
-            ((now - lastNanos) / 1_000_000_000f) / MIN_TRANSITION_S
+            ((now - lastNanos) / 1_000_000_000f) / minTransitionS
         }.coerceAtLeast(0f) // 时钟回退防护: 负配额会让 coerceIn(-max, max) 成空区间崩
         lastNanos = now
         if (maxStep <= 0f) return 0f
@@ -123,9 +124,13 @@ private const val SCROLL_TRAVEL_PX = 360f
 /**
  * 挂在滚动内容祖先：滚动量实时换算相变进度（限速），并记录方向。
  */
-fun Modifier.particlePanelScroll(state: ParticlePanelState): Modifier = composed {
+fun Modifier.particlePanelScroll(
+    state: ParticlePanelState,
+    silky: Boolean = false,
+): Modifier = composed {
     val scope = rememberCoroutineScope()
-    val limiter = remember { ScrubRateLimiter() }
+    // v5.4.37: 丝滑模式让进度更跟手（时间下限 0.55s），普通模式保持原节奏
+    val limiter = remember(silky) { ScrubRateLimiter(if (silky) 0.55f else MIN_TRANSITION_S) }
     val connection = remember {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
@@ -159,6 +164,8 @@ fun ParticlePanelSettle(
     scrollInProgress: Boolean,
     /** v5.4.22: 暂停自动收尾——调用方另有强制定位(如搜索空结果页强制显示搜索框)时传 true */
     paused: Boolean = false,
+    /** v5.4.37: 丝滑模式——临界阻尼弹簧收尾，速度曲线没有硬拐点 */
+    silky: Boolean = false,
 ) {
     LaunchedEffect(scrollInProgress, paused) {
         if (paused || scrollInProgress) return@LaunchedEffect
@@ -175,13 +182,25 @@ fun ParticlePanelSettle(
             // (短尾 ≥800ms 柔收, 全程 ~2.1s); easeInOut 从静止无缝起速、
             // 缓入缓出无急刹
             val dist = abs(target - state.t.value)
-            state.t.animateTo(
-                target,
-                tween(
-                    (800f + 1300f * dist).toInt(),
-                    easing = CubicBezierEasing(0.62f, 0f, 0.2f, 1f),
-                ),
-            )
+            if (silky) {
+                // 临界阻尼弹簧：响应快、尾段柔、无过冲；距离越短自然收得越快
+                state.t.animateTo(
+                    target,
+                    spring(
+                        dampingRatio = 1f,
+                        stiffness = 260f,
+                        visibilityThreshold = 0.0008f,
+                    ),
+                )
+            } else {
+                state.t.animateTo(
+                    target,
+                    tween(
+                        (800f + 1300f * dist).toInt(),
+                        easing = CubicBezierEasing(0.62f, 0f, 0.2f, 1f),
+                    ),
+                )
+            }
         }
     }
 }
@@ -204,6 +223,8 @@ private class Particle(
 
 /** 粒子飞行窗口：delay∈[0,~0.58]，raw=(t-delay)/FLIGHT_WINDOW */
 private const val FLIGHT_WINDOW = 0.42f
+/** v5.4.37 丝滑模式：更长的飞行窗口 + 更小的错峰延迟 = 连续细密的流沙感 */
+private const val FLIGHT_WINDOW_SILKY = 0.62f
 
 /**
  * 粒子相变容器：内容成型度在 t<0.25 内完成淡入/淡出（graphicsLayer，
@@ -222,9 +243,13 @@ fun ParticleDisintegrateBox(
     modifier: Modifier = Modifier,
     /** 四散偏置方向：false=向上为主（底部面板·榜单）true=向下为主（顶部面板·分类/搜索框） */
     scatterDown: Boolean = false,
+    /** v5.4.37: 丝滑细腻模式（分类页筛选器） */
+    silky: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val density = LocalDensity.current
+    val dustColor = androidx.compose.material3.MaterialTheme.colorScheme.onSurface
+    val accentColor = androidx.compose.material3.MaterialTheme.colorScheme.primary
     // v5.4.17: 粒子特效总开关(设置「粒子特效」)——关=零捕获零粒子层,
     // 面板内容淡入淡出保留(t 驱动的显隐行为不变)。单点接开关,
     // 榜单/分类/搜索三处调用方自动继承, 不逐页传参
@@ -357,6 +382,48 @@ fun ParticleDisintegrateBox(
                 val t = state.t.value
                 if (t <= 0.0005f || t >= 0.9995f) return@Canvas
                 val disperse = state.dispersing
+                if (silky) {
+                    // ── v5.4.37 丝滑模式：连续流沙 ──
+                    // 1) smootherstep 双端二阶零速度，启停都没有折角
+                    // 2) 正弦钟形透明度包络：出现与消散都从 0 渐起渐落，像微尘被光轻轻托起
+                    // 3) 窄锥角 + 小位移 + 相干波纹，不再像炸开的碎纸片
+                    for (p in ps) {
+                        val raw = ((t - p.delay) / FLIGHT_WINDOW_SILKY).coerceIn(0f, 1f)
+                        if (raw <= 0.0005f || raw >= 0.9995f) continue
+                        val bell = sin(raw * 3.1415927f)
+                        if (bell <= 0.01f) continue
+                        val e = raw * raw * raw * (raw * (raw * 6f - 15f) + 10f)
+                        val arc = bell
+                        val center = Offset(
+                            p.x + p.vx * e + p.sx * arc,
+                            p.y + p.vy * e + p.sy * arc,
+                        )
+                        val twinkle = 0.86f + 0.14f * sin(raw * 5.2f + p.phase)
+                        val alpha = (bell * (0.55f + 0.45f * bell) * twinkle).coerceIn(0f, 1f)
+                        if (alpha <= 0.015f) continue
+                        val radius = p.radius * (0.62f + 0.62f * bell)
+                        if (p.glow) {
+                            drawCircle(
+                                color = p.color.copy(alpha = alpha * 0.10f),
+                                radius = radius * 2.3f,
+                                center = center,
+                            )
+                        }
+                        drawCircle(
+                            color = p.color.copy(alpha = alpha),
+                            radius = radius,
+                            center = center,
+                        )
+                        if (p.glint && alpha > 0.2f) {
+                            drawCircle(
+                                color = Color.White.copy(alpha = alpha * 0.32f),
+                                radius = radius * 0.34f,
+                                center = Offset(center.x - radius * 0.2f, center.y - radius * 0.2f),
+                            )
+                        }
+                    }
+                    return@Canvas
+                }
                 for (p in ps) {
                     // raw: 粒子飞行进度 0=原位 1=四散位；波次错峰
                     val raw = ((t - p.delay) / FLIGHT_WINDOW).coerceIn(0f, 1f)
@@ -460,10 +527,17 @@ fun ParticleDisintegrateBox(
                     val ps = runCatching {
                         buildParticles(
                             bmp = bmp,
-                            spacingPx = with(density) { 4.6f.dp.toPx() },
-                            radiusPx = with(density) { 1.55f.dp.toPx() },
+                            spacingPx = with(density) {
+                                (if (silky) 3.4f else 4.6f).dp.toPx()
+                            },
+                            radiusPx = with(density) {
+                                (if (silky) 1.05f else 1.55f).dp.toPx()
+                            },
                             cornerPx = with(density) { 24.dp.toPx() },
                             scatterDown = scatterDown,
+                            silky = silky,
+                            dustColor = dustColor,
+                            accentColor = accentColor,
                         )
                     }.getOrNull()
                     if (!ps.isNullOrEmpty()) {
@@ -513,15 +587,23 @@ private fun buildParticles(
     radiusPx: Float,
     cornerPx: Float,
     scatterDown: Boolean,
+    silky: Boolean = false,
+    dustColor: Color = Color.White,
+    accentColor: Color = Color.White,
 ): List<Particle> {
     val w = bmp.width.toFloat()
     val h = bmp.height.toFloat()
     if (w < 2f || h < 2f) return emptyList()
     // v5.4.35: 自适应采样密度——面板越大网格越疏，主体粒子稳定控制在 ~500 以内
     // (旧版固定 5dp 网格在宽面板上会生成 700-900+ 粒，逐帧 Canvas 绘制偏重)
-    val spacing = maxOf(spacingPx, sqrt(w * h / 520f))
-    val baseRadius = radiusPx.coerceAtMost(spacing * 0.34f)
-    val rnd = Random(20261214)
+    val spacing = maxOf(spacingPx, sqrt(w * h / (if (silky) 780f else 520f)))
+    val baseRadius = if (silky) {
+        radiusPx.coerceAtMost(spacing * 0.30f)
+    } else {
+        radiusPx.coerceAtMost(spacing * 0.34f)
+    }
+    val rnd = Random(if (silky) 20261237 else 20261214)
+    val dustLum = 0.2126f * dustColor.red + 0.7152f * dustColor.green + 0.0722f * dustColor.blue
     // 四散偏置: 底部面板向上散(入内容区), 顶部面板向下散(入内容区)
     val bias = if (scatterDown) 1.5708f else -1.5708f
     val list = ArrayList<Particle>()
@@ -537,31 +619,65 @@ private fun buildParticles(
             val c = row[px]
             // 透明剔除(图层快照自带 alpha 通道)+圆角剪影外剔除——粒子云即面板轮廓
             if ((c ushr 24) >= 26 && !outsideRoundedRect(x, y, w, h, cornerPx)) {
-                val theta = (rnd.nextFloat() * 2f - 1f) * 1.7f + bias // 偏置方向 ±97°
-                val dist = spacing * (7.5f + rnd.nextFloat() * 12.5f)
-                val vx = cos(theta) * dist
-                val vy = sin(theta) * dist
-                // 弧线扰动：单位垂直向量 × 随机摆幅（0~35% 飞行距离）
-                val sway = dist * 0.35f * rnd.nextFloat()
-                val sx = -vy / dist * sway
-                val sy = vx / dist * sway
                 val idx = list.size
-                list += Particle(
-                    x = x,
-                    y = y,
-                    vx = vx,
-                    vy = vy,
-                    sx = sx,
-                    sy = sy,
-                    // 波次：弱横扫 + 空间块噪声(相邻粒子成团错峰) + 纵向微差 + 独立抖动
-                    delay = 0.13f * (x / w) + 0.31f * spatialNoise(x / w, y / h) +
-                        0.04f * (y / h) + 0.08f * rnd.nextFloat(),
-                    radius = baseRadius * (0.62f + rnd.nextFloat() * 0.56f),
-                    color = Color(c),
-                    phase = rnd.nextFloat() * 6.2831853f,
-                    glow = idx % 6 == 0,
-                    glint = idx % 4 == 0,
-                )
+                if (silky) {
+                    // 丝滑模式：窄锥角 + 短位移 + 低幅相干侧摆；延迟按高度柔和渐变
+                    val theta = (rnd.nextFloat() * 2f - 1f) * 0.72f + bias
+                    val dist = spacing * (3.4f + rnd.nextFloat() * 4.6f)
+                    val vx = cos(theta) * dist
+                    val vy = sin(theta) * dist
+                    val sway = dist * 0.16f * (0.4f + rnd.nextFloat() * 0.6f)
+                    val sx = -vy / dist * sway
+                    val sy = vx / dist * sway
+                    val sampled = Color(c)
+                    val lum = 0.2126f * sampled.red + 0.7152f * sampled.green +
+                        0.0722f * sampled.blue
+                    val pick = when {
+                        idx % 9 == 0 -> accentColor.copy(alpha = 1f)
+                        abs(lum - dustLum) > 0.18f -> sampled.copy(alpha = 1f)
+                        else -> dustColor.copy(alpha = 1f)
+                    }
+                    list += Particle(
+                        x = x,
+                        y = y,
+                        vx = vx,
+                        vy = vy,
+                        sx = sx,
+                        sy = sy,
+                        delay = 0.03f + 0.21f * (y / h) +
+                            0.07f * spatialNoise(x / w, y / h) + 0.03f * rnd.nextFloat(),
+                        radius = baseRadius * (0.72f + rnd.nextFloat() * 0.48f),
+                        color = pick,
+                        phase = rnd.nextFloat() * 6.2831853f,
+                        glow = idx % 11 == 0,
+                        glint = idx % 5 == 0,
+                    )
+                } else {
+                    val theta = (rnd.nextFloat() * 2f - 1f) * 1.7f + bias // 偏置方向 ±97°
+                    val dist = spacing * (7.5f + rnd.nextFloat() * 12.5f)
+                    val vx = cos(theta) * dist
+                    val vy = sin(theta) * dist
+                    // 弧线扰动：单位垂直向量 × 随机摆幅（0~35% 飞行距离）
+                    val sway = dist * 0.35f * rnd.nextFloat()
+                    val sx = -vy / dist * sway
+                    val sy = vx / dist * sway
+                    list += Particle(
+                        x = x,
+                        y = y,
+                        vx = vx,
+                        vy = vy,
+                        sx = sx,
+                        sy = sy,
+                        // 波次：弱横扫 + 空间块噪声(相邻粒子成团错峰) + 纵向微差 + 独立抖动
+                        delay = 0.13f * (x / w) + 0.31f * spatialNoise(x / w, y / h) +
+                            0.04f * (y / h) + 0.08f * rnd.nextFloat(),
+                        radius = baseRadius * (0.62f + rnd.nextFloat() * 0.56f),
+                        color = Color(c),
+                        phase = rnd.nextFloat() * 6.2831853f,
+                        glow = idx % 6 == 0,
+                        glint = idx % 4 == 0,
+                    )
+                }
             }
             x += spacing
         }

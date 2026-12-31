@@ -34,8 +34,10 @@ import java.io.RandomAccessFile
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
+import java.util.ArrayDeque
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
@@ -57,6 +59,8 @@ class DownloadService : Service() {
         private const val SEGMENT_RETRY = 2
         private const val DIRECT_RETRY = 2
         private const val MIN_FREE_BYTES = 64L * 1024 * 1024
+        /** 同时进行的单集下载任务上限（线程仍由单集线程总预算动态平分） */
+        private const val SINGLE_TASK_LIMIT = 6
 
         fun fmtMb(b: Long): String = when {
             b >= 1L shl 30 -> String.format("%.2f GB", b / 1073741824.0)
@@ -124,29 +128,46 @@ class DownloadService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private val fetchPool = Executors.newCachedThreadPool()
     private val schedulerLock = Any()
-    private val batchBudgetLock = Object()
+    private val permitLock = Any()
     private var batchInFlight = 0
+    private var singleInFlight = 0
 
-    /** 批量下载严格线程预算：所有批量任务的分片在途数之和不超过「批量下载总线程数」 */
-    private fun acquireBatchPermit(id: String) {
+    /** 分片线程配额：单集任务共享「单集下载线程数」，批量任务共享「批量下载总线程数」。
+     *  在途分片总数永不超过当前设置预算，任务多时自动少分、任务少时自动多分。 */
+    private fun acquirePermit(id: String, batch: Boolean) {
         while (true) {
             if (isCancelled(id)) throw IOException("已取消")
-            val ok: Boolean = synchronized(batchBudgetLock) {
-                val budget = ZtvPrefs.batchDownloadThreadsFlow.value.coerceIn(1, 64)
-                if (batchInFlight < budget) {
-                    batchInFlight++
-                    true
-                } else false
+            val ok: Boolean = synchronized(permitLock) {
+                val budget = (if (batch) {
+                    ZtvPrefs.batchDownloadThreadsFlow
+                } else {
+                    ZtvPrefs.singleDownloadThreadsFlow
+                }).value.coerceIn(1, 64)
+                if (batch) {
+                    if (batchInFlight < budget) {
+                        batchInFlight++
+                        true
+                    } else false
+                } else {
+                    if (singleInFlight < budget) {
+                        singleInFlight++
+                        true
+                    } else false
+                }
             }
             if (ok) return
-            Thread.sleep(40)
+            Thread.sleep(32)
         }
     }
 
-    private fun releaseBatchPermit() {
-        synchronized(batchBudgetLock) {
-            if (batchInFlight > 0) batchInFlight--
-            batchBudgetLock.notifyAll()
+    private fun releasePermit(batch: Boolean) {
+        synchronized(permitLock) {
+            if (batch) {
+                if (batchInFlight > 0) batchInFlight--
+            } else {
+                if (singleInFlight > 0) singleInFlight--
+            }
+            permitLock.notifyAll()
         }
     }
 
@@ -186,9 +207,20 @@ class DownloadService : Service() {
         try {
             while (true) {
                 val snapshot = DownloadStore.records.value
-                // 单集下载：同时只跑 1 个，独占「单集下载线程数」预算
-                if (snapshot.none { it.status == DownloadStore.Status.RUNNING && !it.batch }) {
-                    DownloadStore.claimNext(batch = false)?.let { launchTask(it) }
+                val toStart = ArrayList<DownloadStore.Record>()
+                // 单集下载：允许多个单集任务同时进行（最多 SINGLE_TASK_LIMIT 个），
+                // 它们共享「单集下载线程数」预算并按活跃任务数动态平分；
+                // 旧版同时只跑 1 个单集任务，导致第二个单集任务永远排队的假死感。
+                val singleBudget = ZtvPrefs.singleDownloadThreadsFlow.value.coerceIn(1, 64)
+                val singleLimit = minOf(SINGLE_TASK_LIMIT, singleBudget)
+                val runningSingle = snapshot.count {
+                    it.status == DownloadStore.Status.RUNNING && !it.batch
+                }
+                var singleSlots = singleLimit - runningSingle
+                while (singleSlots > 0) {
+                    val next = DownloadStore.claimNext(batch = false) ?: break
+                    toStart += next
+                    singleSlots--
                 }
                 // 批量下载：活跃任务数不超过 min(批量任务数上限, 批量总线程数)
                 val budget = ZtvPrefs.batchDownloadThreadsFlow.value.coerceIn(1, 64)
@@ -196,11 +228,10 @@ class DownloadService : Service() {
                     ZtvPrefs.batchDownloadTasksFlow.value.coerceIn(1, 6),
                     budget,
                 )
-                val runningBatch = DownloadStore.records.value.count {
+                val runningBatch = snapshot.count {
                     it.status == DownloadStore.Status.RUNNING && it.batch
                 }
                 var slots = taskLimit - runningBatch
-                val toStart = ArrayList<DownloadStore.Record>()
                 while (slots > 0) {
                     val next = DownloadStore.claimNext(batch = true) ?: break
                     toStart += next
@@ -254,12 +285,15 @@ class DownloadService : Service() {
         super.onDestroy()
     }
 
-    /** 当前任务可用分片线程数：单集用单集上限；批量按总预算 / 活跃批量任务数动态平分 */
+    /** 当前任务可用分片窗口：单集/批量各自按「线程总预算 / 同类型活跃任务数」动态平分 */
     private fun segmentThreads(rec: DownloadStore.Record): Int {
-        if (!rec.batch) return ZtvPrefs.singleDownloadThreadsFlow.value.coerceIn(1, 64)
-        val budget = ZtvPrefs.batchDownloadThreadsFlow.value.coerceIn(1, 64)
+        val budget = (if (rec.batch) {
+            ZtvPrefs.batchDownloadThreadsFlow
+        } else {
+            ZtvPrefs.singleDownloadThreadsFlow
+        }).value.coerceIn(1, 64)
         val active = DownloadStore.records.value.count {
-            it.status == DownloadStore.Status.RUNNING && it.batch
+            it.status == DownloadStore.Status.RUNNING && it.batch == rec.batch
         }.coerceAtLeast(1)
         return (budget / active).coerceAtLeast(1)
     }
@@ -609,21 +643,25 @@ class DownloadService : Service() {
                 committedBytes = tmp.length()
             }
             var lastNotify = 0L
-            while (idx < list.size) {
-                if (isCancelled(rec.id)) throw IOException("已取消")
-                val threads = segmentThreads(rec)
-                val end = minOf(idx + threads, list.size)
-                val batch = list.subList(idx, end)
-                // v5.4.36: 分片先流式落到临时文件再按序拼接/解密，不再把一整批分片
-                // 同时整块读进内存——批量 24 线程遇大码率分片时不会再 OOM 闪退。
-                val futures = batch.mapIndexed { bi, seg ->
-                    val segNo = idx + bi
-                    val useBatchPermit = rec.batch
-                    if (useBatchPermit) acquireBatchPermit(rec.id)
-                    try {
-                        fetchPool.submit<java.io.File> {
+            // v5.4.37: 滑动窗口分片调度——不再等一整批 16 个分片全部返回才提交下一批。
+            // 窗口大小每次按当前活跃任务数重新计算；新任务加入时旧任务自然缩小窗口，
+            // 线程配额由 acquirePermit 全局约束，真正实现"任务少多分、任务多少分"。
+            val pending = ArrayDeque<Pair<Int, Future<File>>>()
+            var nextSubmit = idx
+            try {
+                while (idx < list.size) {
+                    if (isCancelled(rec.id)) throw IOException("已取消")
+                    val target = segmentThreads(rec)
+                    while (pending.size < target && nextSubmit < list.size) {
+                        val segNo = nextSubmit
+                        val seg = list[segNo]
+                        val future = fetchPool.submit<File> {
                             val sf = DownloadStore.partFile(rec.id, "seg_$segNo")
+                            var acquired = false
                             try {
+                                // 许可在 worker 内获取：排队前被取消不会泄漏配额
+                                acquirePermit(rec.id, rec.batch)
+                                acquired = true
                                 fetchToFileWithRetry(
                                     seg.url, headers, sf, rec.id,
                                     seg.rangeStart, seg.rangeLength,
@@ -632,56 +670,53 @@ class DownloadService : Service() {
                                 runCatching { sf.delete() }
                                 throw e
                             } finally {
-                                if (useBatchPermit) releaseBatchPermit()
+                                if (acquired) releasePermit(rec.batch)
                             }
                         }
-                    } catch (e: Exception) {
-                        if (useBatchPermit) releaseBatchPermit()
-                        throw e
+                        pending.addLast(segNo to future)
+                        nextSubmit++
+                    }
+                    if (pending.isEmpty()) throw IOException("分片调度异常")
+                    val (segNo, future) = pending.first()
+                    if (isCancelled(rec.id)) throw IOException("已取消")
+                    val segFile = try {
+                        future.get()
+                    } catch (e: ExecutionException) {
+                        throw (e.cause as? Exception) ?: e
+                    }
+                    val raw = try {
+                        segFile.readBytes()
+                    } finally {
+                        runCatching { segFile.delete() }
+                    }
+                    pending.removeFirst()
+                    val seg = list[segNo]
+                    val plain = seg.key?.let { decrypt(raw, it, headers) } ?: raw
+                    out.write(plain)
+                    out.flush()
+                    idx++
+                    committedBytes = tmp.length()
+                    DownloadStore.update(rec.id) {
+                        if (it.status == DownloadStore.Status.RUNNING) {
+                            it.copy(
+                                total = list.size.toLong(),
+                                done = idx.toLong(),
+                                doneBytes = committedBytes,
+                            )
+                        } else it
+                    }
+                    val now = SystemClock.elapsedRealtime()
+                    if (now - lastNotify > 500) {
+                        lastNotify = now
+                        DownloadStore.find(rec.id)?.let { notifyProgress(it) }
                     }
                 }
-                try {
-                    for ((bi, f) in futures.withIndex()) {
-                        if (isCancelled(rec.id)) throw IOException("已取消")
-                        val segNo = idx + bi
-                        val segFile = try {
-                            f.get()
-                        } catch (e: ExecutionException) {
-                            throw (e.cause as? Exception) ?: e
-                        }
-                        val raw = try {
-                            segFile.readBytes()
-                        } finally {
-                            runCatching { segFile.delete() }
-                        }
-                        val seg = batch[bi]
-                        val plain = seg.key?.let { decrypt(raw, it, headers) } ?: raw
-                        out.write(plain)
-                        out.flush()
-                        idx++
-                        committedBytes = tmp.length()
-                        DownloadStore.update(rec.id) {
-                            if (it.status == DownloadStore.Status.RUNNING) {
-                                it.copy(
-                                    total = list.size.toLong(),
-                                    done = idx.toLong(),
-                                    doneBytes = committedBytes,
-                                )
-                            } else it
-                        }
-                        val now = SystemClock.elapsedRealtime()
-                        if (now - lastNotify > 500) {
-                            lastNotify = now
-                            DownloadStore.find(rec.id)?.let { notifyProgress(it) }
-                        }
-                    }
-                } catch (e: Exception) {
-                    futures.forEach { it.cancel(true) }
-                    for (bi in batch.indices) {
-                        runCatching { DownloadStore.partFile(rec.id, "seg_${idx + bi}").delete() }
-                    }
-                    throw e
+            } catch (e: Exception) {
+                pending.forEach { (_, f) -> f.cancel(true) }
+                for (k in idx until nextSubmit) {
+                    runCatching { DownloadStore.partFile(rec.id, "seg_$k").delete() }
                 }
+                throw e
             }
             out.flush()
             runCatching { out.close() }
