@@ -57,6 +57,8 @@ object DownloadStore {
         val resolvedUrl: String? = null,
         /** 完成后文件大小（字节，用于完成态展示） */
         val fileBytes: Long = 0L,
+        /** HLS 断点：done 个完整分片对应的临时文件字节偏移；用于进程被杀后截掉未记账的尾字节 */
+        val doneBytes: Long = 0L,
     )
 
     /** 影片离线缓存：即使没网也展示完整剧集列表（未下载的灰掉） */
@@ -149,6 +151,7 @@ object DownloadStore {
         put("batch", r.batch)
         r.resolvedUrl?.let { put("resolvedUrl", it) }
         put("fileBytes", r.fileBytes)
+        put("doneBytes", r.doneBytes)
     }
 
     private fun fromJson(o: JSONObject): Record {
@@ -188,6 +191,7 @@ object DownloadStore {
             batch = o.optBoolean("batch", false),
             resolvedUrl = o.optString("resolvedUrl").takeIf { it.isNotEmpty() },
             fileBytes = o.optLong("fileBytes", 0L),
+            doneBytes = o.optLong("doneBytes", 0L),
         )
     }
 
@@ -302,6 +306,7 @@ object DownloadStore {
             status = Status.QUEUED,
             total = 0,
             done = 0,
+            doneBytes = 0,
             localUri = null,
             error = null,
             ts = System.currentTimeMillis(),
@@ -322,7 +327,12 @@ object DownloadStore {
         updated
     }
 
-    fun update(id: String, transform: (Record) -> Record) = synchronized(lock) {
+    /**
+     * 更新内存状态并通知 UI；persist=false 用于高频直链进度（每 400ms 一次），
+     * 避免几十个批量任务同时把整份记录 JSON 反复写 SharedPreferences。
+     * 直链断点依赖临时文件长度，进程被杀也不会丢进度；状态切换/失败/完成仍会持久化。
+     */
+    fun update(id: String, persist: Boolean = true, transform: (Record) -> Record) = synchronized(lock) {
         var changed = false
         val list = _records.value.map {
             if (it.id == id) {
@@ -332,7 +342,7 @@ object DownloadStore {
         }
         if (changed) {
             _records.value = list
-            save(list)
+            if (persist) save(list)
         }
     }
 

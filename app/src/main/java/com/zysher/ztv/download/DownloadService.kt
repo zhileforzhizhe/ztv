@@ -111,6 +111,31 @@ class DownloadService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private val fetchPool = Executors.newCachedThreadPool()
     private val schedulerLock = Any()
+    private val batchBudgetLock = Any()
+    private var batchInFlight = 0
+
+    /** 批量下载严格线程预算：所有批量任务的分片在途数之和不超过「批量下载总线程数」 */
+    private fun acquireBatchPermit(id: String) {
+        while (true) {
+            if (isCancelled(id)) throw IOException("已取消")
+            val ok = synchronized(batchBudgetLock) {
+                val budget = ZtvPrefs.batchDownloadThreadsFlow.value.coerceIn(1, 64)
+                if (batchInFlight < budget) {
+                    batchInFlight++
+                    true
+                } else false
+            }
+            if (ok) return
+            Thread.sleep(40)
+        }
+    }
+
+    private fun releaseBatchPermit() {
+        synchronized(batchBudgetLock) {
+            if (batchInFlight > 0) batchInFlight--
+            batchBudgetLock.notifyAll()
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -317,7 +342,7 @@ class DownloadService : Service() {
         val tmp = DownloadStore.partFile(rec.id, "direct")
         if (!tmp.exists() && rec.done > 0) {
             DownloadStore.update(rec.id) {
-                if (it.status == DownloadStore.Status.RUNNING) it.copy(done = 0) else it
+                if (it.status == DownloadStore.Status.RUNNING) it.copy(done = 0, doneBytes = 0) else it
             }
         }
         var attempts = 0
@@ -338,7 +363,7 @@ class DownloadService : Service() {
                     c.disconnect()
                     runCatching { tmp.delete() }
                     DownloadStore.update(rec.id) {
-                        if (it.status == DownloadStore.Status.RUNNING) it.copy(done = 0, total = 0) else it
+                        if (it.status == DownloadStore.Status.RUNNING) it.copy(done = 0, total = 0, doneBytes = 0) else it
                     }
                     continue
                 }
@@ -359,7 +384,7 @@ class DownloadService : Service() {
                         c.disconnect()
                         runCatching { tmp.delete() }
                         DownloadStore.update(rec.id) {
-                            if (it.status == DownloadStore.Status.RUNNING) it.copy(done = 0, total = 0) else it
+                            if (it.status == DownloadStore.Status.RUNNING) it.copy(done = 0, total = 0, doneBytes = 0) else it
                         }
                         continue
                     }
@@ -379,7 +404,7 @@ class DownloadService : Service() {
                 }
                 DownloadStore.update(rec.id) {
                     if (it.status == DownloadStore.Status.RUNNING) {
-                        it.copy(total = total, done = start)
+                        it.copy(total = total, done = start, doneBytes = 0)
                     } else it
                 }
                 val out = FileOutputStream(tmp, isPartial && existing > 0)
@@ -423,6 +448,7 @@ class DownloadService : Service() {
         var done = startDone
         var lastUpdate = 0L
         var lastNotify = 0L
+        var lastPersist = SystemClock.elapsedRealtime()
         while (true) {
             if (isCancelled(rec.id)) throw IOException("已取消")
             val n = input.read(buf)
@@ -432,9 +458,11 @@ class DownloadService : Service() {
             val now = SystemClock.elapsedRealtime()
             if (now - lastUpdate > 400 || (total > 0 && done >= total)) {
                 lastUpdate = now
-                DownloadStore.update(rec.id) {
+                val persist = now - lastPersist > 2000 || (total > 0 && done >= total)
+                if (persist) lastPersist = now
+                DownloadStore.update(rec.id, persist = persist) {
                     if (it.status == DownloadStore.Status.RUNNING) {
-                        it.copy(total = total, done = done)
+                        it.copy(total = total, done = done, doneBytes = 0)
                     } else it
                 }
                 if (now - lastNotify > 500) {
@@ -446,7 +474,7 @@ class DownloadService : Service() {
         out.flush()
         DownloadStore.update(rec.id) {
             if (it.status == DownloadStore.Status.RUNNING) {
-                it.copy(total = if (total > 0) total else done, done = done)
+                it.copy(total = if (total > 0) total else done, done = done, doneBytes = 0)
             } else it
         }
     }
@@ -460,7 +488,7 @@ class DownloadService : Service() {
         val size = tmp.length()
         DownloadStore.update(rec.id) {
             if (it.status == DownloadStore.Status.RUNNING) {
-                it.copy(total = size, done = size, fileBytes = size)
+                it.copy(total = size, done = size, fileBytes = size, doneBytes = 0)
             } else it
         }
         val ext = guessExt(url, mime)
@@ -495,7 +523,7 @@ class DownloadService : Service() {
 
         var done = rec.done.coerceAtLeast(0L).toInt()
         // 临时文件丢失或播放列表长度变了：断点作废，从头下
-        if (done > 0 && (!tmp.exists() || (rec.total > 0 && rec.total != list.size.toLong()))) {
+        if (done > 0 && (!tmp.exists() || tmp.length() == 0L || (rec.total > 0 && rec.total != list.size.toLong()))) {
             runCatching { tmp.delete() }
             done = 0
         }
@@ -503,10 +531,25 @@ class DownloadService : Service() {
             runCatching { tmp.delete() }
             done = 0
         }
+        if (done > 0 && tmp.exists()) {
+            val savedBytes = rec.doneBytes
+            if (savedBytes > 0) {
+                if (tmp.length() < savedBytes) {
+                    // 已记账的分片数据不完整：不能假装完成，作废重下
+                    runCatching { tmp.delete() }
+                    done = 0
+                } else if (tmp.length() > savedBytes) {
+                    // 进程在写分片中途或写完后、记录完成前被杀：截回最后一个完整分片的边界
+                    runCatching {
+                        RandomAccessFile(tmp, "rw").use { raf -> raf.setLength(savedBytes) }
+                    }
+                }
+            }
+        }
         if (done == 0) {
             DownloadStore.update(rec.id) {
                 if (it.status == DownloadStore.Status.RUNNING) {
-                    it.copy(total = list.size.toLong(), done = 0)
+                    it.copy(total = list.size.toLong(), done = 0, doneBytes = 0)
                 } else it
             }
         }
@@ -539,7 +582,20 @@ class DownloadService : Service() {
                 val end = minOf(idx + threads, list.size)
                 val batch = list.subList(idx, end)
                 val futures = batch.map { seg ->
-                    fetchPool.submit<ByteArray> { fetchWithRetry(seg.url, headers) }
+                    val useBatchPermit = rec.batch
+                    if (useBatchPermit) acquireBatchPermit(rec.id)
+                    try {
+                        fetchPool.submit<ByteArray> {
+                            try {
+                                fetchWithRetry(seg.url, headers)
+                            } finally {
+                                if (useBatchPermit) releaseBatchPermit()
+                            }
+                        }
+                    } catch (e: Exception) {
+                        if (useBatchPermit) releaseBatchPermit()
+                        throw e
+                    }
                 }
                 try {
                     for ((bi, f) in futures.withIndex()) {
@@ -557,7 +613,11 @@ class DownloadService : Service() {
                         committedBytes = tmp.length()
                         DownloadStore.update(rec.id) {
                             if (it.status == DownloadStore.Status.RUNNING) {
-                                it.copy(total = list.size.toLong(), done = idx.toLong())
+                                it.copy(
+                                    total = list.size.toLong(),
+                                    done = idx.toLong(),
+                                    doneBytes = committedBytes,
+                                )
                             } else it
                         }
                         val now = SystemClock.elapsedRealtime()
@@ -578,6 +638,11 @@ class DownloadService : Service() {
             // 丢弃半截分片，保证断点落在完整分片边界
             runCatching {
                 RandomAccessFile(tmp, "rw").use { raf -> raf.setLength(committedBytes) }
+            }
+            DownloadStore.update(rec.id) {
+                if (it.status == DownloadStore.Status.RUNNING) {
+                    it.copy(done = idx.toLong(), doneBytes = committedBytes)
+                } else it
             }
             throw e
         } finally {
