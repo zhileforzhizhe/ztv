@@ -209,14 +209,18 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
         val map = HashMap<String, DownloadStore.Record>()
         myDownloadRecords.forEach { rec ->
             map[rec.id] = rec
-            val byName = if (rec.episodeName.isNotBlank()) {
-                s.episodes.indexOfFirst { it.name == rec.episodeName }
-            } else -1
+            // v5.4.40: 优先按记录里的集索引精确配对；同名剧集（如源里出现两个「第一集」）
+            // 不能按名字 indexOfFirst 兜底，否则下载其中一个会让两个同名按钮一起跑马灯。
+            val exactIdx = rec.episodeIndex
+            val exactValid = exactIdx in s.episodes.indices &&
+                (rec.episodeName.isBlank() || s.episodes[exactIdx].name == rec.episodeName)
             val epIdx = when {
-                byName >= 0 -> byName
-                rec.episodeIndex in s.episodes.indices &&
-                    (rec.episodeName.isBlank() || s.episodes[rec.episodeIndex].name == rec.episodeName) ->
-                    rec.episodeIndex
+                exactValid -> exactIdx
+                rec.episodeName.isNotBlank() -> {
+                    val sameName = s.episodes.indices.filter { s.episodes[it].name == rec.episodeName }
+                    // 只有该集名在当前线路里唯一时，才允许按名字兼容旧记录
+                    if (sameName.size == 1) sameName[0] else -1
+                }
                 else -> -1
             }
             if (epIdx >= 0) {
@@ -904,11 +908,20 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
             val ep = cur.episodes.getOrNull(idx) ?: return@forEach
             // v5.4.36: 按源 + 集名查已有记录，避免线路顺序变化/旧 id 造成重复下载；
             // 已失败的集直接断点重试而不是新建一条。
-            val existing = DownloadStore.records.value.firstOrNull { ex ->
+            // v5.4.40: 先按「集索引 + 集名」精确匹配；同名重复剧集不能互相命中，
+            // 仅当该集名在本线路唯一时才按名字兼容旧记录。
+            val sameSource = DownloadStore.records.value.filter { ex ->
                 ex.vodId == cur.vodId &&
-                    downloadRecordMatchesSource(ex, cur.sourceIndex, cur.source.code) &&
-                    ((ex.episodeName.isNotBlank() && ex.episodeName == ep.name) ||
-                        (ex.episodeName.isBlank() && ex.episodeIndex == idx))
+                    downloadRecordMatchesSource(ex, cur.sourceIndex, cur.source.code)
+            }
+            val existing = sameSource.firstOrNull { ex ->
+                ex.episodeIndex == idx &&
+                    (ex.episodeName.isBlank() || ex.episodeName == ep.name)
+            } ?: run {
+                val uniqueName = cur.episodes.count { it.name == ep.name } == 1
+                if (ep.name.isNotBlank() && uniqueName) {
+                    sameSource.firstOrNull { it.episodeName == ep.name }
+                } else null
             }
             if (existing != null) {
                 if (existing.status == DownloadStore.Status.FAILED) {

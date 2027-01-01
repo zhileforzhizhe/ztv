@@ -172,8 +172,16 @@ fun DownloadDetailScreen(
                 cached.episodes.mapIndexed { i, n -> i to n }
             else -> emptyList()
         }
+        val nameCounts = base.groupingBy { it.second }.eachCount()
         for ((i, name) in base) {
-            val rec = pickRecord(groupRecords, i, name)
+            // v5.4.40: 同名重复剧集（如两个「第一集」）不做按名字兜底，严格按集索引匹配，
+            // 避免下载了其中一集后同名另一格也显示进度/绿点/红点。
+            val rec = pickRecord(
+                groupRecords,
+                i,
+                name,
+                allowNameFallback = name.isNotBlank() && nameCounts[name] == 1,
+            )
             if (rec != null) matched += rec.id
             val ep = onlineSource?.episodes?.getOrNull(i)
             out += DownloadEpisodeItem(
@@ -522,11 +530,12 @@ private fun pickRecord(
     records: List<DownloadStore.Record>,
     index: Int,
     name: String,
+    allowNameFallback: Boolean = true,
 ): DownloadStore.Record? {
     if (records.isEmpty()) return null
     val exact = records.filter { it.episodeIndex == index && (it.episodeName == name || name.isBlank()) }
     if (exact.isNotEmpty()) return exact.maxByOrNull { it.ts }
-    if (name.isNotBlank()) {
+    if (allowNameFallback && name.isNotBlank()) {
         val byName = records.filter { it.episodeName == name }
         if (byName.isNotEmpty()) return byName.maxByOrNull { it.ts }
     }

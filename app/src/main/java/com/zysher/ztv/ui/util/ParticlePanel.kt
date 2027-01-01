@@ -23,6 +23,7 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
@@ -176,10 +177,16 @@ fun ParticlePanelSettle(
             dir > 0f -> if (state.reverse) 1f else 0f
             else -> if (state.reverse) 0f else 1f
         }
-        // v5.4.38: 分类页丝滑模式加「防误触」回弹——只轻轻拨动一点点（进度 < 14%）
-        // 就松手时回位保持隐藏，不触发整段粒子聚拢，避免短促一划就闪一下面板。
-        if (silky && state.reverse && target == 0f && state.t.value > 0.86f) {
-            target = 1f
+        // v5.4.40: 分类页短促滑动「苹果式」迟滞回弹——
+        // 浏览(显示)只划了一小段、松手时进度还没越过中线（t>0.58），
+        // 临界阻尼弹簧轻轻弹回隐藏，绝不因一次短促轻划就突然聚拢出面板；
+        // 反过来面板已显示时，轻划回顶(t<0.42)也弹回显示，避免误触闪一下就消失。
+        if (silky && state.reverse) {
+            if (target == 0f && state.t.value > 0.58f) {
+                target = 1f
+            } else if (target == 1f && state.t.value < 0.42f) {
+                target = 0f
+            }
         }
         if (state.t.value != target) {
             state.dispersing = target > state.t.value
@@ -188,13 +195,15 @@ fun ParticlePanelSettle(
             // 缓入缓出无急刹
             val dist = abs(target - state.t.value)
             if (silky) {
-                // 临界阻尼弹簧：响应快、尾段柔、无过冲；距离越短自然收得越快
+                // 临界阻尼弹簧：无过冲；完整进出放慢到 0.7s 左右（stiffness 72），
+                // 小段回弹则更跟手（stiffness 190），像 iOS 面板的柔性收尾。
+                val stiffness = if (dist > 0.35f) 72f else 190f
                 state.t.animateTo(
                     target,
                     spring(
                         dampingRatio = 1f,
-                        stiffness = 140f,
-                        visibilityThreshold = 0.0006f,
+                        stiffness = stiffness,
+                        visibilityThreshold = 0.0004f,
                     ),
                 )
             } else {
@@ -277,6 +286,7 @@ fun ParticleDisintegrateBox(
     val atZero by remember { derivedStateOf { state.t.value <= 0.0001f } }
     // 内容仅在未散尽时组合（边界由 derivedStateOf 收敛，过渡中不逐帧重组）
     val showContent by remember { derivedStateOf { state.t.value < 0.999f } }
+    val revealShiftPx = with(density) { 8.dp.toPx() }
 
     Box(
         modifier
@@ -286,14 +296,27 @@ fun ParticleDisintegrateBox(
             Box(
                 Modifier.graphicsLayer {
                     // 成型度：正向面板仍 t<0.25 内快速淡出；
-                    // v5.4.38 分类反向面板改为整段平滑淡入，避免粒子飞完才突然显现内容造成「闪一下」
-                    val a = if (state.reverse) {
-                        val x = (1f - state.t.value).coerceIn(0f, 1f)
-                        x * x * (3f - 2f * x)
+                    // v5.4.40 分类反向丝滑面板：内容只在粒子几乎聚拢的最后 42% 才渐显，
+                    // 并带 8dp 下沉 + 0.985→1 的轻微缩放，杜绝「粒子还在飞/刚消失，
+                    // 面板先突然出现」的割裂感，收尾像 iOS 一样自然。
+                    if (state.reverse && silky) {
+                        val x = ((0.42f - state.t.value) / 0.42f).coerceIn(0f, 1f)
+                        val eased = x * x * (3f - 2f * x)
+                        alpha = eased
+                        translationY = -(1f - eased) * revealShiftPx
+                        val sc = 0.985f + 0.015f * eased
+                        scaleX = sc
+                        scaleY = sc
+                        transformOrigin = TransformOrigin(0.5f, 0f)
                     } else {
-                        (1f - state.t.value / 0.25f).coerceIn(0f, 1f)
+                        val a = if (state.reverse) {
+                            val x = (1f - state.t.value).coerceIn(0f, 1f)
+                            x * x * (3f - 2f * x)
+                        } else {
+                            (1f - state.t.value / 0.25f).coerceIn(0f, 1f)
+                        }
+                        alpha = a
                     }
-                    alpha = a
                 },
             ) {
                 // 内容每帧录进 GPU 图层——粒子捕获的像素源(海报硬件位图原生支持)
