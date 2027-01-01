@@ -302,7 +302,18 @@ class DownloadService : Service() {
         Thread {
             DownloadStore.find(rec.id)?.let { notifyProgress(it) }
             try {
-                val uri = downloadRecord(rec)
+                // v5.4.39: 首次瞬时失败（解析接口抖动/网络瞬断）自动等 700ms 用最新断点续传重试一次，
+                // 避免用户刚点下载就误冒红点；仍失败才进入 FAILED 等用户手动重试。
+                val uri = try {
+                    downloadRecord(rec)
+                } catch (e: Exception) {
+                    val fresh = DownloadStore.find(rec.id)
+                    if (fresh == null || fresh.status != DownloadStore.Status.RUNNING) throw e
+                    Thread.sleep(700)
+                    val again = DownloadStore.find(rec.id)
+                    if (again == null || again.status != DownloadStore.Status.RUNNING) throw e
+                    downloadRecord(again)
+                }
                 var doneNow = false
                 DownloadStore.update(rec.id) {
                     if (it.status == DownloadStore.Status.RUNNING) {
