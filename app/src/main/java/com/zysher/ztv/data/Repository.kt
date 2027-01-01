@@ -96,6 +96,15 @@ object Repository {
 
     data class ResolvedLink(val url: String, val headers: Map<String, String>)
 
+    private data class ParseCacheEntry(val at: Long, val url: String)
+
+    // v5.4.39: 解析结果短缓存 + 同集单飞锁 + 失败重试。
+    // 修「播放器点开某集立刻点下载 → 服务端再解析一次同一短链被限流/并发失败 → 红点；
+    // 之后手动重试又能下」的问题：播放与下载共享一次解析，避免重复打解析接口。
+    private val parseCache = java.util.concurrent.ConcurrentHashMap<String, ParseCacheEntry>()
+    private val parseLocks = java.util.concurrent.ConcurrentHashMap<String, Any>()
+    private const val PARSE_CACHE_TTL_MS = 120_000L
+
     /** 解析直链: http(s) 开头直连, 否则走解析接口 */
     suspend fun resolvePlay(source: PlaySource, episode: Episode): ResolvedLink =
         withContext(Dispatchers.IO) {
@@ -106,20 +115,40 @@ object Repository {
                 if (source.parseApi.isNotEmpty()) add(source.parseApi)
                 addAll(source.extraParseApis)
             }
+            val lockKey = episode.url
+            val lock = parseLocks.computeIfAbsent(lockKey) { Any() }
+            var resolved: String? = null
             var lastErr: Exception? = null
-            for (api in apis) {
-                try {
-                    val raw = Protocol.getRaw(api + episode.url)
-                    val text = Protocol.decryptParse(raw)
-                    val url = JSONObject(text).optString("url")
-                    if (url.startsWith("http")) {
-                        return@withContext ResolvedLink(url, source.headers)
+            synchronized(lock) {
+                for (api in apis) {
+                    val key = api + "|" + episode.url
+                    val now = System.currentTimeMillis()
+                    val cached = parseCache[key]
+                    if (cached != null && now - cached.at in 0 until PARSE_CACHE_TTL_MS) {
+                        resolved = cached.url
+                        break
                     }
-                    lastErr = ProtocolException("解析返回无 url: ${text.take(60)}")
-                } catch (e: Exception) {
-                    lastErr = e
+                    for (attempt in 0 until 2) {
+                        try {
+                            val raw = Protocol.getRaw(api + episode.url)
+                            val text = Protocol.decryptParse(raw)
+                            val url = JSONObject(text).optString("url")
+                            if (url.startsWith("http")) {
+                                parseCache[key] = ParseCacheEntry(System.currentTimeMillis(), url)
+                                resolved = url
+                                break
+                            }
+                            lastErr = ProtocolException("解析返回无 url: ${text.take(60)}")
+                        } catch (e: Exception) {
+                            lastErr = e
+                        }
+                        if (attempt == 0) runCatching { Thread.sleep(300) }
+                    }
+                    if (resolved != null) break
                 }
             }
-            throw lastErr ?: ProtocolException("无可用解析接口")
+            if (resolved != null) parseLocks.remove(lockKey, lock)
+            val url = resolved ?: throw (lastErr ?: ProtocolException("无可用解析接口"))
+            ResolvedLink(url, source.headers)
         }
 }

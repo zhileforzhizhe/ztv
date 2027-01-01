@@ -2774,18 +2774,14 @@ private fun EpisodeCell(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        if (running) {
+        if (rec != null) {
             DownloadProgressBorder(
                 progress = progress,
                 modifier = Modifier.matchParentSize(),
-                color = Color.Black,
-            )
-        } else if (queued) {
-            DownloadProgressBorder(
-                progress = 0f,
-                modifier = Modifier.matchParentSize(),
-                color = Color.Black,
-                trackColor = Color.Black.copy(alpha = 0.35f),
+                visible = running || queued,
+                queued = queued,
+                color = DownloadMarqueeRed,
+                cornerRadius = 10.dp,
             )
         }
         if (done) {
@@ -2913,18 +2909,14 @@ private fun EpisodeRow(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        if (running) {
+        if (rec != null) {
             DownloadProgressBorder(
                 progress = progress,
                 modifier = Modifier.matchParentSize(),
-                color = Color.Black,
-            )
-        } else if (queued) {
-            DownloadProgressBorder(
-                progress = 0f,
-                modifier = Modifier.matchParentSize(),
-                color = Color.Black,
-                trackColor = Color.Black.copy(alpha = 0.35f),
+                visible = running || queued,
+                queued = queued,
+                color = DownloadMarqueeRed,
+                cornerRadius = 10.dp,
             )
         }
         if (done) {
@@ -3118,16 +3110,14 @@ private fun BatchDownloadCell(
                 modifier = Modifier.padding(horizontal = 4.dp),
             )
         }
-        if (running) {
+        if (rec != null) {
             DownloadProgressBorder(
                 progress = progress,
                 modifier = Modifier.matchParentSize(),
-            )
-        } else if (queued) {
-            DownloadProgressBorder(
-                progress = 0f,
-                modifier = Modifier.matchParentSize(),
-                trackColor = Color.Black.copy(alpha = 0.35f),
+                visible = running || queued,
+                queued = queued,
+                color = DownloadMarqueeRed,
+                cornerRadius = 9.dp,
             )
         }
         if (done) {

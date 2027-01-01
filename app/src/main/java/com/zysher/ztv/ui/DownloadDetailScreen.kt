@@ -588,18 +588,14 @@ private fun DownloadEpisodeCell(
                 modifier = Modifier.padding(horizontal = 6.dp),
             )
         }
-        if (running) {
+        if (rec != null) {
             DownloadProgressBorder(
                 progress = progress,
                 modifier = Modifier.matchParentSize(),
-                color = MaterialTheme.colorScheme.primary,
-            )
-        } else if (queued) {
-            DownloadProgressBorder(
-                progress = 0f,
-                modifier = Modifier.matchParentSize(),
-                color = MaterialTheme.colorScheme.primary,
-                trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                visible = running || queued,
+                queued = queued,
+                color = DownloadMarqueeRed,
+                cornerRadius = 10.dp,
             )
         }
         if (done) {

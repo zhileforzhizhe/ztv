@@ -1,14 +1,28 @@
 package com.zysher.ztv.ui
 
 import android.content.Context
+import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.SweepGradient
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
@@ -18,6 +32,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -233,50 +248,118 @@ fun formatDownloadBytes(b: Long): String = when {
     else -> String.format("%.1f MB", b / 1048576.0)
 }
 
-/** 方框周围跑进度描边（圆角矩形周长进度） */
+/** 下载跑马灯主色：朱砂红（带一点暖橙高光与深绛渐变） */
+val DownloadMarqueeRed = Color(0xFFC63A2F)
+private val DownloadMarqueeRedLight = Color(0xFFFF7A5C)
+private val DownloadMarqueeRedDeep = Color(0xFF8F231B)
+
+/** 方框周围跑进度描边（圆角矩形周长进度）
+ * v5.4.39: 朱砂红渐变流光 + 进度缓动过渡 + 贴着按钮外轮廓绘制，
+ * 不再缩在选中态白色按钮内里；排队时也有一小段流光沿边框跑动。 */
 @Composable
 fun DownloadProgressBorder(
     progress: Float,
     modifier: Modifier = Modifier,
-    color: Color = Color.Black,
-    trackColor: Color = color.copy(alpha = 0.22f),
+    visible: Boolean = true,
+    queued: Boolean = false,
+    color: Color = DownloadMarqueeRed,
+    trackColor: Color = color.copy(alpha = 0.20f),
     strokeWidth: Dp = 2.dp,
     cornerRadius: Dp = 10.dp,
 ) {
-    Canvas(modifier) {
-        val sw = strokeWidth.toPx()
-        val inset = sw / 2f
-        val w = size.width
-        val h = size.height
-        if (w <= sw || h <= sw) return@Canvas
-        val r = cornerRadius.toPx().coerceAtMost(minOf(w, h) / 2f)
-        val path = android.graphics.Path().apply {
-            addRoundRect(
-                inset, inset, w - inset, h - inset, r, r,
-                android.graphics.Path.Direction.CW,
-            )
-        }
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            this.strokeWidth = sw
-            strokeCap = Paint.Cap.ROUND
-            strokeJoin = Paint.Join.ROUND
-        }
-        paint.color = trackColor.toArgb()
-        drawContext.canvas.nativeCanvas.drawPath(path, paint)
+    val animatedProgress by animateFloatAsState(
+        targetValue = if (visible) progress.coerceIn(0f, 1f) else 0f,
+        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+        label = "downloadBorderProgress",
+    )
+    val marquee = rememberInfiniteTransition(label = "downloadBorderMarquee")
+    val phase by marquee.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1500, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "downloadBorderPhase",
+    )
+    Box(modifier) {
+        AnimatedVisibility(
+            visible = visible,
+            modifier = Modifier.fillMaxSize(),
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(220)),
+        ) {
+            Canvas(Modifier.fillMaxSize()) {
+                val w = size.width
+                val h = size.height
+                if (w <= 0f || h <= 0f) return@Canvas
+                val sw = strokeWidth.toPx()
+                val r = cornerRadius.toPx().coerceAtMost(minOf(w, h) / 2f)
+                // 描边中心线落在按钮外轮廓上（0..w / 0..h），外半像素在按钮外侧，
+                // 与选中态白色边框/填充边缘贴合，不再画在白色内里。
+                val path = android.graphics.Path().apply {
+                    addRoundRect(0f, 0f, w, h, r, r, android.graphics.Path.Direction.CW)
+                }
+                val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    this.strokeWidth = sw
+                    strokeCap = Paint.Cap.ROUND
+                    strokeJoin = Paint.Join.ROUND
+                }
+                paint.color = trackColor.toArgb()
+                drawContext.canvas.nativeCanvas.drawPath(path, paint)
 
-        val p = progress.coerceIn(0f, 1f)
-        if (p <= 0f) return@Canvas
-        paint.color = color.toArgb()
-        if (p >= 0.999f) {
-            drawContext.canvas.nativeCanvas.drawPath(path, paint)
-        } else {
-            val measure = android.graphics.PathMeasure(path, false)
-            val len = measure.length
-            if (len > 0f) {
-                val dst = android.graphics.Path()
-                measure.getSegment(0f, len * p, dst, true)
-                drawContext.canvas.nativeCanvas.drawPath(dst, paint)
+                val measure = android.graphics.PathMeasure(path, false)
+                val len = measure.length
+                if (len <= 0f) return@Canvas
+                val shader = SweepGradient(
+                    w / 2f,
+                    h / 2f,
+                    intArrayOf(
+                        color.toArgb(),
+                        DownloadMarqueeRedLight.toArgb(),
+                        color.toArgb(),
+                        DownloadMarqueeRedDeep.toArgb(),
+                        color.toArgb(),
+                    ),
+                    floatArrayOf(0f, 0.22f, 0.45f, 0.72f, 1f),
+                )
+                shader.setLocalMatrix(Matrix().apply {
+                    setRotate(phase * 360f, w / 2f, h / 2f)
+                })
+                paint.shader = shader
+                if (queued || animatedProgress <= 0.001f) {
+                    // 排队等待：一小段朱砂流光沿边框缓慢跑动
+                    val seg = len * 0.16f
+                    val start = (phase * len) % len
+                    val dst = android.graphics.Path()
+                    if (start + seg <= len) {
+                        measure.getSegment(start, start + seg, dst, true)
+                    } else {
+                        measure.getSegment(start, len, dst, true)
+                        measure.getSegment(0f, start + seg - len, dst, true)
+                    }
+                    paint.alpha = 150
+                    drawContext.canvas.nativeCanvas.drawPath(dst, paint)
+                    paint.alpha = 255
+                } else if (animatedProgress >= 0.999f) {
+                    drawContext.canvas.nativeCanvas.drawPath(path, paint)
+                } else {
+                    val end = len * animatedProgress
+                    val dst = android.graphics.Path()
+                    measure.getSegment(0f, end, dst, true)
+                    drawContext.canvas.nativeCanvas.drawPath(dst, paint)
+                    // 进度头部亮珠 + 柔光
+                    val pos = FloatArray(2)
+                    measure.getPosTan(end, pos, null)
+                    paint.shader = null
+                    paint.style = Paint.Style.FILL
+                    paint.color = DownloadMarqueeRedLight.toArgb()
+                    paint.alpha = 225
+                    drawContext.canvas.nativeCanvas.drawCircle(pos[0], pos[1], sw * 1.25f, paint)
+                    paint.alpha = 70
+                    drawContext.canvas.nativeCanvas.drawCircle(pos[0], pos[1], sw * 2.6f, paint)
+                }
             }
         }
     }
