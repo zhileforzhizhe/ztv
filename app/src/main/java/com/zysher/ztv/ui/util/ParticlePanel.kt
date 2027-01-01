@@ -172,9 +172,14 @@ fun ParticlePanelSettle(
         val dir = state.lastDirection
         if (dir == 0f) return@LaunchedEffect // 尚无手势，保持当前状态
         // 回顶(dir>0): 正向→聚拢(0), 反向→散尽(1); 浏览反之
-        val target = when {
+        var target = when {
             dir > 0f -> if (state.reverse) 1f else 0f
             else -> if (state.reverse) 0f else 1f
+        }
+        // v5.4.38: 分类页丝滑模式加「防误触」回弹——只轻轻拨动一点点（进度 < 14%）
+        // 就松手时回位保持隐藏，不触发整段粒子聚拢，避免短促一划就闪一下面板。
+        if (silky && state.reverse && target == 0f && state.t.value > 0.86f) {
+            target = 1f
         }
         if (state.t.value != target) {
             state.dispersing = target > state.t.value
@@ -188,8 +193,8 @@ fun ParticlePanelSettle(
                     target,
                     spring(
                         dampingRatio = 1f,
-                        stiffness = 260f,
-                        visibilityThreshold = 0.0008f,
+                        stiffness = 140f,
+                        visibilityThreshold = 0.0006f,
                     ),
                 )
             } else {
@@ -280,8 +285,15 @@ fun ParticleDisintegrateBox(
         if (showContent) {
             Box(
                 Modifier.graphicsLayer {
-                    // 成型度：t<0.25 内完成淡出(散开)/淡入(聚合)
-                    alpha = (1f - state.t.value / 0.25f).coerceIn(0f, 1f)
+                    // 成型度：正向面板仍 t<0.25 内快速淡出；
+                    // v5.4.38 分类反向面板改为整段平滑淡入，避免粒子飞完才突然显现内容造成「闪一下」
+                    val a = if (state.reverse) {
+                        val x = (1f - state.t.value).coerceIn(0f, 1f)
+                        x * x * (3f - 2f * x)
+                    } else {
+                        (1f - state.t.value / 0.25f).coerceIn(0f, 1f)
+                    }
+                    alpha = a
                 },
             ) {
                 // 内容每帧录进 GPU 图层——粒子捕获的像素源(海报硬件位图原生支持)
@@ -398,14 +410,15 @@ fun ParticleDisintegrateBox(
                             p.x + p.vx * e + p.sx * arc,
                             p.y + p.vy * e + p.sy * arc,
                         )
-                        val twinkle = 0.86f + 0.14f * sin(raw * 5.2f + p.phase)
-                        val alpha = (bell * (0.55f + 0.45f * bell) * twinkle).coerceIn(0f, 1f)
-                        if (alpha <= 0.015f) continue
-                        val radius = p.radius * (0.62f + 0.62f * bell)
+                        val twinkle = 0.90f + 0.10f * sin(raw * 5.2f + p.phase)
+                        // v5.4.38: 峰值透明度压低到 ~0.82，微尘更通透，不会聚成一片刺眼白雾
+                        val alpha = (bell * (0.42f + 0.44f * bell) * twinkle).coerceIn(0f, 1f)
+                        if (alpha <= 0.012f) continue
+                        val radius = p.radius * (0.55f + 0.50f * bell)
                         if (p.glow) {
                             drawCircle(
-                                color = p.color.copy(alpha = alpha * 0.10f),
-                                radius = radius * 2.3f,
+                                color = p.color.copy(alpha = alpha * 0.07f),
+                                radius = radius * 2.2f,
                                 center = center,
                             )
                         }
