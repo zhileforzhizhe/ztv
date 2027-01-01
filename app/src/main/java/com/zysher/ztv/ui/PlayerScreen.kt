@@ -204,27 +204,25 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
         // v5.4.36: 按 sourceCode 归属当前线路（线路顺序变化后旧记录 index 可能不同）
         base.filter { downloadRecordMatchesSource(it, s.sourceIndex, s.source.code) }
     }
-    // 兼容旧记录 id：同时把记录映射到当前会话的集数 key，线路顺序变化后绿点/进度条/长按仍对得上
+    // 兼容旧记录 id：把记录映射到当前会话的集数 key，线路顺序变化后绿点/进度条/长按仍对得上。
+    // v5.4.40: 同一线路里可能有多个同名集（两个「第一集」）——优先按 episodeIndex 精确归属，
+    // 只有集名在当前列表中唯一时才允许按集名回退匹配，避免一集下载让两个同名按钮都跑进度。
     val myDownloadById = remember(myDownloadRecords, s.episodes, s.sourceIndex, s.vodId) {
         val map = HashMap<String, DownloadStore.Record>()
+        val nameCounts = s.episodes.groupingBy { it.name }.eachCount()
         myDownloadRecords.forEach { rec ->
-            map[rec.id] = rec
-            // v5.4.40: 优先按记录里的集索引精确配对；同名剧集（如源里出现两个「第一集」）
-            // 不能按名字 indexOfFirst 兜底，否则下载其中一个会让两个同名按钮一起跑马灯。
-            val exactIdx = rec.episodeIndex
-            val exactValid = exactIdx in s.episodes.indices &&
-                (rec.episodeName.isBlank() || s.episodes[exactIdx].name == rec.episodeName)
             val epIdx = when {
-                exactValid -> exactIdx
-                rec.episodeName.isNotBlank() -> {
-                    val sameName = s.episodes.indices.filter { s.episodes[it].name == rec.episodeName }
-                    // 只有该集名在当前线路里唯一时，才允许按名字兼容旧记录
-                    if (sameName.size == 1) sameName[0] else -1
-                }
+                rec.episodeIndex in s.episodes.indices &&
+                    (rec.episodeName.isBlank() || s.episodes[rec.episodeIndex].name == rec.episodeName) ->
+                    rec.episodeIndex
+                rec.episodeName.isNotBlank() && nameCounts[rec.episodeName] == 1 ->
+                    s.episodes.indexOfFirst { it.name == rec.episodeName }
                 else -> -1
             }
             if (epIdx >= 0) {
-                map[downloadRecordId(s.vodId, s.sourceIndex, epIdx, s.episodes[epIdx].name)] = rec
+                val key = downloadRecordId(s.vodId, s.sourceIndex, epIdx, s.episodes[epIdx].name)
+                val old = map[key]
+                if (old == null || rec.ts > old.ts) map[key] = rec
             }
         }
         map
@@ -906,22 +904,23 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
         var retried = 0
         indices.forEach { idx ->
             val ep = cur.episodes.getOrNull(idx) ?: return@forEach
-            // v5.4.36: 按源 + 集名查已有记录，避免线路顺序变化/旧 id 造成重复下载；
+            // v5.4.36: 按源 + 集查已有记录，避免线路顺序变化/旧 id 造成重复下载；
             // 已失败的集直接断点重试而不是新建一条。
-            // v5.4.40: 先按「集索引 + 集名」精确匹配；同名重复剧集不能互相命中，
-            // 仅当该集名在本线路唯一时才按名字兼容旧记录。
-            val sameSource = DownloadStore.records.value.filter { ex ->
-                ex.vodId == cur.vodId &&
-                    downloadRecordMatchesSource(ex, cur.sourceIndex, cur.source.code)
-            }
-            val existing = sameSource.firstOrNull { ex ->
-                ex.episodeIndex == idx &&
-                    (ex.episodeName.isBlank() || ex.episodeName == ep.name)
-            } ?: run {
-                val uniqueName = cur.episodes.count { it.name == ep.name } == 1
-                if (ep.name.isNotBlank() && uniqueName) {
-                    sameSource.firstOrNull { it.episodeName == ep.name }
-                } else null
+            // v5.4.40: 同名剧集（两个「第一集」）先按集序号精确匹配；只有集名唯一时才按集名回退，
+            // 否则下载其中一个会把另一个同名集也误判为「已在下载中」而一起跑进度。
+            val nameCounts = cur.episodes.groupingBy { it.name }.eachCount()
+            val existing = DownloadStore.records.value.firstOrNull { ex ->
+                if (ex.vodId != cur.vodId ||
+                    !downloadRecordMatchesSource(ex, cur.sourceIndex, cur.source.code)
+                ) {
+                    false
+                } else {
+                    val sameIndex = ex.episodeIndex == idx &&
+                        (ex.episodeName.isBlank() || ex.episodeName == ep.name)
+                    val uniqueNameFallback = ex.episodeName.isNotBlank() &&
+                        ex.episodeName == ep.name && nameCounts[ep.name] == 1
+                    sameIndex || uniqueNameFallback
+                }
             }
             if (existing != null) {
                 if (existing.status == DownloadStore.Status.FAILED) {

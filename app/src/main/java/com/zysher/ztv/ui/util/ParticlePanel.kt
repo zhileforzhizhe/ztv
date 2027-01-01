@@ -130,17 +130,49 @@ fun Modifier.particlePanelScroll(
     silky: Boolean = false,
 ): Modifier = composed {
     val scope = rememberCoroutineScope()
-    // v5.4.37: 丝滑模式让进度更跟手（时间下限 0.55s），普通模式保持原节奏
-    val limiter = remember(silky) { ScrubRateLimiter(if (silky) 0.55f else MIN_TRANSITION_S) }
-    val connection = remember {
+    // v5.4.40: 丝滑模式再放慢到全程 0.9s 下限（旧 0.55s 短促猛滑仍会瞬间掉进度），
+    // 并给分类反向模式的隐藏↔显示两端加 24dp 起手死区——短促轻扫完全不触发粒子，
+    // 只有明确滑动才缓慢开始聚拢/散开，避免「闪一下粒子然后面板突然出现」。
+    val limiter = remember(silky) { ScrubRateLimiter(if (silky) 0.9f else MIN_TRANSITION_S) }
+    val deadZonePx = with(LocalDensity.current) { 24.dp.toPx() }
+    val armAccum = remember(silky) { floatArrayOf(0f) }
+    val connection = remember(silky, deadZonePx) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 val dy = available.y
                 if (dy != 0f) {
                     state.lastDirection = dy
+                    if (silky && state.reverse) {
+                        val tNow = state.t.value
+                        val atHidden = tNow >= 0.999f && dy < 0f
+                        val atShown = tNow <= 0.001f && dy > 0f
+                        if (atHidden || atShown) {
+                            val amount = if (atHidden) -dy else dy
+                            if (amount > 0f) {
+                                if (armAccum[0] + amount < deadZonePx) {
+                                    armAccum[0] += amount
+                                    return Offset.Zero
+                                }
+                                val overflow = armAccum[0] + amount - deadZonePx
+                                armAccum[0] = 0f
+                                val signed = if (dy < 0f) -overflow else overflow
+                                val rawDt = signed / SCROLL_TRAVEL_PX
+                                val dt = limiter.cap(rawDt)
+                                if (dt != 0f) {
+                                    state.dispersing = dt > 0f
+                                    scope.launch {
+                                        state.t.snapTo((state.t.value + dt).coerceIn(0f, 1f))
+                                    }
+                                }
+                                return Offset.Zero
+                            }
+                        } else {
+                            armAccum[0] = 0f
+                        }
+                    }
                     // 正向(榜单): 浏览(dy<0)→t 增大(散开)；反向(分类/搜索): 浏览→t 减小(聚拢)
                     val rawDt = (if (state.reverse) dy else -dy) / SCROLL_TRAVEL_PX
-                    // 时间基准限速: 全程最短 1.05s——短促猛滑/高帧率/fling 都跑不出一闪而过
+                    // 时间基准限速: 短促猛滑/高帧率/fling 都跑不出一闪而过
                     val dt = limiter.cap(rawDt)
                     if (dt != 0f) {
                         state.dispersing = dt > 0f
@@ -179,31 +211,28 @@ fun ParticlePanelSettle(
         }
         // v5.4.40: 分类页短促滑动「苹果式」迟滞回弹——
         // 浏览(显示)只划了一小段、松手时进度还没越过中线（t>0.58），
-        // 临界阻尼弹簧轻轻弹回隐藏，绝不因一次短促轻划就突然聚拢出面板；
-        // 反过来面板已显示时，轻划回顶(t<0.42)也弹回显示，避免误触闪一下就消失。
+        // 就柔和弹回隐藏，绝不因一次短促轻划就突然聚拢出面板；
+        // 反过来面板已显示时，轻划回顶(t<0.42)也柔和回弹保持显示。
         if (silky && state.reverse) {
-            if (target == 0f && state.t.value > 0.58f) {
+            val tNow = state.t.value
+            if (target == 0f && tNow > 0.58f) {
                 target = 1f
-            } else if (target == 1f && state.t.value < 0.42f) {
+            } else if (target == 1f && tNow < 0.42f) {
                 target = 0f
             }
         }
         if (state.t.value != target) {
             state.dispersing = target > state.t.value
-            // v5.4.16 收尾再放慢(实测"收尾太急"): 时长按剩余距离比例
-            // (短尾 ≥800ms 柔收, 全程 ~2.1s); easeInOut 从静止无缝起速、
-            // 缓入缓出无急刹
+            // 时长按剩余距离比例；easeInOut 从静止无缝起速、缓入缓出无急刹
             val dist = abs(target - state.t.value)
             if (silky) {
-                // 临界阻尼弹簧：无过冲；完整进出放慢到 0.7s 左右（stiffness 72），
-                // 小段回弹则更跟手（stiffness 190），像 iOS 面板的柔性收尾。
-                val stiffness = if (dist > 0.35f) 72f else 190f
+                // v5.4.40: 丝滑模式改用慢速缓入缓出（全程约 1.2s），
+                // 旧版 spring(140) 全程只要 0.4s 左右，看起来像粒子瞬间没了面板突然出现
                 state.t.animateTo(
                     target,
-                    spring(
-                        dampingRatio = 1f,
-                        stiffness = stiffness,
-                        visibilityThreshold = 0.0004f,
+                    tween(
+                        (560f + 620f * dist).toInt(),
+                        easing = CubicBezierEasing(0.37f, 0f, 0.16f, 1f),
                     ),
                 )
             } else {
@@ -238,7 +267,7 @@ private class Particle(
 /** 粒子飞行窗口：delay∈[0,~0.58]，raw=(t-delay)/FLIGHT_WINDOW */
 private const val FLIGHT_WINDOW = 0.42f
 /** v5.4.37 丝滑模式：更长的飞行窗口 + 更小的错峰延迟 = 连续细密的流沙感 */
-private const val FLIGHT_WINDOW_SILKY = 0.62f
+private const val FLIGHT_WINDOW_SILKY = 0.74f
 
 /**
  * 粒子相变容器：内容成型度在 t<0.25 内完成淡入/淡出（graphicsLayer，
@@ -295,10 +324,10 @@ fun ParticleDisintegrateBox(
         if (showContent) {
             Box(
                 Modifier.graphicsLayer {
-                    // 成型度：正向面板仍 t<0.25 内快速淡出；
+                    // 成型度：正向面板仍 t<0.25 内快速淡出。
                     // v5.4.40 分类反向丝滑面板：内容只在粒子几乎聚拢的最后 42% 才渐显，
-                    // 并带 8dp 下沉 + 0.985→1 的轻微缩放，杜绝「粒子还在飞/刚消失，
-                    // 面板先突然出现」的割裂感，收尾像 iOS 一样自然。
+                    // 并带 8dp 轻微下落 + 0.985→1 的柔和缩放——粒子不会先消失，
+                    // 面板也不是突然弹出来，收尾像 iOS 一样自然。
                     if (state.reverse && silky) {
                         val x = ((0.42f - state.t.value) / 0.42f).coerceIn(0f, 1f)
                         val eased = x * x * (3f - 2f * x)
@@ -434,10 +463,10 @@ fun ParticleDisintegrateBox(
                             p.y + p.vy * e + p.sy * arc,
                         )
                         val twinkle = 0.90f + 0.10f * sin(raw * 5.2f + p.phase)
-                        // v5.4.38: 峰值透明度压低到 ~0.82，微尘更通透，不会聚成一片刺眼白雾
-                        val alpha = (bell * (0.42f + 0.44f * bell) * twinkle).coerceIn(0f, 1f)
+                        // 微尘柔和但清晰可见，随整段 1.1s 过渡缓慢聚拢/散开
+                        val alpha = (bell * (0.50f + 0.46f * bell) * twinkle).coerceIn(0f, 1f)
                         if (alpha <= 0.012f) continue
-                        val radius = p.radius * (0.55f + 0.50f * bell)
+                        val radius = p.radius * (0.62f + 0.56f * bell)
                         if (p.glow) {
                             drawCircle(
                                 color = p.color.copy(alpha = alpha * 0.07f),
@@ -680,9 +709,9 @@ private fun buildParticles(
                         vy = vy,
                         sx = sx,
                         sy = sy,
-                        delay = 0.03f + 0.21f * (y / h) +
-                            0.07f * spatialNoise(x / w, y / h) + 0.03f * rnd.nextFloat(),
-                        radius = baseRadius * (0.72f + rnd.nextFloat() * 0.48f),
+                        delay = 0.02f + 0.20f * (y / h) +
+                            0.06f * spatialNoise(x / w, y / h) + 0.03f * rnd.nextFloat(),
+                        radius = baseRadius * (0.78f + rnd.nextFloat() * 0.46f),
                         color = pick,
                         phase = rnd.nextFloat() * 6.2831853f,
                         glow = idx % 11 == 0,

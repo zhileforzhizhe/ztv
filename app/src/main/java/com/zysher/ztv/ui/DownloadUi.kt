@@ -248,14 +248,15 @@ fun formatDownloadBytes(b: Long): String = when {
     else -> String.format("%.1f MB", b / 1048576.0)
 }
 
-/** 下载跑马灯主色：亮朱砂红（暖橙高光 + 深绛尾色，暗底/选中白底都足够醒目） */
-val DownloadMarqueeRed = Color(0xFFFF4B36)
-private val DownloadMarqueeRedLight = Color(0xFFFFD8CA)
-private val DownloadMarqueeRedDeep = Color(0xFFDC2418)
+/** 下载跑马灯主色：亮朱砂红（粗描边 + 高光旋转流光，像缓冲动画一样流动） */
+val DownloadMarqueeRed = Color(0xFFFF4536)
+private val DownloadMarqueeRedLight = Color(0xFFFFC7B8)
+private val DownloadMarqueeRedHot = Color(0xFFFFF0EA)
+private val DownloadMarqueeRedDeep = Color(0xFFB81F16)
 
 /** 方框周围跑进度描边（圆角矩形周长进度）
- * v5.4.40: 加粗到 3.5dp 的亮朱砂粗描边 + 外发光 + 缓冲器式旋转渐变流光；
- * 进度缓动过渡、排队/进行中都有渐变追光，贴着按钮外轮廓绘制。 */
+ * v5.4.40: 4dp 粗描边亮朱砂红 + 外发光 + 全程绕框旋转的渐变追光（缓冲器质感），
+ * 进度缓动过渡；贴按钮外轮廓绘制；排队时追光更亮，下载中叠在进度描边上流动。 */
 @Composable
 fun DownloadProgressBorder(
     progress: Float,
@@ -263,13 +264,13 @@ fun DownloadProgressBorder(
     visible: Boolean = true,
     queued: Boolean = false,
     color: Color = DownloadMarqueeRed,
-    trackColor: Color = color.copy(alpha = 0.28f),
-    strokeWidth: Dp = 3.5.dp,
+    trackColor: Color = color.copy(alpha = 0.30f),
+    strokeWidth: Dp = 4.dp,
     cornerRadius: Dp = 10.dp,
 ) {
     val animatedProgress by animateFloatAsState(
         targetValue = if (visible) progress.coerceIn(0f, 1f) else 0f,
-        animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 400, easing = FastOutSlowInEasing),
         label = "downloadBorderProgress",
     )
     val marquee = rememberInfiniteTransition(label = "downloadBorderMarquee")
@@ -286,7 +287,7 @@ fun DownloadProgressBorder(
         AnimatedVisibility(
             visible = visible,
             modifier = Modifier.fillMaxSize(),
-            enter = fadeIn(tween(180)),
+            enter = fadeIn(tween(160)),
             exit = fadeOut(tween(220)),
         ) {
             Canvas(Modifier.fillMaxSize()) {
@@ -294,15 +295,16 @@ fun DownloadProgressBorder(
                 val h = size.height
                 if (w <= 0f || h <= 0f) return@Canvas
                 val sw = strokeWidth.toPx()
-                val glowSw = sw * 2.1f
+                val glowSw = sw * 2.15f
                 val r = cornerRadius.toPx().coerceAtMost(minOf(w, h) / 2f)
-                // 描边中心线落在按钮外轮廓上（0..w / 0..h），与按钮圆角边缘完全贴合。
+                // 描边中心线落在按钮外轮廓上（0..w / 0..h），贴合集数按钮圆角边缘
                 val path = android.graphics.Path().apply {
                     addRoundRect(0f, 0f, w, h, r, r, android.graphics.Path.Direction.CW)
                 }
                 val measure = android.graphics.PathMeasure(path, false)
                 val len = measure.length
                 if (len <= 0f) return@Canvas
+
                 fun segment(startFrac: Float, endFrac: Float): android.graphics.Path {
                     val dst = android.graphics.Path()
                     val s0 = ((startFrac % 1f) + 1f) % 1f
@@ -318,14 +320,14 @@ fun DownloadProgressBorder(
                     }
                     return dst
                 }
+
                 val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     style = Paint.Style.STROKE
                     this.strokeWidth = sw
                     strokeCap = Paint.Cap.ROUND
                     strokeJoin = Paint.Join.ROUND
                 }
-                // 底轨：同样加粗的暗朱砂轮廓，下载中/排队时按钮边框清晰可辨
-                paint.shader = null
+                // 底轨：整圈暗朱砂轮廓，下载/排队时按钮边界始终清晰
                 paint.color = trackColor.toArgb()
                 drawContext.canvas.nativeCanvas.drawPath(path, paint)
 
@@ -338,16 +340,19 @@ fun DownloadProgressBorder(
                         DownloadMarqueeRedDeep.toArgb(),
                         color.toArgb(),
                         DownloadMarqueeRedLight.toArgb(),
+                        DownloadMarqueeRedHot.toArgb(),
+                        DownloadMarqueeRedLight.toArgb(),
                     ),
-                    floatArrayOf(0f, 0.18f, 0.46f, 0.74f, 1f),
+                    floatArrayOf(0f, 0.15f, 0.42f, 0.68f, 0.86f, 0.94f, 1f),
                 )
                 shader.setLocalMatrix(Matrix().apply {
                     setRotate(phase * 360f, w / 2f, h / 2f)
                 })
-                // 缓冲器式旋转渐变追光（进行中/等待都持续绕边框跑，像 loading 一样明显）
-                val comet = segment(phase, phase + 0.24f)
                 val p = animatedProgress.coerceIn(0f, 1f)
-                val cometAlpha = if (queued || p <= 0.001f) 245 else 88
+
+                // 缓冲器式绕框旋转追光：无论排队还是下载中都一直沿外框跑
+                val comet = segment(phase, phase + 0.26f)
+                val cometAlpha = if (queued || p <= 0.001f) 250 else 120
                 paint.shader = shader
                 paint.strokeWidth = glowSw
                 paint.alpha = (cometAlpha * 0.42f).toInt().coerceIn(0, 255)
@@ -359,14 +364,14 @@ fun DownloadProgressBorder(
 
                 if (p > 0.001f) {
                     val filled = if (p >= 0.999f) path else segment(0f, p)
-                    // 外发光层：粗一圈的半透明亮朱砂，让描边在深色/白色按钮上都足够醒目
+                    // 外发光层：让粗描边在深色/选中白底上都足够醒目
                     paint.strokeWidth = glowSw
                     paint.color = color.toArgb()
                     paint.shader = null
-                    paint.alpha = 66
+                    paint.alpha = 68
                     drawContext.canvas.nativeCanvas.drawPath(filled, paint)
                     paint.alpha = 255
-                    // 渐变主体
+                    // 亮朱砂渐变主体
                     paint.strokeWidth = sw
                     paint.shader = shader
                     drawContext.canvas.nativeCanvas.drawPath(filled, paint)
@@ -377,11 +382,11 @@ fun DownloadProgressBorder(
                         paint.style = Paint.Style.FILL
                         paint.color = DownloadMarqueeRedLight.toArgb()
                         paint.alpha = 120
-                        drawContext.canvas.nativeCanvas.drawCircle(pos[0], pos[1], sw * 2.5f, paint)
+                        drawContext.canvas.nativeCanvas.drawCircle(pos[0], pos[1], sw * 1.9f, paint)
                         paint.alpha = 255
-                        drawContext.canvas.nativeCanvas.drawCircle(pos[0], pos[1], sw * 1.15f, paint)
-                        paint.color = Color.White.toArgb()
-                        drawContext.canvas.nativeCanvas.drawCircle(pos[0], pos[1], sw * 0.42f, paint)
+                        drawContext.canvas.nativeCanvas.drawCircle(pos[0], pos[1], sw * 0.95f, paint)
+                        paint.color = DownloadMarqueeRedHot.toArgb()
+                        drawContext.canvas.nativeCanvas.drawCircle(pos[0], pos[1], sw * 0.40f, paint)
                     }
                 }
             }

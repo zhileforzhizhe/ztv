@@ -174,14 +174,7 @@ fun DownloadDetailScreen(
         }
         val nameCounts = base.groupingBy { it.second }.eachCount()
         for ((i, name) in base) {
-            // v5.4.40: 同名重复剧集（如两个「第一集」）不做按名字兜底，严格按集索引匹配，
-            // 避免下载了其中一集后同名另一格也显示进度/绿点/红点。
-            val rec = pickRecord(
-                groupRecords,
-                i,
-                name,
-                allowNameFallback = name.isNotBlank() && nameCounts[name] == 1,
-            )
+            val rec = pickRecord(groupRecords, i, name, nameCounts)
             if (rec != null) matched += rec.id
             val ep = onlineSource?.episodes?.getOrNull(i)
             out += DownloadEpisodeItem(
@@ -530,12 +523,14 @@ private fun pickRecord(
     records: List<DownloadStore.Record>,
     index: Int,
     name: String,
-    allowNameFallback: Boolean = true,
+    nameCounts: Map<String, Int> = emptyMap(),
 ): DownloadStore.Record? {
     if (records.isEmpty()) return null
     val exact = records.filter { it.episodeIndex == index && (it.episodeName == name || name.isBlank()) }
     if (exact.isNotEmpty()) return exact.maxByOrNull { it.ts }
-    if (allowNameFallback && name.isNotBlank()) {
+    // v5.4.40: 同名集（两个「第一集」）只有集名唯一时才允许按集名回退，
+    // 否则下载其中一集会在两个同名格子上都显示进度/绿点。
+    if (name.isNotBlank() && (nameCounts[name] ?: 1) <= 1) {
         val byName = records.filter { it.episodeName == name }
         if (byName.isNotEmpty()) return byName.maxByOrNull { it.ts }
     }
