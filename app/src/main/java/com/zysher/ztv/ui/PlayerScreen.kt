@@ -260,6 +260,20 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
     // 系统按默认路由/打断处理)；音效增强(audiofx 三件套)挂其音频会话
     val player = remember {
         ExoPlayer.Builder(context)
+            // v5.4.43: 加大前向缓冲（默认仅 50s 且受字节数上限约束），
+            // 长按 3x 播放时缓冲消耗是 1x 的三倍，留足缓冲减少倍速/松手时重新缓冲；
+            // 优先按时间而非字节数保留缓冲，高码率源也能缓冲到位。
+            .setLoadControl(
+                androidx.media3.exoplayer.DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(
+                        /* minBufferMs = */ 60_000,
+                        /* maxBufferMs = */ 180_000,
+                        /* bufferForPlaybackMs = */ 2_500,
+                        /* bufferForPlaybackAfterRebufferMs = */ 4_000,
+                    )
+                    .setPrioritizeTimeOverSizeThresholds(true)
+                    .build(),
+            )
             // v5.4.2: 长按 3x 松手恢复慢根治。默认 Sonic 变速要等已写进
             // AudioTrack 的音频缓冲(~0.5s 的 3x 拉伸音频)排干才切换速率，
             // 视频跟音频时钟走 → 松手体感延迟半秒不干脆。开启
@@ -288,6 +302,7 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
     // ---- 播放器状态 ----
     var isPlaying by remember { mutableStateOf(false) }
     var isBuffering by remember { mutableStateOf(false) }
+    var showBufferSpinner by remember { mutableStateOf(false) }
     var positionMs by remember { mutableStateOf(0L) }
     var durationMs by remember { mutableStateOf(0L) }
     var bufferedMs by remember { mutableStateOf(0L) }
@@ -424,6 +439,16 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
             if (com.zysher.ztv.ui.util.PlayerGlobal.playerRef.value === player) {
                 com.zysher.ztv.ui.util.PlayerGlobal.playerRef.value = null
             }
+        }
+    }
+
+    // v5.4.43: 变速/首帧切换瞬间的短暂缓冲(<350ms)不闪加载圈，持续缓冲才显示
+    LaunchedEffect(isBuffering) {
+        if (!isBuffering) {
+            showBufferSpinner = false
+        } else {
+            delay(350)
+            if (isBuffering) showBufferSpinner = true
         }
     }
 
@@ -801,8 +826,8 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                 val rest = st.headers.filterKeys { it != "user-agent" }
                 val dsFactory = DefaultHttpDataSource.Factory()
                     .setAllowCrossProtocolRedirects(true)
-                    .setConnectTimeoutMs(15000)
-                    .setReadTimeoutMs(20000)
+                    .setConnectTimeoutMs(8000)
+                    .setReadTimeoutMs(12000)
                     .apply {
                         if (rest.isNotEmpty()) setDefaultRequestProperties(rest)
                         if (!ua.isNullOrBlank()) setUserAgent(ua)
@@ -1334,12 +1359,28 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
                                         if (speedBoost) {
                                             speedBoost = false
                                             player.setPlaybackSpeed(speed)
-                                            // v5.4.28: 松手恢复原速后立即做一次原地刷新, 防解码器停在丢帧状态
-                                            if (!isHorizontalSeek) {
-                                                pendingFrameDeadline.set(
-                                                    android.os.SystemClock.elapsedRealtime() + 4000L,
-                                                )
-                                                player.seekTo(player.currentPosition.coerceAtLeast(0L))
+                                            // v5.4.43: 不再每次松手都 seekTo 原地刷新——
+                                            // 那次 seek 会清空已缓冲数据、重新拉流/等首帧，
+                                            // 网络和本地下载都会闪一下加载圈（本地虽不拉流也要
+                                            // 重建解码器）。改为松手后检测是否真的冻帧：
+                                            // 700ms 内进度没往前走且处于 READY 才触发原地刷新。
+                                            val releasePos = player.currentPosition.coerceAtLeast(0L)
+                                            val wasPlayingAtRelease = player.isPlaying && !isHorizontalSeek
+                                            if (wasPlayingAtRelease) {
+                                                scope.launch {
+                                                    delay(700)
+                                                    if (!speedBoost && player.isPlaying &&
+                                                        player.playbackState == Player.STATE_READY
+                                                    ) {
+                                                        val moved = player.currentPosition - releasePos
+                                                        if (moved in 0L..150L) {
+                                                            pendingFrameDeadline.set(
+                                                                android.os.SystemClock.elapsedRealtime() + 4000L,
+                                                            )
+                                                            player.seekTo(player.currentPosition.coerceAtLeast(0L))
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -1390,7 +1431,7 @@ fun PlayerScreen(vm: AppViewModel, initial: AppViewModel.Session?, onClose: () -
             }
 
             // 缓冲指示
-            if (st is AppViewModel.PlayState.Ready && isBuffering) {
+            if (st is AppViewModel.PlayState.Ready && showBufferSpinner) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = Color.White)
                 }
