@@ -281,6 +281,7 @@ fun HeroBanner(item: VideoItem, onPlay: (VideoItem) -> Unit) {
 /** v5.4.41: 分区标题前的小标记——尖角朝右的三角形（取代旧竖向胶囊条） */
 @Composable
 private fun SectionMarker() {
+    val color = MaterialTheme.colorScheme.primary
     Canvas(Modifier.size(width = 9.dp, height = 12.dp)) {
         val w = size.width
         val h = size.height
@@ -291,7 +292,7 @@ private fun SectionMarker() {
             lineTo(t, h)
             close()
         }
-        drawPath(path, MaterialTheme.colorScheme.primary)
+        drawPath(path, color)
     }
 }
 
