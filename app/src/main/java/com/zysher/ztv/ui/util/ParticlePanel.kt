@@ -36,6 +36,7 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.cos
@@ -86,6 +87,18 @@ class ParticlePanelState(
 
     /** 相变进度：0=成型可见 1=完全散尽（拖动实时 snapTo，松手 animateTo 收尾） */
     val t = Animatable(if (initialVisible) 0f else 1f)
+
+    // v5.4.41: 分类页丝滑模式改为「方向触发一次完整相变」的内部状态。
+    // 手势方向累计、触发后锁定到本次滚动结束，避免滚动到头/回弹 overscroll
+    // 把动画打断又弹回上一状态。
+    @Volatile
+    var gestureDir: Float = 0f
+    @Volatile
+    var gestureAccum: Float = 0f
+    @Volatile
+    var gestureLocked: Boolean = false
+    @Volatile
+    var oneShotRunning: Boolean = false
 }
 
 @Composable
@@ -93,6 +106,25 @@ fun rememberParticlePanelState(
     initialVisible: Boolean = true,
     reverse: Boolean = false,
 ): ParticlePanelState = remember { ParticlePanelState(initialVisible, reverse) }
+
+/**
+ * v5.4.41: 播放一次完整的一次性粒子相变（visible=true → t=0 聚拢；
+ * visible=false → t=1 散尽）。不跟随手指/滚动位置，一旦启动就完整播完；
+ * 若正在播则忽略重复触发，保证动画不被截断。
+ */
+private val OneShotEasing = CubicBezierEasing(0.37f, 0f, 0.16f, 1f)
+suspend fun ParticlePanelState.animateVisibilityOneShot(visible: Boolean) {
+    val target = if (visible) 0f else 1f
+    if (oneShotRunning) return
+    if (t.value == target) return
+    oneShotRunning = true
+    dispersing = target > t.value
+    try {
+        t.animateTo(target, tween(1050, easing = OneShotEasing))
+    } finally {
+        oneShotRunning = false
+    }
+}
 
 /** 相变全程最短时长(秒)：拖动/收尾的视觉速度下限——短促猛滑也看得清（v5.4.16: 0.8→1.05 再放缓） */
 private const val MIN_TRANSITION_S = 1.05f
@@ -124,60 +156,68 @@ private const val SCROLL_TRAVEL_PX = 360f
 
 /**
  * 挂在滚动内容祖先：滚动量实时换算相变进度（限速），并记录方向。
+ *
+ * v5.4.41: 分类页（silky + reverse）改为一次性方向触发——手指朝某个方向滑过
+ * 一小段阈值后，立即播放一整段完整的粒子相变（浏览→聚拢显示，回顶→散尽隐藏），
+ * 之后本次手势内不再跟随手指位置改动进度、也不被页面到头后的 overscroll
+ * 弹簧回弹反向打断；等这次滚动彻底结束才重新接受下一次滑动。
+ * 榜单/搜索仍保留原先的实时跟随 + 松手收尾手感。
  */
 fun Modifier.particlePanelScroll(
     state: ParticlePanelState,
     silky: Boolean = false,
 ): Modifier = composed {
     val scope = rememberCoroutineScope()
-    // v5.4.40: 丝滑模式再放慢到全程 0.9s 下限（旧 0.55s 短促猛滑仍会瞬间掉进度），
-    // 并给分类反向模式的隐藏↔显示两端加 24dp 起手死区——短促轻扫完全不触发粒子，
-    // 只有明确滑动才缓慢开始聚拢/散开，避免「闪一下粒子然后面板突然出现」。
+    // v5.4.40: 丝滑模式再放慢到全程 0.9s 下限（旧 0.55s 短促猛滑仍会瞬间掉进度）
     val limiter = remember(silky) { ScrubRateLimiter(if (silky) 0.9f else MIN_TRANSITION_S) }
-    val deadZonePx = with(LocalDensity.current) { 24.dp.toPx() }
-    val armAccum = remember(silky) { floatArrayOf(0f) }
-    val connection = remember(silky, deadZonePx) {
+    val density = LocalDensity.current
+    val triggerPx = with(density) { 14.dp.toPx() }
+    val connection = remember(silky, triggerPx) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 val dy = available.y
-                if (dy != 0f) {
-                    state.lastDirection = dy
-                    if (silky && state.reverse) {
-                        val tNow = state.t.value
-                        val atHidden = tNow >= 0.999f && dy < 0f
-                        val atShown = tNow <= 0.001f && dy > 0f
-                        if (atHidden || atShown) {
-                            val amount = if (atHidden) -dy else dy
-                            if (amount > 0f) {
-                                if (armAccum[0] + amount < deadZonePx) {
-                                    armAccum[0] += amount
-                                    return Offset.Zero
-                                }
-                                val overflow = armAccum[0] + amount - deadZonePx
-                                armAccum[0] = 0f
-                                val signed = if (dy < 0f) -overflow else overflow
-                                val rawDt = signed / SCROLL_TRAVEL_PX
-                                val dt = limiter.cap(rawDt)
-                                if (dt != 0f) {
-                                    state.dispersing = dt > 0f
-                                    scope.launch {
-                                        state.t.snapTo((state.t.value + dt).coerceIn(0f, 1f))
-                                    }
-                                }
-                                return Offset.Zero
-                            }
-                        } else {
-                            armAccum[0] = 0f
+                if (dy == 0f) return Offset.Zero
+                state.lastDirection = dy
+
+                // v5.4.41 分类页：方向触发一次完整相变，完全脱离滚动进度与 overscroll 回弹
+                if (silky && state.reverse) {
+                    // 只认手指真实拖动；fling / overscroll 弹簧回弹（SideEffect）一律不触发
+                    if (source != NestedScrollSource.UserInput) return Offset.Zero
+                    if (state.oneShotRunning || state.gestureLocked) return Offset.Zero
+                    val dir = if (dy < 0f) -1f else 1f
+                    // 手指上滑 = 往下浏览 → 面板聚拢出现（t → 0）；
+                    // 手指下滑 = 往顶部回滚 → 面板散尽隐藏（t → 1）
+                    val target = if (dir < 0f) 0f else 1f
+                    val tNow = state.t.value
+                    val alreadyThere = if (target == 0f) tNow <= 0.001f else tNow >= 0.999f
+                    if (alreadyThere) {
+                        state.gestureAccum = 0f
+                        state.gestureDir = 0f
+                        return Offset.Zero
+                    }
+                    if (state.gestureDir != 0f && state.gestureDir != dir) {
+                        state.gestureAccum = 0f
+                    }
+                    state.gestureDir = dir
+                    state.gestureAccum += abs(dy)
+                    if (state.gestureAccum >= triggerPx) {
+                        state.gestureAccum = 0f
+                        state.gestureDir = 0f
+                        state.gestureLocked = true
+                        scope.launch {
+                            state.animateVisibilityOneShot(visible = target == 0f)
                         }
                     }
-                    // 正向(榜单): 浏览(dy<0)→t 增大(散开)；反向(分类/搜索): 浏览→t 减小(聚拢)
-                    val rawDt = (if (state.reverse) dy else -dy) / SCROLL_TRAVEL_PX
-                    // 时间基准限速: 短促猛滑/高帧率/fling 都跑不出一闪而过
-                    val dt = limiter.cap(rawDt)
-                    if (dt != 0f) {
-                        state.dispersing = dt > 0f
-                        scope.launch { state.t.snapTo((state.t.value + dt).coerceIn(0f, 1f)) }
-                    }
+                    return Offset.Zero
+                }
+
+                // 正向(榜单): 浏览(dy<0)→t 增大(散开)；反向(搜索): 浏览→t 减小(聚拢)
+                val rawDt = (if (state.reverse) dy else -dy) / SCROLL_TRAVEL_PX
+                // 时间基准限速: 短促猛滑/高帧率/fling 都跑不出一闪而过
+                val dt = limiter.cap(rawDt)
+                if (dt != 0f) {
+                    state.dispersing = dt > 0f
+                    scope.launch { state.t.snapTo((state.t.value + dt).coerceIn(0f, 1f)) }
                 }
                 return Offset.Zero
             }
@@ -201,7 +241,24 @@ fun ParticlePanelSettle(
     silky: Boolean = false,
 ) {
     LaunchedEffect(scrollInProgress, paused) {
-        if (paused || scrollInProgress) return@LaunchedEffect
+        if (paused) return@LaunchedEffect
+        // v5.4.41 分类页：相变完全由内部一次性动画负责，收尾不再依据 lastDirection
+        // 反转/回弹。等这次滚动（含 fling / overscroll 弹簧）彻底结束后才解锁，
+        // 让下一次新的滑动可以再次触发。
+        if (silky && state.reverse) {
+            if (!scrollInProgress) {
+                delay(80)
+                // 若相变动画还在播，等它完整播完再解锁；期间即使已松手/开始新拖动，
+                // oneShotRunning 也会挡住新的触发，保证动画绝不被截断。
+                while (state.oneShotRunning) delay(16)
+                delay(40)
+                state.gestureLocked = false
+                state.gestureAccum = 0f
+                state.gestureDir = 0f
+            }
+            return@LaunchedEffect
+        }
+        if (scrollInProgress) return@LaunchedEffect
         val dir = state.lastDirection
         if (dir == 0f) return@LaunchedEffect // 尚无手势，保持当前状态
         // 回顶(dir>0): 正向→聚拢(0), 反向→散尽(1); 浏览反之

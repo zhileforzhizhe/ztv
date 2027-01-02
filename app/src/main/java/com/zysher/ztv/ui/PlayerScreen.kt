@@ -2497,14 +2497,35 @@ private fun EpisodeSheet(
     isEpisodeEnabled: (Int) -> Boolean,
     onDismiss: () -> Unit,
 ) {
-    val gridState = rememberLazyGridState()
-    // v5.4.35: 打开选集弹层时稳定滚动到当前播放集所在行（上方留一行上下文），
-    // 切线路/换集后同步定位；等两帧让网格完成首次布局再滚，避免首帧滚动失效。
+    // v5.4.41: 选集弹层打开时直接把 LazyGrid 初始位置放在当前播放集所在行
+    // （上方留一行上下文）——旧版记住 0 后再 LaunchedEffect 等两帧 scrollToItem，
+    // 全屏横屏(弹层 Surface 正在做入场位移动画)下首帧布局未就绪，滚动会被吞掉。
+    // 同时在打开/切线路/换集后用布局信息确认当前集确实已进入可视区，未命中则重试。
+    val initialRow = ((s.index / 4) - 1).coerceAtLeast(0)
+    val gridState = rememberLazyGridState(initialFirstVisibleItemIndex = initialRow)
     LaunchedEffect(s.index, s.sourceIndex, s.episodes.size) {
-        withFrameNanos { }
-        withFrameNanos { }
-        val row = (s.index / 4 - 1).coerceAtLeast(0)
+        // 等网格真正完成首次布局（最多等约半秒），不再盲等两帧
+        var waited = 0
+        while (gridState.layoutInfo.totalItemsCount == 0 && waited < 30) {
+            withFrameNanos { }
+            waited++
+        }
+        val row = ((s.index / 4) - 1).coerceAtLeast(0)
         runCatching { gridState.scrollToItem(row) }
+        withFrameNanos { }
+        // 当前集仍不在可视区（例如刚切换线路/换集后网格还没吃进新数据）：
+        // 再等一帧重试，必要时直接滚到当前集所在行保证可见。
+        if (gridState.layoutInfo.visibleItemsInfo.none { it.index == s.index }) {
+            withFrameNanos { }
+            val target = if (s.index < gridState.layoutInfo.totalItemsCount) {
+                ((s.index / 4) - 1).coerceAtLeast(0)
+            } else row
+            runCatching { gridState.scrollToItem(target) }
+            withFrameNanos { }
+            if (gridState.layoutInfo.visibleItemsInfo.none { it.index == s.index }) {
+                runCatching { gridState.scrollToItem(s.index / 4) }
+            }
+        }
     }
     // v5.4.35: 移除线路中文名功能——直接显示服务端原始线路名(仅做敏感词净化)
     // 重名线路自动加序号(如两个同名线路 → 线路 1 / 线路 2)

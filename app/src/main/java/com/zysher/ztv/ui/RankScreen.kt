@@ -144,6 +144,7 @@ fun RankScreen(
                     }
                 }
                 BackToTopButton(
+                    backdrop = backdrop,
                     visible = ui.items.isNotEmpty() && showBackTop,
                     onClick = { rankScope.launch { gridState.animateScrollToItem(0) } },
                     modifier = Modifier

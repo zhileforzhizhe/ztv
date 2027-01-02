@@ -290,6 +290,7 @@ fun SearchScreen(
                             }
                         }
                         BackToTopButton(
+                            backdrop = backdrop,
                             visible = !emptyResult && ui.items.isNotEmpty() && showBackTop,
                             onClick = { searchScope.launch { gridState.animateScrollToItem(0) } },
                             modifier = Modifier

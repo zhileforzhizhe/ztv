@@ -1,6 +1,21 @@
 package com.zysher.ztv.ui
 
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.draw.dropShadow
+import androidx.compose.ui.graphics.shadow.Shadow
+import androidx.compose.ui.graphics.graphicsLayer
+import top.yukonga.miuix.kmp.blur.Backdrop
+import top.yukonga.miuix.kmp.blur.blur
+import top.yukonga.miuix.kmp.blur.drawBackdrop
+import com.zysher.ztv.ui.component.liquid.lens
+import com.zysher.ztv.ui.component.liquid.vibrancy
+import com.zysher.ztv.ui.theme.isInDarkTheme
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -52,7 +67,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -264,19 +278,31 @@ fun HeroBanner(item: VideoItem, onPlay: (VideoItem) -> Unit) {
     }
 }
 
-/** 首页推荐分区（标题主色竖条 + 横滑海报） */@Composable
+/** v5.4.41: 分区标题前的小标记——尖角朝右的三角形（取代旧竖向胶囊条） */
+@Composable
+private fun SectionMarker() {
+    Canvas(Modifier.size(width = 9.dp, height = 12.dp)) {
+        val w = size.width
+        val h = size.height
+        val t = 1.2.dp.toPx()
+        val path = Path().apply {
+            moveTo(t, 0f)
+            lineTo(w, h / 2f)
+            lineTo(t, h)
+            close()
+        }
+        drawPath(path, MaterialTheme.colorScheme.primary)
+    }
+}
+
+/** 首页推荐分区（标题主色三角标 + 3 列海报） */@Composable
 fun SectionRow(title: String, items: List<VideoItem>, onClick: (VideoItem) -> Unit) {
     Column {
         Row(
             Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                Modifier
-                    .size(width = 4.dp, height = 16.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(MaterialTheme.colorScheme.primary),
-            )
+            SectionMarker()
             Spacer(Modifier.width(8.dp))
             Text(
                 title,
@@ -316,12 +342,7 @@ fun ContinueWatchingRow(
                     Modifier.padding(horizontal = 6.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box(
-                        Modifier
-                            .size(width = 4.dp, height = 16.dp)
-                            .clip(RoundedCornerShape(2.dp))
-                            .background(MaterialTheme.colorScheme.primary),
-                    )
+                    SectionMarker()
                     Spacer(Modifier.width(8.dp))
                     Text(
                         "继续观看",
@@ -617,45 +638,93 @@ fun HeroCarousel(
 
 /**
  * 回到顶部悬浮按钮（v5.4.35）：首页/分类/搜索/榜单共用。
- * 滚动超过一定距离后淡入，圆形深色玻璃质感 + 细描边，点按轻微缩放回顶。
+ * v5.4.41: 与悬浮底栏同款 Apple 液态玻璃材质——drawBackdrop 实时取样页面
+ * 封面流做 vibrancy + blur + lens 折射，圆形悬浮玻璃；出现/消失带弹性放大缩小动画。
  */
 @Composable
 fun BackToTopButton(
     visible: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    backdrop: Backdrop? = null,
 ) {
     androidx.compose.animation.AnimatedVisibility(
         visible = visible,
         modifier = modifier,
         enter = androidx.compose.animation.fadeIn(
-            androidx.compose.animation.core.tween(180),
+            androidx.compose.animation.core.tween(150),
         ) + androidx.compose.animation.scaleIn(
-            animationSpec = androidx.compose.animation.core.tween(220),
-            initialScale = 0.78f,
+            animationSpec = spring(
+                dampingRatio = 0.62f,
+                stiffness = 520f,
+            ),
+            initialScale = 0.55f,
         ),
         exit = androidx.compose.animation.fadeOut(
-            androidx.compose.animation.core.tween(140),
+            androidx.compose.animation.core.tween(130),
         ) + androidx.compose.animation.scaleOut(
-            animationSpec = androidx.compose.animation.core.tween(140),
-            targetScale = 0.78f,
+            animationSpec = androidx.compose.animation.core.tween(
+                170,
+                easing = CubicBezierEasing(0.4f, 0f, 0.8f, 0.6f),
+            ),
+            targetScale = 0.55f,
         ),
     ) {
-        // v5.4.37: 回顶按钮改为不透明「当前配色反色」——深色模式=暖白底深色箭头，
-        // 浅色模式=近黑底浅色箭头；不再使用半透明玻璃叠加，任何背景上轮廓都清晰。
-        val bg = MaterialTheme.colorScheme.inverseSurface
-        val fg = MaterialTheme.colorScheme.inverseOnSurface
+        val shape = CircleShape
+        val surface = MaterialTheme.colorScheme.surfaceContainer
+        val fg = MaterialTheme.colorScheme.onSurface
+        val isInDark = isInDarkTheme()
+        val interaction = remember { MutableInteractionSource() }
+        val pressed by interaction.collectIsPressedAsState()
+        val pressScale by androidx.compose.animation.core.animateFloatAsState(
+            targetValue = if (pressed) 0.9f else 1f,
+            animationSpec = spring(dampingRatio = 0.62f, stiffness = 700f),
+            label = "backTopPress",
+        )
         Box(
             Modifier
-                .size(44.dp)
-                .clip(androidx.compose.foundation.shape.CircleShape)
-                .background(bg)
-                .border(
-                    1.dp,
-                    MaterialTheme.colorScheme.outlineVariant,
-                    androidx.compose.foundation.shape.CircleShape,
+                .graphicsLayer {
+                    scaleX = pressScale
+                    scaleY = pressScale
+                }
+                .size(46.dp)
+                .dropShadow(
+                    shape = shape,
+                    shadow = Shadow(
+                        radius = 9.dp,
+                        color = Color.Black,
+                        alpha = if (isInDark) 0.22f else 0.12f,
+                    ),
                 )
-                .clickable {
+                .then(
+                    if (backdrop != null) {
+                        Modifier.drawBackdrop(
+                            backdrop = backdrop,
+                            shape = { shape },
+                            effects = {
+                                padding = maxOf(padding, 40.dp.toPx())
+                                vibrancy()
+                                blur(4.dp.toPx(), 4.dp.toPx())
+                                lens(
+                                    refractionHeight = 20.dp.toPx(),
+                                    refractionAmount = 20.dp.toPx(),
+                                )
+                            },
+                            onDrawSurface = {
+                                drawRect(surface.copy(alpha = 0.42f))
+                            },
+                        )
+                    } else {
+                        Modifier
+                            .clip(shape)
+                            .background(surface.copy(alpha = 0.92f))
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f), shape)
+                    },
+                )
+                .clickable(
+                    interactionSource = interaction,
+                    indication = null,
+                ) {
                     com.zysher.ztv.ui.util.Haptics.tap()
                     onClick()
                 },
@@ -665,7 +734,7 @@ fun BackToTopButton(
                 Icons.Rounded.KeyboardArrowUp,
                 contentDescription = "回到顶部",
                 tint = fg,
-                modifier = Modifier.size(24.dp),
+                modifier = Modifier.size(25.dp),
             )
         }
     }

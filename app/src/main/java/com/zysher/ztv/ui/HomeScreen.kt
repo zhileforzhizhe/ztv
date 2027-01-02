@@ -175,6 +175,7 @@ fun HomeScreen(
             }
         }
         BackToTopButton(
+            backdrop = backdrop,
             visible = showBackTop && !home.loading && home.sections.isNotEmpty(),
             onClick = { homeScope.launch { homeListState.animateScrollToItem(0) } },
             modifier = Modifier

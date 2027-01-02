@@ -42,6 +42,7 @@ import com.zysher.ztv.ui.util.monetGradient
 import com.zysher.ztv.ui.util.particlePanelScroll
 import com.zysher.ztv.ui.util.rememberBlurBackdrop
 import com.zysher.ztv.ui.util.rememberParticlePanelState
+import com.zysher.ztv.ui.util.animateVisibilityOneShot
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 
 /**
@@ -142,8 +143,15 @@ fun CategoryScreen(
                     }
                 }
                 BackToTopButton(
+                    backdrop = backdrop,
                     visible = ui.items.isNotEmpty() && showBackTop,
-                    onClick = { categoryScope.launch { gridState.animateScrollToItem(0) } },
+                    onClick = {
+                        categoryScope.launch { gridState.animateScrollToItem(0) }
+                        // v5.4.41: 回顶同时让筛选面板粒子四散隐藏（完整一次性动画）
+                        categoryScope.launch {
+                            panelState.animateVisibilityOneShot(visible = false)
+                        }
+                    },
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(end = 18.dp, bottom = bottomInnerPadding + 18.dp),
