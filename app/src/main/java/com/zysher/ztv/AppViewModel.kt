@@ -52,6 +52,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val resumePosMs: Long = 0L,
         /** 下载管理入口：复用正常播放详情页，锁定下载源、默认不播放 */
         val downloadMode: Boolean = false,
+        /** v5.4.42: 当前 Ready 为本地已下载文件（非网络直链） */
+        val localSource: Boolean = false,
+        /** v5.4.42: 本地文件播放失败后已退回网络解析，避免本地/网络循环重试 */
+        val localFallbackTried: Boolean = false,
     )
 
     private val _session = MutableStateFlow<Session?>(null)
@@ -596,6 +600,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 state = PlayState.Ready(uri, emptyMap()),
                 resumePosMs = 0L,
                 everPlayed = false,
+                localSource = true,
+                localFallbackTried = false,
             )
         }
     }
@@ -671,7 +677,34 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * v5.4.42: 播放当前集——优先使用已下载到本地的文件；
+     * 没下载/文件不可读/本地文件播放失败（onPlaybackError 分支）再退回网络解析。
+     */
     private fun resolveCurrent() {
+        val s = _session.value ?: return
+        if (!s.localFallbackTried) {
+            val localUri = findPlayableLocalDownload(s, s.index)
+            if (localUri != null) {
+                playbackReadySeen = false
+                _session.update { cur ->
+                    if (cur != null && cur.sourceIndex == s.sourceIndex && cur.index == s.index &&
+                        !cur.localFallbackTried
+                    ) {
+                        cur.copy(
+                            state = PlayState.Ready(localUri, emptyMap()),
+                            localSource = true,
+                        )
+                    } else cur
+                }
+                return
+            }
+        }
+        resolveCurrentNetwork()
+    }
+
+    /** 走网络解析当前集（本地优先失败后的回退也走这里） */
+    private fun resolveCurrentNetwork() {
         val s = _session.value ?: return
         playbackReadySeen = false // 新装载周期开始（换集/换源/重试都会重置「已起播」标记）
         viewModelScope.launch {
@@ -682,7 +715,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     when {
                         it == null -> it
                         it.sourceIndex == s.sourceIndex && it.index == s.index ->
-                            it.copy(state = PlayState.Ready(link.url, link.headers))
+                            it.copy(
+                                state = PlayState.Ready(link.url, link.headers),
+                                localSource = false,
+                            )
                         else -> it
                     }
                 }
@@ -691,6 +727,53 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
     }
+
+    /** 查找当前会话这一集对应的已下载本地记录（同名重复集必须按集序号精确匹配） */
+    private fun findPlayableLocalDownload(s: Session, epIndex: Int): String? {
+        val ep = s.episodes.getOrNull(epIndex) ?: return null
+        val sameNameCount = s.episodes.count { it.name == ep.name }
+        val rec = DownloadStore.records.value
+            .filter { it.status == DownloadStore.Status.DONE && !it.localUri.isNullOrBlank() }
+            .filter { rec ->
+                if (s.vodId > 0) rec.vodId == s.vodId
+                else rec.vodId <= 0 && rec.title == s.vodName
+            }
+            .filter { rec -> matchesDownloadSource(rec, s.sourceIndex, s.source.code) }
+            .filter { rec ->
+                (rec.episodeIndex == epIndex &&
+                    (rec.episodeName.isBlank() || rec.episodeName == ep.name)) ||
+                    (rec.episodeName == ep.name && sameNameCount == 1)
+            }
+            .maxByOrNull { it.ts }
+            ?: return null
+        val uri = rec.localUri ?: return null
+        return uri.takeIf(::localUriReadable)
+    }
+
+    /** 与 DownloadUi.downloadRecordMatchesSource 相同规则：优先 sourceCode，旧记录缺 code 退回 index */
+    private fun matchesDownloadSource(rec: DownloadStore.Record, sourceIndex: Int, sourceCode: String): Boolean {
+        if (sourceCode.isNotBlank()) {
+            if (rec.sourceCode.isNotBlank()) return rec.sourceCode == sourceCode
+            return rec.sourceIndex == sourceIndex
+        }
+        return rec.sourceIndex == sourceIndex
+    }
+
+    /** 本地文件是否仍可读（被用户清理/MediaStore 记录失效时直接走网络，不白等播放器报错） */
+    private fun localUriReadable(uri: String): Boolean = runCatching {
+        when {
+            uri.startsWith("content://") -> {
+                val app = getApplication<Application>()
+                app.contentResolver.openAssetFileDescriptor(android.net.Uri.parse(uri), "r")?.use { true } ?: false
+            }
+            uri.startsWith("file://") -> {
+                android.net.Uri.parse(uri).path?.let { p ->
+                    java.io.File(p).let { it.exists() && it.length() > 0L }
+                } ?: false
+            }
+            else -> false
+        }
+    }.getOrDefault(false)
 
     // ---------- 播放失败自动换源（v5.1.0）----------
 
@@ -702,6 +785,34 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** ExoPlayer 出错回调：首装失败按线路失败处置；中途断流置失败态并询问用户 */
     fun onPlaybackError(msg: String) {
+        val s = _session.value
+        // v5.4.42: 本地下载文件播放失败（损坏/解码不支持等）——同源同集自动退回网络播放一次；
+        // 正在看的已下载剧集也不会直接弹失败。离线时无法回退，保持失败态。
+        if (s != null && s.localSource && !s.localFallbackTried) {
+            val app = getApplication<Application>()
+            if (isOnlineNow(app)) {
+                playbackReadySeen = false
+                _session.update { cur ->
+                    if (cur != null && cur.sourceIndex == s.sourceIndex && cur.index == s.index) {
+                        cur.copy(
+                            state = PlayState.Resolving,
+                            localSource = false,
+                            localFallbackTried = true,
+                            everPlayed = false,
+                        )
+                    } else cur
+                }
+                resolveCurrentNetwork()
+            } else {
+                _session.update {
+                    it?.copy(
+                        state = PlayState.Failed("本地文件无法播放，且当前没有网络"),
+                        localSource = false,
+                    )
+                }
+            }
+            return
+        }
         if (!playbackReadySeen) handleSourceFailure("播放失败：$msg")
         else handleSourceFailure("播放出错：$msg")
     }
